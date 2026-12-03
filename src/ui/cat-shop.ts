@@ -5,6 +5,7 @@ import {
   type CatDefinition,
   type CatId,
 } from '../cats';
+import { getLocalizedCatCopy, L } from '../i18n';
 import type { PlayerProgressState, RedeemResult } from '../progression';
 
 export interface CatShopHandlers {
@@ -170,9 +171,9 @@ export class CatShopOverlay {
     this.root.innerHTML = `
       <div class="shop-topbar" data-role="shop-topbar">
         <button type="button" class="shop-back-btn" data-qa="shop-close" aria-label="返回封面">← 返回</button>
-        <div class="shop-wallet-pills" aria-label="我的鲜鱼">
-          <span class="wallet-pill wallet-balance">🐟 可用 <b data-role="shop-balance">0</b> 条</span>
-          <span class="wallet-pill wallet-total">累计 <b data-role="shop-total">0</b> 条</span>
+        <div class="shop-wallet-pills" data-role="shop-wallet-pills" aria-label="我的鲜鱼">
+          <span class="wallet-pill wallet-balance" data-role="shop-balance-wrap">🐟 可用 <b data-role="shop-balance">0</b> 条</span>
+          <span class="wallet-pill wallet-total" data-role="shop-total-wrap">累计 <b data-role="shop-total">0</b> 条</span>
         </div>
         <button type="button" class="shop-spin-btn" data-qa="shop-spin" aria-label="旋转查看猫咪三视图" title="转一转查看正/侧/背面">↻ 转一转</button>
       </div>
@@ -296,31 +297,81 @@ export class CatShopOverlay {
 
   private handlePrimaryAction(): void {
     const cat = getCatDefinition(this.previewCatId);
+    const catCopy = getLocalizedCatCopy(cat.id, cat);
     const unlocked = this.progress.unlockedCats.includes(cat.id);
 
     if (unlocked) {
       if (this.progress.selectedCat === cat.id) return;
       if (this.handlers.onSelectCat(cat.id)) {
-        this.handlers.onNotice(`已切换「${cat.name}」出战！`, 'boost');
+        this.handlers.onNotice(L(`已切换「${catCopy.name}」出战！`, `Switched active cat to ${catCopy.name}!`), 'boost');
       }
       return;
     }
 
     const res = this.handlers.onRedeemCat(cat.id);
     if (res.ok) {
-      this.handlers.onNotice(`兑换成功！「${cat.name}」已加入出战队伍！`, 'score');
+      this.handlers.onNotice(
+        L(`兑换成功！「${catCopy.name}」已加入出战队伍！`, `Unlocked ${catCopy.name}! Ready to steal fish!`),
+        'score',
+      );
     } else if (res.reason === 'insufficient_fish') {
-      this.handlers.onNotice(`还差 ${res.needed ?? 0} 条鱼就能兑换「${cat.name}」，快去多偷几条鱼吧！`, 'warn');
+      this.handlers.onNotice(
+        L(
+          `还差 ${res.needed ?? 0} 条鱼就能兑换「${catCopy.name}」，快去多偷几条鱼吧！`,
+          `Need ${res.needed ?? 0} more fish to unlock ${catCopy.name}!`,
+        ),
+        'warn',
+      );
     }
   }
 
+  applyLocale(): void {
+    const backBtn = this.root.querySelector<HTMLButtonElement>('[data-qa="shop-close"]');
+    if (backBtn) {
+      backBtn.textContent = L('← 返回', '← Back');
+      backBtn.setAttribute('aria-label', L('返回封面', 'Back to title'));
+    }
+    const spinBtn = this.root.querySelector<HTMLButtonElement>('[data-qa="shop-spin"]');
+    if (spinBtn) {
+      spinBtn.textContent = L('↻ 转一转', '↻ Spin');
+      spinBtn.setAttribute('aria-label', L('旋转查看猫咪三视图', 'Rotate cat preview'));
+      spinBtn.title = L('转一转查看正/侧/背面', 'Rotate to inspect all angles');
+    }
+    const viewportHit = this.root.querySelector<HTMLDivElement>('[data-qa="shop-viewport-spin"]');
+    if (viewportHit) viewportHit.title = L('点击旋转猫咪', 'Click to spin cat');
+    const walletPills = this.root.querySelector<HTMLDivElement>('[data-role="shop-wallet-pills"]');
+    if (walletPills) walletPills.setAttribute('aria-label', L('我的鲜鱼', 'My Fish'));
+    this.gridEl.setAttribute('aria-label', L('猫咪角色列表', 'Cat roster'));
+    this.renderState();
+  }
+
   private renderState(): void {
+    const balWrap = this.root.querySelector<HTMLSpanElement>('[data-role="shop-balance-wrap"]');
+    const totWrap = this.root.querySelector<HTMLSpanElement>('[data-role="shop-total-wrap"]');
+    if (balWrap) {
+      balWrap.innerHTML = L(
+        `🐟 可用 <b data-role="shop-balance">${this.progress.fishBalance}</b> 条`,
+        `🐟 Fish <b data-role="shop-balance">${this.progress.fishBalance}</b>`,
+      );
+    }
+    if (totWrap) {
+      totWrap.innerHTML = L(
+        `累计 <b data-role="shop-total">${this.progress.totalFishEarned}</b> 条`,
+        `Total <b data-role="shop-total">${this.progress.totalFishEarned}</b>`,
+      );
+    }
     this.balanceVal.textContent = String(this.progress.fishBalance);
     this.totalVal.textContent = String(this.progress.totalFishEarned);
 
     for (const cat of SHOP_CAT_LIST) {
       const card = this.cardMap.get(cat.id);
       if (!card) continue;
+      const catCopy = getLocalizedCatCopy(cat.id, cat);
+      const nameEl = card.querySelector<HTMLSpanElement>('.shop-cat-name');
+      const breedEl = card.querySelector<HTMLSpanElement>('.shop-cat-breed');
+      if (nameEl) nameEl.innerHTML = `<small>${cat.code}</small> ${catCopy.name}`;
+      if (breedEl) breedEl.textContent = catCopy.breedLabel;
+
       const unlocked = this.progress.unlockedCats.includes(cat.id);
       const selected = this.progress.selectedCat === cat.id;
       const focused = this.previewCatId === cat.id;
@@ -334,41 +385,42 @@ export class CatShopOverlay {
 
       const badge = card.querySelector<HTMLSpanElement>('[data-role="cat-badge"]')!;
       if (selected) {
-        badge.textContent = '出战中';
+        badge.textContent = L('出战中', 'Active');
         badge.className = 'shop-cat-badge badge-active';
       } else if (unlocked) {
-        badge.textContent = '已拥有';
+        badge.textContent = L('已拥有', 'Owned');
         badge.className = 'shop-cat-badge badge-owned';
       } else if (affordable) {
-        badge.textContent = `🐟 ${cat.price} 可换`;
+        badge.textContent = L(`🐟 ${cat.price} 可换`, `🐟 ${cat.price} Ready`);
         badge.className = 'shop-cat-badge badge-affordable';
       } else {
-        badge.textContent = `🐟 ${cat.price} 条`;
+        badge.textContent = L(`🐟 ${cat.price} 条`, `🐟 ${cat.price}`);
         badge.className = 'shop-cat-badge badge-locked';
       }
     }
 
     const current = getCatDefinition(this.previewCatId);
+    const curCopy = getLocalizedCatCopy(current.id, current);
     const unlocked = this.progress.unlockedCats.includes(current.id);
     const selected = this.progress.selectedCat === current.id;
-    this.detailName.textContent = `${current.code} ${current.name} · ${current.breedLabel}`;
-    this.detailTagline.textContent = current.tagline;
+    this.detailName.textContent = `${current.code} ${curCopy.name} · ${curCopy.breedLabel}`;
+    this.detailTagline.textContent = curCopy.tagline;
 
     this.actionBtn.classList.remove('btn-redeem', 'btn-disabled');
     if (selected) {
-      this.actionBtn.textContent = '当前出战中';
+      this.actionBtn.textContent = L('当前出战中', 'Currently Active');
       this.actionBtn.disabled = true;
       this.actionBtn.classList.add('btn-disabled');
     } else if (unlocked) {
-      this.actionBtn.textContent = `派「${current.name}」出战`;
+      this.actionBtn.textContent = L(`派「${curCopy.name}」出战`, `Play as ${curCopy.name}`);
       this.actionBtn.disabled = false;
     } else if (this.progress.fishBalance >= current.price) {
-      this.actionBtn.textContent = `用 ${current.price} 条鱼兑换`;
+      this.actionBtn.textContent = L(`用 ${current.price} 条鱼兑换`, `Unlock (${current.price} Fish)`);
       this.actionBtn.disabled = false;
       this.actionBtn.classList.add('btn-redeem');
     } else {
       const diff = current.price - this.progress.fishBalance;
-      this.actionBtn.textContent = `还差 ${diff} 条鱼`;
+      this.actionBtn.textContent = L(`还差 ${diff} 条鱼`, `Need ${diff} More Fish`);
       this.actionBtn.disabled = false;
       this.actionBtn.classList.add('btn-disabled');
     }

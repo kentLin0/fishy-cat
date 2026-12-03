@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import gameConfig from '../configs/game.json';
 import './style.css';
+import './ui/home-rank-3d.css';
 import { createPlatformBridge } from './platform-bridge';
+import { getLocale, initI18n, L, subscribeLocale } from './i18n';
 import { initUiStage } from './display/ui-stage';
 import { createSafeAreaManager } from './display/safe-area';
 import { RenderQuality } from './display/render-quality';
@@ -16,10 +18,10 @@ import { CAT_SHOP_ENABLED, GameUiController } from './ui';
 import { failLoadingScreen, finishLoadingScreen, getLoadingState, setLoadingStage } from './loading';
 import type { GameConfig, GameProbeSnapshot } from './types';
 
-setLoadingStage(36, 'module-ready', '正在铺设暖阳街巷…');
-
-// 必须在任何 markReady() 之前初始化平台桥接服务（绝不 await 阻塞首帧）
+// 必须在任何 markReady() 之前初始化平台桥接服务与自动双语引擎（绝不 await 阻塞首帧）
 const platformBridge = createPlatformBridge();
+initI18n(platformBridge.target === 'craft' ? 'zh' : 'en');
+setLoadingStage(36, 'module-ready', L('正在铺设暖阳街巷…', 'Setting up the sunny alley…'));
 void platformBridge.init();
 
 const progression = new PlayerProgression(platformBridge);
@@ -40,7 +42,9 @@ container.append(canvas);
 // UI 层与输入虚拟控件必须在 connectPreview 之前初始化，确保截图与触点层级完整。
 const uiStage = initUiStage(container);
 const platform = getInputPlatform();
-const safeArea = createSafeAreaManager(container, platform);
+const safeArea = createSafeAreaManager(container, platform, {
+  hostOverlayFallback: platformBridge.target === 'craft',
+});
 const input = createInputLayer({
   container,
   ui: uiStage,
@@ -48,6 +52,14 @@ const input = createInputLayer({
   getExclusions: () => safeArea.getExclusions(),
   getDeviceInsets: () => safeArea.getDeviceInsets(),
 });
+
+function syncMobileActionLabels(): void {
+  input.setActionLabel('jumpWall', L('跳墙', 'Wall'));
+  input.setActionLabel('dropWall', L('下墙', 'Drop'));
+  input.setActionLabel('wallLeft', L('左摆', 'Left'));
+  input.setActionLabel('wallRight', L('右摆', 'Right'));
+}
+syncMobileActionLabels();
 
 const preview = platformBridge.connectPreview(canvas, {
   uiRoot: '#ui-root',
@@ -62,7 +74,12 @@ let renderer: THREE.WebGLRenderer;
 try {
   renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
 } catch (err) {
-  failLoadingScreen('图形渲染器初始化失败，请确认浏览器已开启 WebGL 后重试。');
+  failLoadingScreen(
+    L(
+      '图形渲染器初始化失败，请确认浏览器已开启 WebGL 后重试。',
+      'WebGL renderer failed to initialize. Please enable WebGL and reload.',
+    ),
+  );
   throw err;
 }
 renderer.toneMapping = THREE.NeutralToneMapping;
@@ -73,7 +90,7 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
 const yuziGlbPromise = preloadYuziGlb(maxAnisotropy);
-setLoadingStage(52, 'webgl-ready', '正在摆好鱼摊和水果摊…');
+setLoadingStage(52, 'webgl-ready', L('正在摆好鱼摊和水果摊…', 'Setting up fish & fruit stalls…'));
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(46, 16 / 9, 0.25, 220);
@@ -153,7 +170,7 @@ uiController = new GameUiController(container, uiStage, safeArea, platform, inpu
   },
 });
 
-setLoadingStage(68, 'building-scene', '正在给白墙防盗网擦亮…');
+setLoadingStage(68, 'building-scene', L('正在给白墙防盗网擦亮…', 'Polishing the white security bars…'));
 const initialProgress = progression.getState();
 game = new CatGoingOutGame(
   scene,
@@ -205,7 +222,12 @@ void platformBridge.whenReady().then(() => {
 const unsubPlatformReport = platformBridge.onStateChange((state) => {
   if (state === 'active') syncLeaderboardOnActive();
 });
-setLoadingStage(86, 'scene-ready', '哈基米正在压腿热身…');
+const unsubLocale = subscribeLocale(() => {
+  syncMobileActionLabels();
+  uiController?.applyLocale();
+  game?.refreshHudForLocale();
+});
+setLoadingStage(86, 'scene-ready', L('哈基米正在压腿热身…', 'Hajimi is stretching those paws…'));
 
 const resizeObserver = new ResizeObserver(applyViewSize);
 resizeObserver.observe(container);
@@ -270,6 +292,7 @@ canvas.addEventListener('webglcontextrestored', onContextRestored);
 window.__GAME_PROBE__ = {
   snapshot(): GameProbeSnapshot {
     const snap = game!.getProbeSnapshot(viewportW, viewportH, currentDpr);
+    snap.locale = getLocale();
     const quality = renderQuality.getState();
     snap.render = {
       calls: renderer.info.render.calls,
@@ -361,7 +384,7 @@ renderer.render(scene, camera);
 game.markFrameRendered();
 preview.afterRender();
 preview.markReady();
-setLoadingStage(96, 'first-frame', '发现金圈鱼摊！');
+setLoadingStage(96, 'first-frame', L('发现金圈鱼摊！', 'Spotted a gold-ring fish stall!'));
 finishLoadingScreen();
 void yuziGlbPromise.then((loaded) => {
   if (!loaded || !game) return;
@@ -400,6 +423,7 @@ if (import.meta.hot) {
     delete window.__GAME_PROBE__;
     unsubProgress();
     unsubPlatformReport();
+    unsubLocale();
     uiController?.dispose();
     game?.dispose();
     input.dispose();

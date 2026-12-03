@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type {
+  CaughtKind,
   DirectionKey,
   GameConfig,
   GamePhase,
@@ -12,6 +13,7 @@ import type {
   ToastNotice,
   WallSide,
 } from './types';
+import { getLocalizedLevelCopy, getStallLabel, L } from './i18n';
 import { GameAudio } from './audio';
 import {
   CameraShake,
@@ -46,13 +48,6 @@ import {
   type FishStallRig,
   type VendorRig,
 } from './geometry';
-
-const STALL_LABEL: Record<StallKind, string> = {
-  fish: '鱼摊',
-  fruit: '水果摊',
-  veggie: '蔬菜摊',
-  bakery: '面包摊',
-};
 
 const TRAIL_WARM_BASE = new THREE.Color('#fffdf2');
 const TRAIL_ELECTRIC = new THREE.Color('#dcf7ff');
@@ -278,6 +273,7 @@ export class CatGoingOutGame {
   private stunned = false;
   private stunRemaining = 0;
   private caught = false;
+  private caughtKind: CaughtKind | undefined = undefined;
   private caughtReason = '';
 
   // 关卡、倒计时、鲜鱼进度与第一关实操引导状态
@@ -761,7 +757,7 @@ export class CatGoingOutGame {
    * 仅通过语义输入接口同步移动端虚拟控件上下文显隐、墙头高光与第一关实操引导高亮。
    */
   private syncControlsForState(): void {
-    const inStartLock = this.startCountdownTimer > 0.22;
+    const inStartLock = this.startCountdownTimer > 0.35;
     if (this.phase !== 'playing' || this.levelClearPending || inStartLock) {
       this.input.setControlsVisible(false);
       this.input.setActionHighlighted('wallLeft', false);
@@ -827,11 +823,21 @@ export class CatGoingOutGame {
     this.audio.startRunMusic();
     this.audio.playMeow('start', 0.08);
     const cfg = this.currentLevelConfig;
+    const lvCopy = getLocalizedLevelCopy(cfg.level, cfg);
     if (cfg.isTutorial) {
-      this.emitToast(`第 1 关 新手偷鱼课：跟着手势指引，偷到 1 条鲜鱼即可过关！`, 'boost');
+      this.emitToast(
+        L(
+          '第 1 关 新手偷鱼课：跟着手势指引，偷到 1 条鲜鱼即可过关！',
+          'Stage 1 · First Heist: Follow the hand guide & snatch 1 fish to clear!',
+        ),
+        'boost',
+      );
     } else {
       this.emitToast(
-        `第 ${cfg.level} 关 ${cfg.name}：${cfg.timeLimitSec} 秒内吃掉 ${cfg.targetFish} 条鱼并甩掉仇恨！`,
+        L(
+          `第 ${cfg.level} 关 ${lvCopy.name}：${cfg.timeLimitSec} 秒内吃掉 ${cfg.targetFish} 条鱼并甩掉仇恨！`,
+          `Stage ${cfg.level} · ${lvCopy.name}: Eat ${cfg.targetFish} fish & lose all chasers in ${cfg.timeLimitSec}s!`,
+        ),
         'boost',
       );
     }
@@ -852,10 +858,18 @@ export class CatGoingOutGame {
     const cfg = this.currentLevelConfig;
     this.emitToast(
       cfg.isTutorial
-        ? '重练第 1 关：跟着高亮指引吃掉 1 条鱼！'
-        : `再战第 ${cfg.level} 关：${cfg.timeLimitSec} 秒内吃掉 ${cfg.targetFish} 条鱼！`,
+        ? L('重练第 1 关：跟着高亮指引吃掉 1 条鱼！', 'Retry Stage 1: Follow the highlighted prompts for 1 fish!')
+        : L(
+            `再战第 ${cfg.level} 关：${cfg.timeLimitSec} 秒内吃掉 ${cfg.targetFish} 条鱼！`,
+            `Retry Stage ${cfg.level}: Eat ${cfg.targetFish} fish within ${cfg.timeLimitSec}s!`,
+          ),
       'boost',
     );
+    this.emitHud();
+  }
+
+  /** 语言切换后立刻推送一帧最新双语 HUD 与实操引导 */
+  refreshHudForLocale(): void {
     this.emitHud();
   }
 
@@ -949,6 +963,7 @@ export class CatGoingOutGame {
     this.stunned = false;
     this.stunRemaining = 0;
     this.caught = false;
+    this.caughtKind = undefined;
     this.caughtReason = '';
 
     this.levelFishEaten = 0;
@@ -1200,8 +1215,14 @@ export class CatGoingOutGame {
       if (!this.currentLevelConfig.isTutorial) {
         this.emitToast(
           stall.isGoldenFish
-            ? '✨ 叼到双倍大金鱼（+2条）！快上白墙变闪电甩开商贩！'
-            : '跃上鱼摊叼走鲜鱼、打翻鱼盆！快跳上白墙加速甩开！',
+            ? L(
+                '✨ 叼到双倍大金鱼（+2条）！快上白墙变闪电甩开商贩！',
+                '✨ Snatched a 2x Golden Fish (+2)! Hop on the wall & go lightning!',
+              )
+            : L(
+                '跃上鱼摊叼走鲜鱼、打翻鱼盆！快跳上白墙加速甩开！',
+                'Fish stolen & bucket flipped! Hop on the wall to shake the vendor!',
+              ),
           'warn',
         );
       }
@@ -1215,7 +1236,14 @@ export class CatGoingOutGame {
       this.audio.playVendorAlert();
       const burstKind = stall.kind === 'fruit' ? 'fruit' : stall.kind === 'veggie' ? 'veggie' : 'crumb';
       this.spawnBurst(stall.stallRig.root.position.x, 1.28, stall.z, burstKind, 14);
-      this.emitToast(`哎呀踩翻了${STALL_LABEL[stall.kind]}！没有鱼哦，快甩开追兵！`, 'danger');
+      const stallName = getStallLabel(stall.kind);
+      this.emitToast(
+        L(
+          `哎呀踩翻了${stallName}！没有鱼哦，快甩开追兵！`,
+          `Oops! Hit a ${stallName} — no fish here! Lose the chaser!`,
+        ),
+        'danger',
+      );
     }
 
     // 从商贩桌面顺势跃回道路
@@ -1267,7 +1295,13 @@ export class CatGoingOutGame {
     this.kickSquash(-0.16, 6.2);
     this.spawnBurst(this.catX, this.catY + 0.35, this.catZ, 'boost', 7);
     this.spawnBurst(this.catX, this.catY + 0.06, this.catZ, 'dust', 6, { ring: true, sizeScale: 0.85 });
-    this.emitToast('跃上防盗网白墙！越快交替左右键越像闪电！', 'boost');
+    this.emitToast(
+      L(
+        '跃上防盗网白墙！越快交替左右键越像闪电！',
+        'Up on the wall! Alternate A / D faster to turn into white lightning!',
+      ),
+      'boost',
+    );
     this.syncControlsForState();
     this.emitHud();
   }
@@ -1309,8 +1343,12 @@ export class CatGoingOutGame {
           this.tutorialWrongTapCooldown = 0.9;
           this.shake.add(0.12);
           this.audio.playBumpPasserby();
-          const needLabel = dir === 'left' ? '右摆（D）' : '左摆（A）';
-          this.emitToast(`要左右交替哦！快按亮着的【${needLabel}】`, 'warn');
+          const needLabel =
+            dir === 'left' ? L('右摆（D）', 'Right (D)') : L('左摆（A）', 'Left (A)');
+          this.emitToast(
+            L(`要左右交替哦！快按亮着的【${needLabel}】`, `Alternate sides! Tap the lit [${needLabel}]!`),
+            'warn',
+          );
         }
         return;
       }
@@ -1358,12 +1396,18 @@ export class CatGoingOutGame {
     );
     if (!inTutorial) {
       if (this.wallCombo === 1) {
-        this.emitToast('蛇形穿防盗网！越快交替越变白加速！', 'boost');
+        this.emitToast(
+          L(
+            '蛇形穿防盗网！越快交替越变白加速！',
+            'Wall weave! Alternate faster to glow white & boost!',
+          ),
+          'boost',
+        );
       } else if (this.wallCombo === 6 || (this.wallCombo > 6 && this.wallCombo % 8 === 0)) {
         this.emitToast(
           this.lightningLevel >= 0.65
-            ? `⚡ 白色闪电冲刺 x${this.wallCombo}！`
-            : `防盗网蛇行加速 x${this.wallCombo}！`,
+            ? L(`⚡ 白色闪电冲刺 x${this.wallCombo}！`, `⚡ WHITE LIGHTNING x${this.wallCombo}!`)
+            : L(`防盗网蛇行加速 x${this.wallCombo}！`, `Wall Weave Boost x${this.wallCombo}!`),
           'boost',
         );
       }
@@ -1403,7 +1447,13 @@ export class CatGoingOutGame {
     this.shake.add(0.42);
     this.kickSquash(0.12, 4.2);
     this.spawnBurst(this.catX, WORLD_METRICS.WALL_TOP_Y + 0.55, this.catZ, 'star', 12);
-    this.emitToast('撞上白墙警示路障跌落地面！下次记得提前下墙避让！', 'danger');
+    this.emitToast(
+      L(
+        '撞上白墙警示路障跌落地面！下次记得提前下墙避让！',
+        'Hit a wall hazard & fell off! Drop down early next time!',
+      ),
+      'danger',
+    );
     this.syncControlsForState();
     this.emitHud();
   }
@@ -1449,16 +1499,25 @@ export class CatGoingOutGame {
       }
     }
     this.emitToast(
-      hasChaser ? '按键未交替！眩晕摔下白墙，追击商贩冲上来了！' : '按键未交替！猫咪眩晕摔下防盗网！',
+      hasChaser
+        ? L(
+            '按键未交替！眩晕摔下白墙，追击商贩冲上来了！',
+            'Missed alternation! Stunned off the wall—chasers closing in!',
+          )
+        : L(
+            '按键未交替！猫咪眩晕摔下防盗网！',
+            'Missed alternation! Stunned off the security bars!',
+          ),
       'danger',
     );
     this.syncControlsForState();
     this.emitHud();
   }
 
-  private triggerCaught(reason: string): void {
+  private triggerCaught(reason: string, kind: CaughtKind): void {
     if (this.phase !== 'playing' || this.levelClearPending) return;
     this.caught = true;
+    this.caughtKind = kind;
     this.caughtReason = reason;
     this.phase = 'gameover';
     this.speed = 0;
@@ -1474,14 +1533,19 @@ export class CatGoingOutGame {
       this.bestFish = this.levelFishEaten;
     }
     this.callbacks.onRunFinished?.(this.levelFishEaten);
-    this.audio.playCaught(reason.includes('推出') ? 'pushed' : 'vendor');
+    this.audio.playCaught(kind === 'pushed' ? 'pushed' : 'vendor');
     this.audio.musicCaught();
     // 定格一下 → 镜头震动并推近 → 猫咪压扁、闭眼、头顶转晕圈
     this.hitStop = 0.14;
     this.shake.add(0.75);
     this.kickSquash(-0.2, -3);
     this.spawnBurst(this.catX, this.catY + 0.9, this.catZ, 'star', 14);
-    this.emitToast(reason.includes('时间到') ? '时间到啦！再冲一次！' : '偷鱼翻车啦！', 'danger');
+    this.emitToast(
+      kind === 'timeout'
+        ? L('时间到啦！再冲一次！', "Time's up! Give it another dash!")
+        : L('偷鱼翻车啦！', 'Busted! Fish heist foiled!'),
+      'danger',
+    );
     this.emitHud();
   }
 
@@ -1502,8 +1566,14 @@ export class CatGoingOutGame {
     const cfg = this.currentLevelConfig;
     this.emitToast(
       cfg.hasEndingVideo
-        ? '🏆 第 10 关终章通关！满载鲜鱼回家开饭啦！'
-        : `🎉 第 ${cfg.level} 关过关！吃饱 ${cfg.targetFish} 条鱼、彻底甩掉仇恨！`,
+        ? L(
+            '🏆 第 10 关终章通关！满载鲜鱼回家开饭啦！',
+            '🏆 Stage 10 Finale Clear! Heading home with a feast!',
+          )
+        : L(
+            `🎉 第 ${cfg.level} 关过关！吃饱 ${cfg.targetFish} 条鱼、彻底甩掉仇恨！`,
+            `🎉 Stage ${cfg.level} Clear! Ate ${cfg.targetFish} fish & shook every chaser!`,
+          ),
       'score',
     );
     this.emitHud();
@@ -1640,6 +1710,7 @@ export class CatGoingOutGame {
       stunned: this.stunned,
       stunRemaining: Number(this.stunRemaining.toFixed(1)),
       caught: this.caught,
+      caughtKind: this.caughtKind,
       caughtReason: this.caughtReason,
       speed: Number(this.speed.toFixed(1)),
       dangerLevel: Number(this.computeDangerLevel(chasingCount, inFinalTenSeconds).toFixed(2)),
@@ -1772,6 +1843,7 @@ export class CatGoingOutGame {
           this.startCountdownTimer = Math.max(0, this.startCountdownTimer - realDt);
           if (this.startCountdownTimer === 0 && this.lastCountdownStep !== -1) {
             this.lastCountdownStep = -1;
+            this.syncControlsForState();
             this.emitHud();
           }
         }
@@ -1797,9 +1869,15 @@ export class CatGoingOutGame {
             const remainFish = Math.max(0, this.currentLevelConfig.targetFish - this.levelFishEaten);
             const reason =
               remainFish > 0
-                ? `时间到啦！还差 ${remainFish} 条鲜鱼就能通过第 ${this.currentLevelConfig.level} 关！`
-                : '时间到啦！目标鱼数已够，但还没来得及甩掉身后的商贩仇恨！';
-            this.triggerCaught(reason);
+                ? L(
+                    `时间到啦！还差 ${remainFish} 条鲜鱼就能通过第 ${this.currentLevelConfig.level} 关！`,
+                    `Time's up! Just ${remainFish} more fish needed to clear Stage ${this.currentLevelConfig.level}!`,
+                  )
+                : L(
+                    '时间到啦！目标鱼数已够，但还没来得及甩掉身后的商贩仇恨！',
+                    "Time's up! You got enough fish, but couldn't shake the chasers in time!",
+                  );
+            this.triggerCaught(reason, 'timeout');
           }
         }
 
@@ -1833,7 +1911,13 @@ export class CatGoingOutGame {
       this.projVec.set(this.catX, this.catY + 0.35, this.catZ - 0.55).project(this.camera);
       const offBottom = this.projVec.y < -1.03 || this.projVec.z > 1.0 || this.projVec.z < -1.0;
       if (offBottom || this.pushBackOffset >= 11.2) {
-        this.triggerCaught('被道路中央的行人挡住一路推出了画面之外，出门失败啦！');
+        this.triggerCaught(
+          L(
+            '被道路中央的行人挡住一路推出了画面之外，出门失败啦！',
+            'Blocked by passersby and pushed right off the screen!',
+          ),
+          'pushed',
+        );
       }
     }
 
@@ -1952,8 +2036,10 @@ export class CatGoingOutGame {
         stepIndex = 1;
         steerDir = nearestFish.side;
         highlightTarget = 'move';
-        const dirWord = steerDir === 'left' ? '左' : '右';
-        message = `向${dirWord}移动靠拢，跳上金圈鱼摊偷鱼！`;
+        message =
+          steerDir === 'left'
+            ? L('向左移动靠拢，跳上金圈鱼摊偷鱼！', 'Steer LEFT toward the gold-ring fish stall to steal!')
+            : L('向右移动靠拢，跳上金圈鱼摊偷鱼！', 'Steer RIGHT toward the gold-ring fish stall to steal!');
         const alreadyNearSide = steerDir === 'left' ? this.catX < -2.1 : this.catX > 2.1;
         if (alreadyNearSide) {
           targetScale = 0.85;
@@ -1975,7 +2061,7 @@ export class CatGoingOutGame {
         highlightTarget = 'jumpWall';
         slowMo = true;
         targetScale = 0.08;
-        message = '商贩追来啦！点击【跳墙】跃上白墙防盗网！';
+        message = L('商贩追来啦！点击【跳墙】跃上白墙防盗网！', 'Vendor chasing! Hop onto the white wall!');
       }
     } else if (this.onWall && !this.transitionActive && chasingCount > 0) {
       if (this.tutorialWallStep === 0) {
@@ -1985,7 +2071,7 @@ export class CatGoingOutGame {
         highlightTarget = 'wallLeft';
         slowMo = true;
         targetScale = 0.09;
-        message = '点击【左摆】，开始防盗网蛇行加速！';
+        message = L('点击【左摆】，开始防盗网蛇行加速！', 'Weave LEFT along the security bars!');
       } else if (this.tutorialWallStep === 1) {
         // 步骤 4a：刚按完左摆，慢动作引导立刻按「右摆」学会交替
         nextStep = 'wall_right';
@@ -1993,7 +2079,7 @@ export class CatGoingOutGame {
         highlightTarget = 'wallRight';
         slowMo = true;
         targetScale = 0.11;
-        message = '现在点击【右摆】，左右交替冲刺！';
+        message = L('现在点击【右摆】，左右交替冲刺！', 'Now weave RIGHT to build lightning speed!');
       } else {
         // 步骤 4b：学会左右交替，恢复全速，手指实时跟着下一个方向来回提示直到甩掉商贩！
         nextStep = 'wall_sprint';
@@ -2001,7 +2087,7 @@ export class CatGoingOutGame {
         highlightTarget = this.lastWallKey === 'left' ? 'wallRight' : 'wallLeft';
         slowMo = false;
         targetScale = 1;
-        message = '太棒了！快速左右交替，变闪电甩掉商贩吃鱼！';
+        message = L('太棒了！快速左右交替，变闪电甩掉商贩吃鱼！', 'Nice! Alternate rapidly to escape & eat the fish!');
       }
     }
 
@@ -2180,13 +2266,25 @@ export class CatGoingOutGame {
               nextX = -3.05;
               if (stall.intact && this.carryWarnCooldown <= 0) {
                 this.carryWarnCooldown = 2.4;
-                this.emitToast('嘴里还叼着鱼呢，先甩开商贩吃完再偷！', 'warn');
+                this.emitToast(
+                  L(
+                    '嘴里还叼着鱼呢，先甩开商贩吃完再偷！',
+                    'Already holding a fish! Escape & eat it first!',
+                  ),
+                  'warn',
+                );
               }
             } else if (stall.side === 'right' && nextX > 3.05) {
               nextX = 3.05;
               if (stall.intact && this.carryWarnCooldown <= 0) {
                 this.carryWarnCooldown = 2.4;
-                this.emitToast('嘴里还叼着鱼呢，先甩开商贩吃完再偷！', 'warn');
+                this.emitToast(
+                  L(
+                    '嘴里还叼着鱼呢，先甩开商贩吃完再偷！',
+                    'Already holding a fish! Escape & eat it first!',
+                  ),
+                  'warn',
+                );
               }
             }
           }
@@ -2220,7 +2318,13 @@ export class CatGoingOutGame {
         this.shake.add(0.14);
         if (this.passerbyToastCooldown <= 0) {
           this.passerbyToastCooldown = 2.2;
-          this.emitToast('被路人挡住往后推了！快左右绕开或上白墙！', 'warn');
+          this.emitToast(
+            L(
+              '被路人挡住往后推了！快左右绕开或上白墙！',
+              'Pushed back by a passerby! Steer around or hop on the wall!',
+            ),
+            'warn',
+          );
         }
       }
     } else {
@@ -2504,19 +2608,45 @@ export class CatGoingOutGame {
               const alongZ = Math.abs(this.catZ - stall.vendorZ);
               const besideX = Math.abs(this.catX - stall.vendorX);
               if (alongZ < this.config.vendorCatchRadius * 0.95 && besideX < 2.25) {
-                this.triggerCaught('在白墙上没有持续交替加速，被追上来的商贩踮脚一扫帚拍中了！');
+                this.triggerCaught(
+                  L(
+                    '在白墙上没有持续交替加速，被追上来的商贩踮脚一扫帚拍中了！',
+                    'Slowed down on the wall—the vendor reached up with a broom!',
+                  ),
+                  'wall_caught',
+                );
                 return;
               }
             } else {
               const catchDist = Math.hypot(this.catX - stall.vendorX, this.catZ - stall.vendorZ);
               const catchRadius = this.stunned ? this.config.vendorCatchRadius + 0.3 : this.config.vendorCatchRadius;
               if (catchDist < catchRadius && this.catY < 0.85) {
-                const reason = this.stunned
-                  ? '墙头未左右交替点按导致眩晕跌落，被追上来的商贩一把抓住了！'
-                  : stall.kind === 'fish'
-                    ? '偷鱼后未上白墙加速甩开，被追上来的鱼摊商贩用扫帚拦住了！'
-                    : `误踩了${STALL_LABEL[stall.kind]}没能甩开，被追上来的摊主用扫帚拦住了！`;
-                this.triggerCaught(reason);
+                if (this.stunned) {
+                  this.triggerCaught(
+                    L(
+                      '墙头未左右交替点按导致眩晕跌落，被追上来的商贩一把抓住了！',
+                      'Stunned off the wall and caught by the chasing vendor!',
+                    ),
+                    'wall_stun',
+                  );
+                } else if (stall.kind === 'fish') {
+                  this.triggerCaught(
+                    L(
+                      '偷鱼后未上白墙加速甩开，被追上来的鱼摊商贩用扫帚拦住了！',
+                      'Caught by the fishmonger—hop on the wall to escape faster!',
+                    ),
+                    'vendor',
+                  );
+                } else {
+                  const stallName = getStallLabel(stall.kind);
+                  this.triggerCaught(
+                    L(
+                      `误踩了${stallName}没能甩开，被追上来的摊主用扫帚拦住了！`,
+                      `Hit a ${stallName} and got swatted by the angry vendor!`,
+                    ),
+                    'wrong_stall',
+                  );
+                }
                 return;
               }
             }
@@ -2526,7 +2656,13 @@ export class CatGoingOutGame {
             const gapBehind = stall.vendorZ - this.catZ;
             if (gapBehind > 0 && gapBehind < 4.5) {
               this.wallChaseWarnCooldown = 2.6;
-              this.emitToast('商贩追到墙边了！快左右交替加速甩开！', 'danger');
+              this.emitToast(
+                L(
+                  '商贩追到墙边了！快左右交替加速甩开！',
+                  'Vendor right below the wall! Alternate A / D faster!',
+                ),
+                'danger',
+              );
             }
           }
         }
@@ -2579,7 +2715,12 @@ export class CatGoingOutGame {
           } else {
             this.cat.mouthFish.visible = false;
           }
-          this.floatScore.show(`+${gainedFish}条`, this.catX, this.catY + 1.5, this.catZ);
+          this.floatScore.show(
+            L(`+${gainedFish}条`, `+${gainedFish} 🐟`),
+            this.catX,
+            this.catY + 1.5,
+            this.catZ,
+          );
           this.levelFishEaten += gainedFish;
           this.escapedCount += 1;
           if (this.levelFishEaten > this.bestFish) {
@@ -2598,14 +2739,26 @@ export class CatGoingOutGame {
             const left = cfg.targetFish - this.levelFishEaten;
             this.emitToast(
               wasGolden
-                ? `✨ 双倍大金鱼吃完 +${gainedFish} 条！还差 ${left} 条过关！`
-                : `甩掉商贩，鲜鱼吃完 +${gainedFish} 条！还差 ${left} 条过关！`,
+                ? L(
+                    `✨ 双倍大金鱼吃完 +${gainedFish} 条！还差 ${left} 条过关！`,
+                    `✨ Ate 2x Golden Fish (+${gainedFish})! ${left} more to clear!`,
+                  )
+                : L(
+                    `甩掉商贩，鲜鱼吃完 +${gainedFish} 条！还差 ${left} 条过关！`,
+                    `Escaped & ate +${gainedFish} fish! ${left} more to clear!`,
+                  ),
               'score',
             );
           }
         } else {
           // 仅误踩水果 / 蔬菜 / 面包摊：甩开后脱险清仇恨，但没有鱼
-          this.emitToast('好险甩开了摊主！误踩非鱼摊没有鱼哦，认准带金圈的鱼摊！', 'boost');
+          this.emitToast(
+            L(
+              '好险甩开了摊主！误踩非鱼摊没有鱼哦，认准带金圈的鱼摊！',
+              'Close call! Decoy stalls have no fish—aim for gold-ring fish stalls!',
+            ),
+            'boost',
+          );
         }
         this.emitHud();
       }
@@ -2626,7 +2779,13 @@ export class CatGoingOutGame {
       this.waitingClearHate = true;
       if (!this.clearHateWarned) {
         this.clearHateWarned = true;
-        this.emitToast('目标鱼数已够！快甩掉身后的追兵清仇恨即可立刻过关！', 'boost');
+        this.emitToast(
+          L(
+            '目标鱼数已够！快甩掉身后的追兵清仇恨即可立刻过关！',
+            'Fish goal reached! Shake the remaining chasers to clear the stage!',
+          ),
+          'boost',
+        );
       }
     } else {
       this.waitingClearHate = false;

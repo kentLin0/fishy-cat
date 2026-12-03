@@ -1,3 +1,4 @@
+import { formatDurationMs, L } from './i18n';
 import { TOTAL_LEVELS } from './levels';
 import type {
   LeaderboardAdapter,
@@ -39,18 +40,9 @@ export interface LeaderboardViewData {
   message: string;
 }
 
-/** 将通关毫秒数格式化为清晰易读的竞速时间（如 14.28秒 / 02:35.12） */
+/** 将通关毫秒数格式化为清晰易读的竞速时间（如 14.28秒 / 14.28s / 02:35.12） */
 export function formatClearTimeMs(ms: number): string {
-  if (!Number.isFinite(ms) || ms <= 0) return '--';
-  const totalSeconds = ms / 1000;
-  if (totalSeconds < 60) {
-    return `${totalSeconds.toFixed(2)}秒`;
-  }
-  const mins = Math.floor(totalSeconds / 60);
-  const secs = totalSeconds - mins * 60;
-  const minText = String(mins).padStart(2, '0');
-  const secText = secs < 10 ? `0${secs.toFixed(2)}` : secs.toFixed(2);
-  return `${minText}:${secText}`;
+  return formatDurationMs(ms);
 }
 
 export function boardKeyForQuery(tab: LeaderboardTab, level: number): string {
@@ -167,7 +159,10 @@ export class GameLeaderboardService {
         self: null,
         selfPlayerId: '',
         total: 0,
-        message: '当前为独立网页版，下方已保存你的本机最快通关纪录',
+        message: L(
+          '当前为独立网页版，下方已保存你的本机最快通关纪录',
+          'Standalone web build — your personal best clear times are saved below.',
+        ),
       };
     }
 
@@ -183,7 +178,10 @@ export class GameLeaderboardService {
         self: null,
         selfPlayerId: '',
         total: 0,
-        message: '平台连接失败，当前处于离线或尚未取得平台身份',
+        message: L(
+          '平台连接失败，当前处于离线或尚未取得平台身份',
+          'Platform connection failed. Offline or missing session identity.',
+        ),
       };
     }
 
@@ -198,8 +196,14 @@ export class GameLeaderboardService {
       const items = Array.isArray(ranking.items) ? ranking.items : [];
       const emptyTip =
         tab === 'all'
-          ? '暂无玩家全通 10 关，快来抢占首个全通速通榜首！'
-          : `第 ${safeLevel} 关暂无速通纪录，快来抢下最快通关！`;
+          ? L(
+              '暂无玩家全通 10 关，快来抢占首个全通速通榜首！',
+              'No full-run clears yet — claim the #1 10-stage speedrun spot!',
+            )
+          : L(
+              `第 ${safeLevel} 关暂无速通纪录，快来抢下最快通关！`,
+              `No Stage ${safeLevel} records yet — set the fastest clear time!`,
+            );
       return {
         tab,
         level: safeLevel,
@@ -224,7 +228,9 @@ export class GameLeaderboardService {
           self: null,
           selfPlayerId,
           total: 0,
-          message: ranking.message || '排行榜服务暂不可用，请稍后重试',
+          message:
+            ranking.message ||
+            L('排行榜服务暂不可用，请稍后重试', 'Leaderboard temporarily unavailable. Please retry.'),
         };
       }
       return {
@@ -236,7 +242,10 @@ export class GameLeaderboardService {
         self: null,
         selfPlayerId: '',
         total: 0,
-        message: '平台连接已断开，请重新加载游戏以恢复排行',
+        message: L(
+          '平台连接已断开，请重新加载游戏以恢复排行',
+          'Platform disconnected. Reload the game to restore rankings.',
+        ),
       };
     }
 
@@ -249,7 +258,12 @@ export class GameLeaderboardService {
       self: null,
       selfPlayerId,
       total: 0,
-      message: ranking.message || `加载失败（${ranking.result || 'UNKNOWN'}）`,
+      message:
+        ranking.message ||
+        L(
+          `加载失败（${ranking.result || 'UNKNOWN'}）`,
+          `Failed to load (${ranking.result || 'UNKNOWN'})`,
+        ),
     };
   }
 }

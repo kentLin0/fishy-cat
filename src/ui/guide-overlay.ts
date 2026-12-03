@@ -1,3 +1,4 @@
+import { L } from '../i18n';
 import type { ControlLogicalRect, GameInput } from '../input/input-layer';
 import type { InputPlatform } from '../input/input-platform';
 import type { GuidePromptState } from '../types';
@@ -103,8 +104,8 @@ export class GuideOverlay {
           <span class="keycap-sub" data-role="key-left-sub">← 向左</span>
         </div>
         <div class="guide-pc-keycap keycap-space hidden" data-key="space">
-          <span class="keycap-main">Space 空格</span>
-          <span class="keycap-sub">或 W / ↑ 跳上白墙</span>
+          <span class="keycap-main" data-role="key-space-main">Space 空格</span>
+          <span class="keycap-sub" data-role="key-space-sub">或 W / ↑ 跳上白墙</span>
         </div>
         <div class="guide-pc-keycap" data-key="right">
           <span class="keycap-main">D</span>
@@ -148,7 +149,10 @@ export class GuideOverlay {
     }
 
     this.root.classList.remove('hidden');
-    this.stepBadge.textContent = `新手实操 ${state.stepIndex}/${state.totalSteps}`;
+    this.stepBadge.textContent = L(
+      `新手实操 ${state.stepIndex}/${state.totalSteps}`,
+      `Tutorial ${state.stepIndex}/${state.totalSteps}`,
+    );
     this.bannerText.textContent = this.formatPlatformMessage(state);
     this.banner.classList.toggle('is-slowmo', state.slowMo);
 
@@ -175,6 +179,17 @@ export class GuideOverlay {
     }
   }
 
+  /** 语言切换后立即刷新当前实操引导文案与键帽提示 */
+  applyLocale(): void {
+    const spaceMain = this.pcKeySpace.querySelector<HTMLSpanElement>('[data-role="key-space-main"]');
+    const spaceSub = this.pcKeySpace.querySelector<HTMLSpanElement>('[data-role="key-space-sub"]');
+    if (spaceMain) spaceMain.textContent = L('Space 空格', 'Space');
+    if (spaceSub) spaceSub.textContent = L('或 W / ↑ 跳上白墙', 'or W / ↑ Hop onto wall');
+    if (this.lastState.active) {
+      this.update(this.lastState);
+    }
+  }
+
   /** 视口或按钮排版刷新时，重新把手指精确对齐到虚拟按钮/键帽 */
   refreshLayout(): void {
     if (!this.lastState.active) return;
@@ -188,25 +203,66 @@ export class GuideOverlay {
   private formatPlatformMessage(state: GuidePromptState): string {
     if (this.platform === 'mobile') {
       if (state.step === 'steer_to_fish') {
-        const dirWord = state.steerDir === 'right' ? '右' : '左';
-        return `向${dirWord}滑动左下摇杆，靠近金圈鱼摊偷鱼！`;
+        return state.steerDir === 'right'
+          ? L('向右滑动左下摇杆，靠近金圈鱼摊偷鱼！', 'Drag stick RIGHT toward the gold-ring fish stall!')
+          : L('向左滑动左下摇杆，靠近金圈鱼摊偷鱼！', 'Drag stick LEFT toward the gold-ring fish stall!');
       }
-      if (state.step === 'jump_wall') return '商贩追来啦！点击高亮【跳墙】上白墙防盗网！';
-      if (state.step === 'wall_left') return '点击高亮【左摆】，开始防盗网蛇行加速！';
-      if (state.step === 'wall_right') return '马上点击高亮【右摆】，左右交替加速！';
-      if (state.step === 'wall_sprint') return '太棒了！快速左右交替点击，甩开商贩吃鱼过关！';
+      if (state.step === 'jump_wall') {
+        return L(
+          '商贩追来啦！点击高亮【跳墙】上白墙防盗网！',
+          'Vendor chasing! Tap [Wall] to leap onto the white wall!',
+        );
+      }
+      if (state.step === 'wall_left') {
+        return L(
+          '点击高亮【左摆】，开始防盗网蛇行加速！',
+          'Tap [Left] to start weaving along the wall bars!',
+        );
+      }
+      if (state.step === 'wall_right') {
+        return L(
+          '马上点击高亮【右摆】，左右交替加速！',
+          'Now tap [Right]! Alternate Left & Right to speed up!',
+        );
+      }
+      if (state.step === 'wall_sprint') {
+        return L(
+          '太棒了！快速左右交替点击，甩开商贩吃鱼过关！',
+          'Nice! Keep alternating Left / Right to go lightning & escape!',
+        );
+      }
       return state.message;
     }
 
     if (state.step === 'steer_to_fish') {
-      const keyName = state.steerDir === 'right' ? 'D' : 'A';
-      const dirWord = state.steerDir === 'right' ? '右' : '左';
-      return `按住【${keyName}】键向${dirWord}靠拢，跳上金圈鱼摊偷鱼！`;
+      return state.steerDir === 'right'
+        ? L('按住【D】键向右靠拢，跳上金圈鱼摊偷鱼！', 'Hold [D] to steer RIGHT into the gold-ring fish stall!')
+        : L('按住【A】键向左靠拢，跳上金圈鱼摊偷鱼！', 'Hold [A] to steer LEFT into the gold-ring fish stall!');
     }
-    if (state.step === 'jump_wall') return '商贩追来啦！按【Space 空格】跃上白墙防盗网！';
-    if (state.step === 'wall_left') return '按【A】键左摆，开始防盗网蛇行加速！';
-    if (state.step === 'wall_right') return '马上按【D】键右摆，左右交替加速！';
-    if (state.step === 'wall_sprint') return '太棒了！快速交替按【A / D】，变闪电甩掉商贩过关！';
+    if (state.step === 'jump_wall') {
+      return L(
+        '商贩追来啦！按【Space 空格】跃上白墙防盗网！',
+        'Vendor chasing! Press [Space] to leap onto the white wall!',
+      );
+    }
+    if (state.step === 'wall_left') {
+      return L(
+        '按【A】键左摆，开始防盗网蛇行加速！',
+        'Press [A] to weave left along the wall bars!',
+      );
+    }
+    if (state.step === 'wall_right') {
+      return L(
+        '马上按【D】键右摆，左右交替加速！',
+        'Now press [D]! Alternate A & D to build speed!',
+      );
+    }
+    if (state.step === 'wall_sprint') {
+      return L(
+        '太棒了！快速交替按【A / D】，变闪电甩掉商贩过关！',
+        'Awesome! Alternate [A / D] rapidly to go lightning & escape!',
+      );
+    }
     return state.message;
   }
 
@@ -245,6 +301,10 @@ export class GuideOverlay {
 
     const leftSub = this.pcKeyA.querySelector<HTMLSpanElement>('[data-role="key-left-sub"]')!;
     const rightSub = this.pcKeyD.querySelector<HTMLSpanElement>('[data-role="key-right-sub"]')!;
+    const spaceMain = this.pcKeySpace.querySelector<HTMLSpanElement>('[data-role="key-space-main"]');
+    const spaceSub = this.pcKeySpace.querySelector<HTMLSpanElement>('[data-role="key-space-sub"]');
+    if (spaceMain) spaceMain.textContent = L('Space 空格', 'Space');
+    if (spaceSub) spaceSub.textContent = L('或 W / ↑ 跳上白墙', 'or W / ↑ Hop onto wall');
 
     let activeKeyEl: HTMLDivElement | null = null;
 
@@ -263,8 +323,8 @@ export class GuideOverlay {
       this.pcKeyD.classList.remove('hidden');
 
       if (step === 'steer_to_fish') {
-        leftSub.textContent = '← 向左靠拢';
-        rightSub.textContent = '向右靠拢 →';
+        leftSub.textContent = L('← 向左靠拢', '← Steer Left');
+        rightSub.textContent = L('向右靠拢 →', 'Steer Right →');
         const hotLeft = state.steerDir !== 'right';
         this.pcKeyA.classList.toggle('is-key-hot', hotLeft);
         this.pcKeyA.classList.toggle('is-key-muted', !hotLeft);
@@ -272,8 +332,8 @@ export class GuideOverlay {
         this.pcKeyD.classList.toggle('is-key-muted', hotLeft);
         activeKeyEl = hotLeft ? this.pcKeyA : this.pcKeyD;
       } else {
-        leftSub.textContent = '← 左摆加速';
-        rightSub.textContent = '右摆加速 →';
+        leftSub.textContent = L('← 左摆加速', '← Weave Left');
+        rightSub.textContent = L('右摆加速 →', 'Weave Right →');
         const hotLeft = state.highlightTarget === 'wallLeft';
         const hotRight = state.highlightTarget === 'wallRight';
         this.pcKeyA.classList.toggle('is-key-hot', hotLeft);

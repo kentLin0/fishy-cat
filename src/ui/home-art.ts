@@ -1,0 +1,148 @@
+/**
+ * 首页裸眼 3D 关卡卡片、首页 3D 软黏土角标挂件与 3D 木牌排行榜视觉资产清单。
+ * 全部使用离线高画质透明 WebP，零外部网络请求，并由 sync-craft.mjs 自动同步至 Craft 壳。
+ */
+import lv01CardUrl from '../assets/ui/cards/lv01-card.webp';
+import lv02CardUrl from '../assets/ui/cards/lv02-card.webp';
+import lv03CardUrl from '../assets/ui/cards/lv03-card.webp';
+import lv04CardUrl from '../assets/ui/cards/lv04-card.webp';
+import lv05CardUrl from '../assets/ui/cards/lv05-card.webp';
+import lv06CardUrl from '../assets/ui/cards/lv06-card.webp';
+import lv07CardUrl from '../assets/ui/cards/lv07-card.webp';
+import lv08CardUrl from '../assets/ui/cards/lv08-card.webp';
+import lv09CardUrl from '../assets/ui/cards/lv09-card.webp';
+import lv10CardUrl from '../assets/ui/cards/lv10-card.webp';
+
+import hudFishBadgeUrl from '../assets/ui/home/hud-fish-badge.webp';
+import btnRankWoodUrl from '../assets/ui/home/btn-rank-wood.webp';
+import btnLangWoodUrl from '../assets/ui/home/btn-lang-wood.webp';
+import btnReplayWoodUrl from '../assets/ui/home/btn-replay-wood.webp';
+
+import rankFrameUrl from '../assets/ui/rank/rank-frame.webp';
+import medalGoldUrl from '../assets/ui/rank/medal-gold.webp';
+import medalSilverUrl from '../assets/ui/rank/medal-silver.webp';
+import medalBronzeUrl from '../assets/ui/rank/medal-bronze.webp';
+
+import btnArrowLeftUrl from '../assets/ui/levels/btn-arrow-left.png';
+import btnCloseWoodUrl from '../assets/ui/levels/btn-close-wood.png';
+import badgeLockUrl from '../assets/ui/levels/badge-lock.png';
+import badgeClearedUrl from '../assets/ui/levels/badge-cleared.png';
+import btnOrangeWoodUrl from '../assets/ui/levels/btn-orange-wood.png';
+import { STALL_ART } from './stall-modal';
+
+export const LEVEL_CARD_ART: Readonly<Record<number, string>> = {
+  1: lv01CardUrl,
+  2: lv02CardUrl,
+  3: lv03CardUrl,
+  4: lv04CardUrl,
+  5: lv05CardUrl,
+  6: lv06CardUrl,
+  7: lv07CardUrl,
+  8: lv08CardUrl,
+  9: lv09CardUrl,
+  10: lv10CardUrl,
+};
+
+/** 每张裸眼 3D 卡片对应的底部 Q 版艺术字主题配色（与卡片立体边框色调严丝合缝呼应） */
+export interface LevelCardTheme {
+  accent: string;
+  accentDeep: string;
+  pillBg: string;
+  pillBorder: string;
+  pillText: string;
+}
+
+export const LEVEL_CARD_THEMES: Readonly<Record<number, LevelCardTheme>> = {
+  1: {
+    accent: '#2c8a6d',
+    accentDeep: '#1d5e49',
+    pillBg: 'rgba(130, 206, 179, 0.24)',
+    pillBorder: 'rgba(72, 166, 134, 0.5)',
+    pillText: '#22654f',
+  },
+  2: {
+    accent: '#d97b1e',
+    accentDeep: '#8c440a',
+    pillBg: 'rgba(247, 198, 96, 0.28)',
+    pillBorder: 'rgba(222, 154, 46, 0.52)',
+    pillText: '#8a4c0f',
+  },
+  3: {
+    accent: '#1e8a9c',
+    accentDeep: '#135766',
+    pillBg: 'rgba(104, 204, 214, 0.24)',
+    pillBorder: 'rgba(54, 162, 178, 0.5)',
+    pillText: '#16606e',
+  },
+  4: {
+    accent: '#d95338',
+    accentDeep: '#8f2918',
+    pillBg: 'rgba(245, 132, 108, 0.24)',
+    pillBorder: 'rgba(224, 92, 68, 0.5)',
+    pillText: '#9a2e1b',
+  },
+  5: {
+    accent: '#2374cf',
+    accentDeep: '#16498a',
+    pillBg: 'rgba(116, 182, 248, 0.25)',
+    pillBorder: 'rgba(64, 142, 224, 0.5)',
+    pillText: '#1a5496',
+  },
+  6: {
+    accent: '#2c864e',
+    accentDeep: '#1c5833',
+    pillBg: 'rgba(126, 204, 146, 0.26)',
+    pillBorder: 'rgba(68, 162, 96, 0.5)',
+    pillText: '#1f6138',
+  },
+  7: {
+    accent: '#c97816',
+    accentDeep: '#854608',
+    pillBg: 'rgba(246, 192, 84, 0.28)',
+    pillBorder: 'rgba(214, 144, 34, 0.52)',
+    pillText: '#82490a',
+  },
+  8: {
+    accent: '#1888cc',
+    accentDeep: '#0f5185',
+    pillBg: 'rgba(104, 200, 250, 0.26)',
+    pillBorder: 'rgba(42, 158, 226, 0.54)',
+    pillText: '#11588a',
+  },
+  9: {
+    accent: '#d64b2a',
+    accentDeep: '#8b2410',
+    pillBg: 'rgba(248, 134, 96, 0.26)',
+    pillBorder: 'rgba(222, 86, 52, 0.54)',
+    pillText: '#942b14',
+  },
+  10: {
+    accent: '#c77c0c',
+    accentDeep: '#7d4404',
+    pillBg: 'rgba(255, 212, 92, 0.34)',
+    pillBorder: 'rgba(224, 160, 26, 0.62)',
+    pillText: '#7c4706',
+  },
+};
+
+export const HOME_UI_ART = {
+  fishBadge: hudFishBadgeUrl,
+  btnRankWood: btnRankWoodUrl,
+  btnLangWood: btnLangWoodUrl,
+  btnReplayWood: btnReplayWoodUrl,
+  btnSoundWood: STALL_ART.btnSoundWood,
+  btnGreenWood: STALL_ART.btnGreenWood,
+  btnOrangeWood: btnOrangeWoodUrl,
+  btnArrowLeft: btnArrowLeftUrl,
+  btnCloseWood: btnCloseWoodUrl,
+  badgeLock: badgeLockUrl,
+  badgeCleared: badgeClearedUrl,
+} as const;
+
+export const RANK_UI_ART = {
+  frame: rankFrameUrl,
+  medalGold: medalGoldUrl,
+  medalSilver: medalSilverUrl,
+  medalBronze: medalBronzeUrl,
+  btnCloseWood: btnCloseWoodUrl,
+} as const;

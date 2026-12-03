@@ -8,6 +8,14 @@ export type DirectionKey = 'left' | 'right';
 
 export type StallKind = 'fish' | 'fruit' | 'veggie' | 'bakery';
 
+export type CaughtKind =
+  | 'vendor'
+  | 'wrong_stall'
+  | 'wall_caught'
+  | 'wall_stun'
+  | 'pushed'
+  | 'timeout';
+
 export type GuideStep =
   | 'none'
   | 'steer_to_fish'
@@ -105,6 +113,7 @@ export interface HudSnapshot {
   stunned: boolean;
   stunRemaining: number;
   caught: boolean;
+  caughtKind?: CaughtKind;
   caughtReason: string;
   speed: number;
   /** 0..1 危险程度（追兵逼近 / 被路人推向画面下缘 / 末10秒），驱动屏幕红色暗角 */
@@ -127,6 +136,7 @@ export interface ToastNotice {
 
 export interface GameProbeSnapshot {
   engine: 'js3d';
+  locale?: 'zh' | 'en';
   ready: boolean;
   frameCount: number;
   viewport: {

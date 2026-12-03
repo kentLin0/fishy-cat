@@ -1,3 +1,4 @@
+import { L } from '../i18n';
 import { TOTAL_LEVELS } from '../levels';
 import type { LeaderboardEntry } from '../platform-bridge/contracts';
 import {
@@ -7,16 +8,24 @@ import {
   type LeaderboardViewData,
 } from '../leaderboard-service';
 import type { PlayerProgressState } from '../progression';
+import { RANK_UI_ART } from './home-art';
+import { subtitleSproutSvg } from './stall-modal';
 
 export interface LeaderboardOverlayHandlers {
   onReload: () => void;
   onVisibilityChange: () => void;
 }
 
+const MEDAL_ART_BY_RANK: Readonly<Record<number, string>> = {
+  1: RANK_UI_ART.medalGold,
+  2: RANK_UI_ART.medalSilver,
+  3: RANK_UI_ART.medalBronze,
+};
+
 /**
- * 全服云端速通排行榜弹窗（按最快通关耗时升序排名，用时越短排越前）：
- * - Tab 1：单关最快榜（支持一键切换第 1~10 关）
- * - Tab 2：全 10 关总速通榜（10 关最佳用时总和）
+ * 3D 软黏土「鱼市极速荣誉木榜」全服排行榜弹窗：
+ * - 以 4:5 戴皇冠抱大金鱼奖杯的青绿雨棚原木大框为主视觉，右上角挂 3D 圆木关闭扣；
+ * - 顶部 Q 版圆润立体艺术字标题，内置 5×2 整齐十关木签、3D 金/银/铜小鱼奖牌榜单与底部鼠尾草绿战绩条；
  * - 严格遵循平台排行榜规范：先 loading → whenReady → isReady → query；绝不造假榜。
  */
 export class LeaderboardOverlay {
@@ -32,6 +41,9 @@ export class LeaderboardOverlay {
   private readonly listContainer: HTMLDivElement;
   private readonly selfBar: HTMLDivElement;
   private readonly subtitleEl: HTMLParagraphElement;
+  private readonly titleEl: HTMLHeadingElement;
+  private readonly closeBtn: HTMLButtonElement;
+  private readonly tabsWrapEl: HTMLDivElement;
 
   private visible = false;
   private activeTab: LeaderboardTab = 'level';
@@ -49,33 +61,43 @@ export class LeaderboardOverlay {
     this.handlers = handlers;
 
     this.root = document.createElement('div');
-    this.root.className = 'modal-wrap hidden';
+    this.root.className = 'modal-wrap rank-modal-wrap hidden';
     this.root.innerHTML = `
-      <div class="modal-card rank-card" data-role="rank-card">
-        <div class="rank-head">
-          <div class="rank-head-title">
-            <span class="badge-pill rank-pill">最快通关榜</span>
-            <h2 class="rank-title">谁偷鱼通关最快</h2>
+      <div class="modal-card rank-card rank-wood-shell" data-role="rank-card">
+        <div class="rank-wood-stage">
+          <img class="rank-frame-bg" src="${RANK_UI_ART.frame}" alt="" draggable="false" />
+
+          <button type="button" class="lv-round-wood-btn rank-close-wood-btn" data-qa="rank-close" aria-label="关闭排行榜" title="关闭（Esc）">
+            <img src="${RANK_UI_ART.btnCloseWood}" alt="" draggable="false" />
+          </button>
+
+          <div class="rank-board-inner">
+            <div class="rank-wood-head">
+              ${subtitleSproutSvg('left')}
+              <h2 class="rank-title" data-role="rank-title" data-text="谁偷鱼通关最快">谁偷鱼通关最快</h2>
+              ${subtitleSproutSvg('right')}
+            </div>
+
+            <div class="rank-tabs" data-role="rank-tabs" role="tablist" aria-label="排行榜切换">
+              <button type="button" class="rank-tab is-active" data-qa="rank-tab-level" data-tab="level" role="tab" aria-selected="true">单关最快榜</button>
+              <button type="button" class="rank-tab" data-qa="rank-tab-all" data-tab="all" role="tab" aria-selected="false">全 10 关总速通</button>
+            </div>
+
+            <div class="rank-level-bar" data-role="rank-level-bar" aria-label="选择关卡榜单"></div>
+
+            <p class="rank-sub" data-role="rank-sub">按通关用时从快到慢排名，越快名次越靠前</p>
+
+            <div class="rank-body" data-role="rank-body"></div>
+            <div class="rank-self-bar" data-role="rank-self"></div>
           </div>
-          <button type="button" class="rank-close-btn" data-qa="rank-close" aria-label="关闭排行榜">关闭</button>
         </div>
-
-        <div class="rank-tabs" role="tablist" aria-label="排行榜切换">
-          <button type="button" class="rank-tab is-active" data-qa="rank-tab-level" data-tab="level" role="tab" aria-selected="true">单关最快榜</button>
-          <button type="button" class="rank-tab" data-qa="rank-tab-all" data-tab="all" role="tab" aria-selected="false">全 10 关总速通</button>
-        </div>
-
-        <div class="rank-level-bar" data-role="rank-level-bar" aria-label="选择关卡榜单"></div>
-
-        <p class="rank-sub" data-role="rank-sub">按通关用时从快到慢排名，越快名次越靠前</p>
-
-        <div class="rank-body" data-role="rank-body"></div>
-        <div class="rank-self-bar" data-role="rank-self"></div>
       </div>
     `;
     parent.append(this.root);
 
     this.card = this.root.querySelector<HTMLDivElement>('[data-role="rank-card"]')!;
+    this.titleEl = this.root.querySelector<HTMLHeadingElement>('[data-role="rank-title"]')!;
+    this.tabsWrapEl = this.root.querySelector<HTMLDivElement>('[data-role="rank-tabs"]')!;
     this.levelBar = this.root.querySelector<HTMLDivElement>('[data-role="rank-level-bar"]')!;
     this.listContainer = this.root.querySelector<HTMLDivElement>('[data-role="rank-body"]')!;
     this.selfBar = this.root.querySelector<HTMLDivElement>('[data-role="rank-self"]')!;
@@ -103,7 +125,7 @@ export class LeaderboardOverlay {
       chip.type = 'button';
       chip.className = 'rank-lv-chip';
       chip.dataset.qa = `rank-lv-${lv}`;
-      chip.textContent = `第${lv}关`;
+      chip.textContent = L(`第${lv}关`, `Lv.${lv}`);
       chip.addEventListener('click', () => {
         chip.blur();
         if (this.activeLevel === lv && this.activeTab === 'level') return;
@@ -116,9 +138,9 @@ export class LeaderboardOverlay {
       this.levelChipButtons.set(lv, chip);
     }
 
-    const closeBtn = this.root.querySelector<HTMLButtonElement>('[data-qa="rank-close"]')!;
-    closeBtn.addEventListener('click', () => {
-      closeBtn.blur();
+    this.closeBtn = this.root.querySelector<HTMLButtonElement>('[data-qa="rank-close"]')!;
+    this.closeBtn.addEventListener('click', () => {
+      this.closeBtn.blur();
       this.close();
     });
 
@@ -126,7 +148,28 @@ export class LeaderboardOverlay {
       if (event.target === this.root) this.close();
     });
 
+    this.applyLocale();
+  }
+
+  applyLocale(): void {
+    const titleText = L('谁偷鱼通关最快', 'Fastest Fish Bandits');
+    this.titleEl.textContent = titleText;
+    this.titleEl.setAttribute('data-text', titleText);
+    this.closeBtn.setAttribute('aria-label', L('关闭排行榜', 'Close leaderboard'));
+    this.closeBtn.title = L('关闭（Esc）', 'Close (Esc)');
+    this.tabsWrapEl.setAttribute('aria-label', L('排行榜切换', 'Switch leaderboard tab'));
+    this.levelBar.setAttribute('aria-label', L('选择关卡榜单', 'Choose stage leaderboard'));
+    this.tabButtons.get('level')!.textContent = L('单关最快榜', 'Stage Best');
+    this.tabButtons.get('all')!.textContent = L('全 10 关总速通', '10-Stage Total');
+    for (const [lv, chip] of this.levelChipButtons) {
+      chip.textContent = L(`第${lv}关`, `Lv.${lv}`);
+    }
     this.syncTabButtons();
+    if (this.visible) {
+      void this.loadActiveBoard();
+    } else {
+      this.renderSelfFooter(null, '');
+    }
   }
 
   isVisible(): boolean {
@@ -188,19 +231,25 @@ export class LeaderboardOverlay {
     }
     this.subtitleEl.textContent =
       this.activeTab === 'all'
-        ? '10 关各自最快用时相加，全通关耗时越短排名越靠前'
-        : `第 ${this.activeLevel} 关最快通关榜：用时越短名次越靠前`;
+        ? L(
+            '10 关各自最快用时相加，全通关耗时越短排名越靠前',
+            'Sum of fastest clears across all 10 stages — shorter total ranks higher',
+          )
+        : L(
+            `第 ${this.activeLevel} 关最快通关榜 · 用时越短名次越靠前`,
+            `Stage ${this.activeLevel} speedrun board · Faster clear ranks higher`,
+          );
   }
 
   private renderLoading(): void {
     this.listContainer.replaceChildren();
     const wrap = document.createElement('div');
-    wrap.className = 'rank-state';
+    wrap.className = 'rank-state-box';
     const spinner = document.createElement('div');
     spinner.className = 'rank-spinner';
     const text = document.createElement('p');
-    text.className = 'rank-state-desc';
-    text.textContent = '正在拉取全服最快通关榜单…';
+    text.className = 'rank-state-text';
+    text.textContent = L('正在拉取全服最快通关榜单…', 'Loading speedrun leaderboard…');
     wrap.append(spinner, text);
     this.listContainer.append(wrap);
     this.renderSelfFooter(null, '');
@@ -236,42 +285,63 @@ export class LeaderboardOverlay {
     }
 
     const box = document.createElement('div');
-    box.className = 'rank-state';
+    box.className = 'rank-state-box';
+
+    const medalIcon = document.createElement('img');
+    medalIcon.className = 'rank-state-medal';
+    medalIcon.src = RANK_UI_ART.medalGold;
+    medalIcon.alt = '';
+    medalIcon.draggable = false;
+
     const title = document.createElement('h3');
     title.className = 'rank-state-title';
     const desc = document.createElement('p');
-    desc.className = 'rank-state-desc';
+    desc.className = 'rank-state-text';
 
     if (data.status === 'empty') {
-      title.textContent = '暂无速通纪录';
-      desc.textContent = data.message || '快来抢下全服最快通关榜首！';
-      box.append(title, desc);
-    } else if (data.status === 'local_only') {
-      title.textContent = '本机速通纪录';
-      desc.textContent = data.message || '当前为独立网页模式，下方展示你的个人最快通关纪录。';
-      box.append(title, desc);
-    } else if (data.status === 'not_ready') {
-      title.textContent = '平台连接失败';
+      title.textContent = L('暂无速通纪录', 'No Records Yet');
       desc.textContent =
-        data.message || '暂未获取到平台身份，请点击下方按钮重新加载游戏后再查看全服排名。';
+        data.message || L('快来抢下全服最快通关榜首！', 'Be the first to claim the #1 spot!');
+      box.append(medalIcon, title, desc);
+    } else if (data.status === 'local_only') {
+      title.textContent = L('本机速通纪录', 'Personal Best Times');
+      desc.textContent =
+        data.message ||
+        L(
+          '当前为独立网页模式，下方展示你的个人最快通关纪录。',
+          'Standalone web mode — your personal best times are tracked below.',
+        );
+      box.append(medalIcon, title, desc);
+    } else if (data.status === 'not_ready') {
+      title.textContent = L('平台连接失败', 'Connection Failed');
+      desc.textContent =
+        data.message ||
+        L(
+          '暂未获取到平台身份，请点击下方按钮重新加载游戏后再查看全服排名。',
+          'Unable to fetch player session. Reload the game to view global rankings.',
+        );
       const reloadBtn = document.createElement('button');
       reloadBtn.type = 'button';
       reloadBtn.className = 'primary-btn rank-action-btn';
       reloadBtn.dataset.qa = 'rank-reload-game';
-      reloadBtn.textContent = '重新加载游戏';
+      reloadBtn.textContent = L('重新加载游戏', 'Reload Game');
       reloadBtn.addEventListener('click', () => {
         reloadBtn.blur();
         this.handlers.onReload();
       });
       box.append(title, desc, reloadBtn);
     } else {
-      title.textContent = data.status === 'unavailable_ready' ? '暂不可用' : '加载失败';
-      desc.textContent = data.message || '排行榜请求未完成，请点击重试。';
+      title.textContent =
+        data.status === 'unavailable_ready'
+          ? L('暂不可用', 'Unavailable')
+          : L('加载失败', 'Load Failed');
+      desc.textContent =
+        data.message || L('排行榜请求未完成，请点击重试。', 'Could not load rankings. Please retry.');
       const retryBtn = document.createElement('button');
       retryBtn.type = 'button';
       retryBtn.className = 'primary-btn rank-action-btn';
       retryBtn.dataset.qa = 'rank-retry';
-      retryBtn.textContent = '重试';
+      retryBtn.textContent = L('重试', 'Retry');
       retryBtn.addEventListener('click', () => {
         retryBtn.blur();
         void this.loadActiveBoard();
@@ -289,12 +359,25 @@ export class LeaderboardOverlay {
 
     const rankEl = document.createElement('span');
     rankEl.className = 'rank-pos';
-    rankEl.textContent = item.rank <= 3 ? ['🥇', '🥈', '🥉'][item.rank - 1] : String(item.rank);
+    const medalUrl = MEDAL_ART_BY_RANK[item.rank];
+    if (medalUrl) {
+      const img = document.createElement('img');
+      img.className = 'rank-medal-img';
+      img.src = medalUrl;
+      img.alt = `#${item.rank}`;
+      img.draggable = false;
+      rankEl.append(img);
+    } else {
+      const num = document.createElement('span');
+      num.className = 'rank-num-badge';
+      num.textContent = String(item.rank);
+      rankEl.append(num);
+    }
 
     const nameEl = document.createElement('span');
     nameEl.className = 'rank-name';
-    const rawName = (item.player_name || '').trim() || '匿名小猫';
-    nameEl.textContent = isSelf ? `${rawName}（我）` : rawName;
+    const rawName = (item.player_name || '').trim() || L('匿名小猫', 'Stray Cat');
+    nameEl.textContent = isSelf ? L(`${rawName}（我）`, `${rawName} (You)`) : rawName;
 
     const timeEl = document.createElement('span');
     timeEl.className = 'rank-score';
@@ -311,7 +394,7 @@ export class LeaderboardOverlay {
       this.selfBar.dataset.mode = 'cloud';
       const left = document.createElement('span');
       left.className = 'rank-self-label';
-      left.textContent = `我的排名：第 ${self.rank} 名`;
+      left.textContent = L(`我的排名：第 ${self.rank} 名`, `Your Rank: #${self.rank}`);
 
       const right = document.createElement('strong');
       right.className = 'rank-self-val';
@@ -330,12 +413,17 @@ export class LeaderboardOverlay {
       const totalMs = this.progress?.bestTotalClearMs ?? 0;
       const cleared = this.progress?.highestLevelCleared ?? 0;
       left.textContent =
-        totalMs > 0 ? '我的 10 关最快总用时' : `已通 ${cleared}/${TOTAL_LEVELS} 关 · 通关第 10 关上榜`;
-      right.textContent = totalMs > 0 ? formatClearTimeMs(totalMs) : '未完赛';
+        totalMs > 0
+          ? L('我的 10 关最快总用时', 'My 10-Stage Total Best')
+          : L(
+              `已通 ${cleared}/${TOTAL_LEVELS} 关 · 通关第 10 关上榜`,
+              `${cleared}/${TOTAL_LEVELS} Cleared · Finish Lv.10 to rank`,
+            );
+      right.textContent = totalMs > 0 ? formatClearTimeMs(totalMs) : L('未完赛', 'Incomplete');
     } else {
       const lvMs = this.progress?.levelBestTimesMs?.[this.activeLevel] ?? 0;
-      left.textContent = `我的第 ${this.activeLevel} 关最快`;
-      right.textContent = lvMs > 0 ? formatClearTimeMs(lvMs) : '未通关';
+      left.textContent = L(`我的第 ${this.activeLevel} 关最快`, `My Stage ${this.activeLevel} Best`);
+      right.textContent = lvMs > 0 ? formatClearTimeMs(lvMs) : L('未通关', 'Not cleared');
     }
     this.selfBar.append(left, right);
   }

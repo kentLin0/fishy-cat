@@ -10,6 +10,7 @@ import btnGreenWoodUrl from '../assets/ui/stall/btn-green-wood.png?url';
 import btnSoundWoodUrl from '../assets/ui/stall/btn-sound-wood.png?url';
 import titleGameoverUrl from '../assets/ui/stall/title-gameover.png?url';
 import titleClearUrl from '../assets/ui/stall/title-clear.png?url';
+import { L } from '../i18n';
 
 export type StallModalTheme = 'gameover' | 'clear' | 'finale';
 
@@ -36,10 +37,54 @@ export function subtitleSproutSvg(side: 'left' | 'right'): string {
   `;
 }
 
+/** 3D 软黏土风格英文立体字标 SVG（暖橘金渐变 + 奶油厚底 + 焦糖 3D 立体阴影，用于英文模式下替代中文 3D 标题图） */
+export function clayTitleEnSvg(
+  idPrefix: string,
+  text: string,
+  variant: 'clear' | 'gameover' | 'select' = 'clear',
+): string {
+  const gradTop = variant === 'gameover' ? '#ffb357' : variant === 'select' ? '#ffbe4a' : '#ffbf47';
+  const gradMid = variant === 'gameover' ? '#ec6a28' : variant === 'select' ? '#ee7d16' : '#f18219';
+  const gradBot = variant === 'gameover' ? '#c84514' : variant === 'select' ? '#cf5b0a' : '#d2620c';
+  const baseShadow = variant === 'gameover' ? '#8f300f' : '#9c4b14';
+  const fontSize = text.length >= 12 ? 78 : text.length >= 10 ? 86 : 94;
+  return `
+    <svg class="clay-title-en-svg" viewBox="0 0 720 176" role="img" aria-label="${text}" data-role="${idPrefix}-en-svg">
+      <defs>
+        <linearGradient id="${idPrefix}ClayGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="${gradTop}"/>
+          <stop offset="56%" stop-color="${gradMid}"/>
+          <stop offset="100%" stop-color="${gradBot}"/>
+        </linearGradient>
+      </defs>
+      <!-- 焦糖 3D 立体底座挤出层 -->
+      <text x="360" y="132" text-anchor="middle" font-size="${fontSize}" font-weight="700" letter-spacing="2"
+            fill="${baseShadow}" stroke="${baseShadow}" stroke-width="34" stroke-linejoin="round" paint-order="stroke"
+            font-family="'Fredoka','ZCOOL KuaiLe','Arial Rounded MT Bold',system-ui,sans-serif"
+            data-role="${idPrefix}-en-text">${text}</text>
+      <!-- 厚奶油描边外轮廓 -->
+      <text x="360" y="121" text-anchor="middle" font-size="${fontSize}" font-weight="700" letter-spacing="2"
+            fill="#fff5dc" stroke="#fff5dc" stroke-width="30" stroke-linejoin="round" paint-order="stroke"
+            font-family="'Fredoka','ZCOOL KuaiLe','Arial Rounded MT Bold',system-ui,sans-serif"
+            data-role="${idPrefix}-en-text">${text}</text>
+      <!-- 焦糖内描边 + 暖橘软黏土立体填色 -->
+      <text x="360" y="121" text-anchor="middle" font-size="${fontSize}" font-weight="700" letter-spacing="2"
+            fill="url(#${idPrefix}ClayGrad)" stroke="#a84e12" stroke-width="7" stroke-linejoin="round" paint-order="stroke"
+            font-family="'Fredoka','ZCOOL KuaiLe','Arial Rounded MT Bold',system-ui,sans-serif"
+            data-role="${idPrefix}-en-text">${text}</text>
+      <!-- 柔润高光叠加 -->
+      <text x="360" y="116" text-anchor="middle" font-size="${fontSize}" font-weight="700" letter-spacing="2"
+            fill="#fff6dd" opacity="0.24"
+            font-family="'Fredoka','ZCOOL KuaiLe','Arial Rounded MT Bold',system-ui,sans-serif"
+            data-role="${idPrefix}-en-text">${text}</text>
+    </svg>
+  `;
+}
+
 /** 3D 软黏土圆形木框喇叭音量按钮（贴图底 + 静音斜杠 SVG 叠加层） */
 export function woodSoundImageButtonHtml(qa: string): string {
   return `
-    <button type="button" class="sound-btn stall-img-sound-btn" data-qa="${qa}" aria-pressed="false" aria-label="关闭音乐与音效" title="音乐与音效（M）">
+    <button type="button" class="sound-btn stall-img-sound-btn" data-qa="${qa}" aria-pressed="false" aria-label="${L('关闭音乐与音效', 'Mute audio')}" title="${L('音乐与音效（M）', 'Audio (M)')}">
       <img class="stall-btn-img" src="${btnSoundWoodUrl}" alt="" draggable="false" />
       <svg class="stall-sound-mute-slash" viewBox="0 0 100 100" aria-hidden="true">
         <line x1="25" y1="25" x2="75" y2="75" stroke="#fff7e2" stroke-width="14" stroke-linecap="round"/>

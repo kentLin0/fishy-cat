@@ -133,14 +133,14 @@
           <path d="M50 26 L46 15 L60 22 Z" fill="#f3a8ad"/>
           <path d="M77 22 L95 9 L91 31 Z" fill="#eb9a4a" stroke="#5b3b24" stroke-width="4.5" stroke-linejoin="round"/>
           <path d="M80 23 L90 15 L88 26 Z" fill="#f3a8ad"/>
-          <text x="210" y="76" text-anchor="middle" font-size="54" font-weight="900" letter-spacing="3"
+          <text id="ld-title-stroke" x="210" y="76" text-anchor="middle" font-size="54" font-weight="900" letter-spacing="3"
                 fill="#fffdf6" stroke="#5b3b24" stroke-width="14" stroke-linejoin="round" paint-order="stroke"
                 font-family="system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif">哈基米偷鱼吃</text>
-          <text x="210" y="76" text-anchor="middle" font-size="54" font-weight="900" letter-spacing="3"
+          <text id="ld-title-fill" x="210" y="76" text-anchor="middle" font-size="54" font-weight="900" letter-spacing="3"
                 fill="url(#ldTitleGrad)" stroke="#fffdf6" stroke-width="4" stroke-linejoin="round" paint-order="stroke"
                 font-family="system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif">哈基米偷鱼吃</text>
         </svg>
-        <div class="ld-sub">FISHY HAJIMI</div>
+        <div class="ld-sub" id="ld-sub">FISHY HAJIMI</div>
       </div>
 
       <div class="ld-track-wrap">
@@ -215,7 +215,43 @@
 
   <script>
     (function () {
-      var tips = [
+      var params = new URLSearchParams(location.search);
+      function parseLang(raw) {
+        if (!raw) return null;
+        var s = String(raw).trim().toLowerCase();
+        if (s === 'zh' || s.indexOf('zh-') === 0 || s.indexOf('zh_') === 0) return 'zh';
+        if (s === 'en' || s.indexOf('en-') === 0 || s.indexOf('en_') === 0) return 'en';
+        return null;
+      }
+      function detectBootLang() {
+        var u = parseLang(params.get('lang'));
+        if (u) return u;
+        try {
+          var saved = parseLang(localStorage.getItem('fishy_hajimi_lang_v1'));
+          if (saved) return saved;
+        } catch (e) {}
+        var list = (navigator.languages && navigator.languages.length) ? navigator.languages : [navigator.language || ''];
+        for (var i = 0; i < list.length; i++) {
+          var item = String(list[i] || '').trim().toLowerCase();
+          if (!item) continue;
+          return (item === 'zh' || item.indexOf('zh-') === 0 || item.indexOf('zh_') === 0) ? 'zh' : 'en';
+        }
+        return 'en';
+      }
+      var bootLang = detectBootLang();
+      var isEn = bootLang === 'en';
+      document.documentElement.lang = isEn ? 'en' : 'zh-CN';
+      document.documentElement.dataset.lang = bootLang;
+      if (isEn) {
+        document.title = 'Fishy Hajimi — 3D Alley Fish Heist';
+      }
+
+      var tips = isEn ? [
+        'Setting up the fish & fruit stalls…',
+        'Polishing the white security bars…',
+        'Hajimi is stretching those paws…',
+        'Eyeing the fishmonger\'s bucket…'
+      ] : [
         '正在摆好鱼摊和水果摊…',
         '正在给白墙防盗网擦亮…',
         '哈基米正在压腿热身…',
@@ -228,7 +264,25 @@
       var pctEl = document.getElementById('ld-pct');
       var errMsg = document.getElementById('ld-err-msg');
       var retryBtn = document.getElementById('ld-retry');
-      var params = new URLSearchParams(location.search);
+      if (isEn) {
+        if (el) el.setAttribute('aria-label', 'Loading Fishy Hajimi');
+        var tStroke = document.getElementById('ld-title-stroke');
+        var tFill = document.getElementById('ld-title-fill');
+        var subEl = document.getElementById('ld-sub');
+        if (tStroke) {
+          tStroke.textContent = 'FISHY HAJIMI';
+          tStroke.setAttribute('font-size', '46');
+          tStroke.setAttribute('letter-spacing', '1.5');
+        }
+        if (tFill) {
+          tFill.textContent = 'FISHY HAJIMI';
+          tFill.setAttribute('font-size', '46');
+          tFill.setAttribute('letter-spacing', '1.5');
+        }
+        if (subEl) subEl.textContent = 'ALLEY FISH HEIST';
+        if (errMsg) errMsg.textContent = 'Loading interrupted — tap to retry';
+        if (retryBtn) retryBtn.textContent = 'Reload';
+      }
       var previewMode = params.get('previewLoading') === '1';
       var progress = 4;
       var stage = 'boot';
@@ -279,7 +333,7 @@
           stage = 'ready';
           clearInterval(trickle);
           clearInterval(tipTimer);
-          render(100, '出发偷鱼啦！');
+          render(100, isEn ? 'Time to snatch some fish!' : '出发偷鱼啦！');
           if (!el) { visible = false; return; }
           el.classList.add('is-caught');
           setTimeout(function () {
@@ -306,7 +360,9 @@
 
       window.addEventListener('error', function (ev) {
         if (!finished && !previewMode) {
-          window.__APP_LOADING__.fail('加载脚本异常：' + (ev.message || '请刷新重试'));
+          var prefix = isEn ? 'Script error: ' : '加载脚本异常：';
+          var fallback = isEn ? 'Please reload' : '请刷新重试';
+          window.__APP_LOADING__.fail(prefix + (ev.message || fallback));
         }
       });
     })();

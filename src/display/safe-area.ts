@@ -114,10 +114,21 @@ function clampRectToContainer(
  * - 设备 env(safe-area-inset-*) 独立加入排除矩形列表，重叠区域求交时只扣一次，不累加高度。
  * - PC 端不应用移动端宿主回退值，仅保留实际设备安全区。
  */
+export interface SafeAreaOptions {
+  /**
+   * 是否在移动端启用小游戏/App 宿主顶部胶囊避让回退矩形（竖屏 120px / 横屏左右上角）。
+   * - Craft / 手 Q / 微信小游戏壳：true；
+   * - 独立手机浏览器 / OpenGame Web：false（仅遵循真实设备 env(safe-area-inset-*)）。
+   */
+  hostOverlayFallback?: boolean;
+}
+
 export function createSafeAreaManager(
   container: HTMLElement,
   platform: InputPlatform,
+  options?: SafeAreaOptions,
 ): SafeAreaManager {
+  const useHostOverlayFallback = options?.hostOverlayFallback ?? true;
   const probe = document.createElement('div');
   probe.setAttribute('aria-hidden', 'true');
   Object.assign(probe.style, {
@@ -175,8 +186,8 @@ export function createSafeAreaManager(
         push({ x: viewportW - insets.right, y: 0, width: insets.right, height: viewportH });
       }
 
-      // 移动端宿主悬浮控件工程回退避让矩形（已含缓冲，不再追加 12 CSS px）
-      if (platform === 'mobile') {
+      // 移动端宿主悬浮控件工程回退避让矩形（仅宿主壳模式启用；已含缓冲，不再追加 12 CSS px）
+      if (platform === 'mobile' && useHostOverlayFallback) {
         const isPortrait = viewportW < viewportH;
         if (isPortrait) {
           push({ x: 0, y: 0, width: viewportW, height: 120 });
