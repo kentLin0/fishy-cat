@@ -1,0 +1,17 @@
+# 依赖与构建产物
+node_modules/
+dist/
+.vite/
+.cache/
+.turbo/
+*.tsbuildinfo
+
+# 本机路径覆盖与敏感配置（绝不提交到 Git）
+.env
+.env.*
+.craft-target.local.json
+
+# 系统与日志临时文件
+*.log
+.DS_Store
+Thumbs.db

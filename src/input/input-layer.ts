@@ -1,0 +1,957 @@
+/**
+ * 统一输入层：把 PC 键鼠与移动端虚拟控件收敛到同一套语义接口。
+ */
+import {
+  createActionInput,
+  createJoystick,
+  createKeyboard,
+} from './input-primitives';
+import { applyPlatformAttr } from './input-platform';
+import type { InputPlatform } from './input-platform';
+import { createLookPad } from './look-pad';
+import type { LookPad } from './look-pad';
+import type { UiStageHandle } from '../display/ui-stage';
+import {
+  canStartGesture,
+  clientPointToContainerCss,
+  logicalRectToCss,
+  rectsIntersect,
+  type ExclusionRect,
+  type SafeAreaInsets,
+} from '../display/safe-area';
+import inputConfig from './input-config.json';
+
+export interface InputAxisConfig {
+  pc: {
+    horizontal: { negative: readonly string[]; positive: readonly string[] };
+    vertical: { negative: readonly string[]; positive: readonly string[] };
+  };
+  mobile: {
+    type: 'joystick';
+    radius: number;
+    deadZone?: number;
+    deadZoneRing?: boolean;
+    directionHint?: 'quarter' | 'eighth';
+  };
+}
+
+export interface InputActionConfig {
+  pc: readonly string[];
+  mode?: 'hold' | 'toggle';
+  mobile: {
+    type: 'button';
+    label: string;
+    x: number;
+    y: number;
+    radius: number;
+    hidden?: boolean;
+    drag?: {
+      look?: string;
+      sensitivity?: number;
+      deadZonePx?: number;
+    };
+  };
+}
+
+export interface InputLookConfig {
+  pc: { requireButton?: number | null; sensitivity?: number; invertY?: boolean };
+  mobile: { sensitivity?: number; invertY?: boolean; deadZonePx?: number };
+}
+
+export interface InputConfigFile {
+  axes: Record<string, InputAxisConfig>;
+  actions: Record<string, InputActionConfig>;
+  looks?: Record<string, InputLookConfig>;
+}
+
+export interface ControlLogicalRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface GameInput {
+  readonly platform: InputPlatform;
+  sample(): void;
+  endFrame(): void;
+  isDown(action: string): boolean;
+  wasPressed(action: string): boolean;
+  wasReleased(action: string): boolean;
+  setToggle(action: string, on: boolean): void;
+  horizontal(axis?: string): number;
+  vertical(axis?: string): number;
+  lookDelta(look?: string): { x: number; y: number };
+  isLookActive(look?: string): boolean;
+  feedLookDelta(dx: number, dy: number, look?: string): void;
+  setActionButtonVisible(action: string, visible: boolean): void;
+  setActionLabel(action: string, label: string): void;
+  setActionHighlighted(action: string, highlighted: boolean): void;
+  setActionGuideHighlight(action: string, highlighted: boolean): void;
+  setAxisControlVisible(axis: string, visible: boolean): void;
+  setAxisGuideHighlight(axis: string, dir: 'left' | 'right' | null): void;
+  getControlLogicalRect(
+    target: 'move' | 'jumpWall' | 'wallLeft' | 'wallRight' | 'dropWall',
+  ): ControlLogicalRect | null;
+  setControlsVisible(visible: boolean): void;
+  resetInputs(): void;
+  updateLayout(): void;
+  dispose(): void;
+}
+
+export interface InputLayerOptions {
+  container: HTMLElement;
+  ui: UiStageHandle;
+  canvas: HTMLCanvasElement;
+  config?: InputConfigFile;
+  getExclusions?: () => readonly ExclusionRect[];
+  getDeviceInsets?: () => SafeAreaInsets;
+}
+
+const DEFAULT_AXIS = 'move';
+const DEFAULT_LOOK = 'look';
+
+interface MobileButtonHandle {
+  element: HTMLButtonElement;
+  mobile: InputActionConfig['mobile'];
+  setVisible(visible: boolean): void;
+  setLabel(label: string): void;
+  setHighlighted(highlighted: boolean): void;
+  setGuideHighlighted(highlighted: boolean): void;
+  getLogicalRect(): ControlLogicalRect | null;
+  clearPointers(): void;
+}
+
+interface MobileAxisHandle {
+  setVisible(visible: boolean): void;
+  setGuideHighlight(dir: 'left' | 'right' | null): void;
+  getLogicalRect(): ControlLogicalRect | null;
+  updateLayout(): void;
+  reset(): void;
+  dispose(): void;
+}
+
+export function createInputLayer(options: InputLayerOptions): GameInput {
+  const { container, ui, canvas, getExclusions, getDeviceInsets } = options;
+  const config = options.config ?? (inputConfig as unknown as InputConfigFile);
+  const platform = applyPlatformAttr(container);
+
+  const pcActions: Record<string, readonly string[]> = {};
+  const pcAxes: Record<string, { negative?: readonly string[]; positive?: readonly string[] }> = {};
+  const analog: Record<string, () => number> = {};
+  const buttons: Record<string, () => boolean> = {};
+  const buttonPulses: Record<string, () => boolean> = {};
+  const pendingButtonPulses = new Set<string>();
+  const heldPointers = new Map<string, Set<number>>();
+  const pcMouse = new Map<string, number[]>();
+  const latched = new Map<string, boolean>();
+  const latchEdge = new Map<string, boolean>();
+  const latchVisuals = new Map<string, (on: boolean) => void>();
+  const dragResets: Array<() => void> = [];
+  const mobileButtons = new Map<string, MobileButtonHandle>();
+  const mobileAxes = new Map<string, MobileAxisHandle>();
+  const warnedUnknownActions = new Set<string>();
+
+  const isUnknownAction = (api: string, action: string): boolean => {
+    if (config.actions?.[action]) return false;
+    if (!warnedUnknownActions.has(action)) {
+      warnedUnknownActions.add(action);
+      console.warn(`[input] ${api}("${action}")：该动作不在 input-config.json 的 actions 里`);
+    }
+    return true;
+  };
+
+  for (const [name, action] of Object.entries(config.actions ?? {})) {
+    const split = splitPcBinding(action.pc);
+    pcActions[name] = split.codes;
+    if (split.mouseButtons.length > 0) pcMouse.set(name, split.mouseButtons);
+    if (action.mode === 'toggle') latched.set(name, false);
+  }
+
+  for (const [name, axis] of Object.entries(config.axes ?? {})) {
+    pcAxes[`${name}.h`] = axis.pc.horizontal;
+    pcAxes[`${name}.v`] = axis.pc.vertical;
+  }
+
+  warnSuspectKeyNames(config);
+
+  const keyboard =
+    platform === 'pc'
+      ? createKeyboard(window, {
+          blurTarget: window,
+          visibilityTarget: document,
+          preventDefault: collectPreventDefault(config),
+        })
+      : null;
+
+  const needsRightButton =
+    [...pcMouse.values()].some((list) => list.includes(2)) ||
+    Object.values(config.looks ?? {}).some((look) => pcLookRequireButton(look) === 2);
+  const mouse =
+    platform === 'pc' && (pcMouse.size > 0 || needsRightButton)
+      ? createMouseButtons(canvas, { suppressContextMenu: needsRightButton })
+      : null;
+  if (mouse) {
+    for (const [action, list] of pcMouse) {
+      buttons[action] = () => list.some((button) => mouse.isDown(button));
+    }
+  }
+
+  const canStartAtClientPoint = (origin: { x: number; y: number }): boolean => {
+    const exclusions = getExclusions?.() ?? [];
+    if (exclusions.length === 0) return true;
+    const localPoint = clientPointToContainerCss(container, origin.x, origin.y);
+    return canStartGesture(localPoint, exclusions);
+  };
+
+  const lookPads = new Map<string, LookPad>();
+  if (platform === 'pc') {
+    for (const [name, look] of Object.entries(config.looks ?? {})) {
+      lookPads.set(
+        name,
+        createLookPad(canvas, {
+          pointerTypes: ['mouse'],
+          requireButton: pcLookRequireButton(look),
+          sensitivity: look.pc?.sensitivity,
+          invertY: look.pc?.invertY,
+        }),
+      );
+    }
+  }
+
+  let controls: HTMLElement | null = null;
+
+  const clearMobileTouchStates = (): void => {
+    pendingButtonPulses.clear();
+    for (const pad of lookPads.values()) pad.reset();
+    for (const reset of dragResets) reset();
+    for (const axis of mobileAxes.values()) axis.reset();
+    for (const handle of mobileButtons.values()) handle.clearPointers();
+  };
+
+  const onWindowBlur = (): void => {
+    clearMobileTouchStates();
+  };
+  const onVisibilityChange = (): void => {
+    if (document.hidden) {
+      clearMobileTouchStates();
+    }
+  };
+
+  const updateMobileButtonLayout = (): void => {
+    if (platform !== 'mobile') return;
+    for (const axis of mobileAxes.values()) axis.updateLayout();
+    if (mobileButtons.size === 0) return;
+    const logical = ui.logical;
+    const scale = Math.max(0.05, logical.scale);
+    const insets = getDeviceInsets?.() ?? { top: 0, right: 0, bottom: 0, left: 0 };
+    const exclusions = getExclusions?.() ?? [];
+
+    // 缩放后保证所有交互圆形按钮直径不低于 44 CSS px（大于 40 CSS px 规范下限）
+    const minDesignRadius = Math.max(40, Math.ceil(22 / scale));
+    const safeBottomLogic = Math.ceil(insets.bottom / scale);
+    const safeLeftLogic = Math.ceil(insets.left / scale);
+    const safeRightLogic = Math.ceil(insets.right / scale);
+
+    for (const handle of mobileButtons.values()) {
+      const mobile = handle.mobile;
+      const radius = Math.max(mobile.radius, minDesignRadius);
+      const size = radius * 2;
+      const el = handle.element;
+
+      // 计算基础中心位置（设计像素）
+      let centerX =
+        mobile.x < 0
+          ? logical.logicW + mobile.x - safeRightLogic
+          : mobile.x + safeLeftLogic;
+      let centerY =
+        mobile.y < 0
+          ? logical.logicH + mobile.y - safeBottomLogic
+          : mobile.y;
+
+      // 当按钮放大时保证同一侧按钮之间不互压（如 dropWall 在 wallRight 上方）
+      if (handle.element.dataset.action === 'dropWall') {
+        const rightRef = mobileButtons.get('wallRight');
+        if (rightRef) {
+          const rightRadius = Math.max(rightRef.mobile.radius, minDesignRadius);
+          const rightCenterY = logical.logicH + rightRef.mobile.y - safeBottomLogic;
+          const minGap = 44;
+          const maxDropCenterY = rightCenterY - rightRadius - radius - minGap;
+          if (centerY > maxDropCenterY) {
+            centerY = maxDropCenterY;
+          }
+        }
+      }
+
+      // 钳制到当前逻辑画布内（至少留 24 设计像素边距）
+      const edgePad = 24;
+      centerX = Math.max(radius + edgePad + safeLeftLogic, Math.min(logical.logicW - radius - edgePad - safeRightLogic, centerX));
+      centerY = Math.max(radius + edgePad, Math.min(logical.logicH - radius - edgePad - safeBottomLogic, centerY));
+
+      // 按容器本地 CSS 坐标检查完整热区是否与宿主/设备排除矩形相交；相交则局部下移避让
+      const btnCssRect = logicalRectToCss(
+        { x: centerX - radius, y: centerY - radius, width: size, height: size },
+        logical,
+      );
+      let pushDownCss = 0;
+      for (const ex of exclusions) {
+        if (ex.y <= 4 && rectsIntersect(btnCssRect, ex)) {
+          const needed = ex.y + ex.height + 8 - btnCssRect.y;
+          if (needed > pushDownCss) pushDownCss = needed;
+        }
+      }
+      if (pushDownCss > 0) {
+        centerY = Math.min(
+          logical.logicH - radius - edgePad - safeBottomLogic,
+          centerY + pushDownCss / scale,
+        );
+      }
+
+      el.style.position = 'absolute';
+      el.style.width = `${size}px`;
+      el.style.height = `${size}px`;
+      el.style.left = `${centerX - radius}px`;
+      el.style.top = `${centerY - radius}px`;
+      el.style.right = '';
+      el.style.bottom = '';
+      el.style.fontSize = `${Math.max(28, Math.round(radius * 0.42))}px`;
+    }
+  };
+
+  if (platform === 'mobile') {
+    const root = document.createElement('div');
+    root.id = 'touch-controls';
+
+    // 1. 视角滑动区（如配置中声明）
+    for (const [name, look] of Object.entries(config.looks ?? {})) {
+      const zone = document.createElement('div');
+      zone.className = 'touch-look-zone';
+      zone.dataset.look = name;
+      root.appendChild(zone);
+      lookPads.set(
+        name,
+        createLookPad(zone, {
+          pointerTypes: ['touch', 'pen', 'mouse'],
+          requireButton: 0,
+          sensitivity: look.mobile?.sensitivity,
+          invertY: look.mobile?.invertY,
+          deadZonePx: look.mobile?.deadZonePx,
+          canStart: canStartAtClientPoint,
+        }),
+      );
+    }
+
+    // 2. 浮动摇杆区（左侧 50% 宽、下方 65% 高，扣除宿主排除起点）
+    for (const [name, axis] of Object.entries(config.axes ?? {})) {
+      if (axis.mobile?.type !== 'joystick') {
+        console.warn(`[input] 轴 ${name} 的 mobile.type 不是 'joystick'，已跳过`);
+        continue;
+      }
+      const zone = document.createElement('div');
+      zone.className = 'touch-stick-zone';
+      zone.dataset.axis = name;
+      const base = document.createElement('div');
+      base.className = 'touch-stick__base';
+      base.dataset.qa = `touch-stick-${name}`;
+      const thumb = document.createElement('div');
+      thumb.className = 'touch-stick__thumb';
+
+      const leftHint = document.createElement('span');
+      leftHint.className = 'touch-stick__hint touch-stick__hint--left';
+      leftHint.setAttribute('aria-hidden', 'true');
+      leftHint.textContent = '◀';
+      const rightHint = document.createElement('span');
+      rightHint.className = 'touch-stick__hint touch-stick__hint--right';
+      rightHint.setAttribute('aria-hidden', 'true');
+      rightHint.textContent = '▶';
+      base.append(leftHint, rightHint);
+
+      const radius = axis.mobile.radius;
+      const deadZone = axis.mobile.deadZone ?? 0.12;
+      const directionHint = axis.mobile.directionHint;
+      const dirSector = directionHint ? document.createElement('div') : null;
+      if (dirSector) {
+        dirSector.className = `touch-stick__dir is-${directionHint}`;
+        const size = radius * 2 * (359 / 311);
+        dirSector.style.width = `${size}px`;
+        dirSector.style.height = `${size}px`;
+        base.appendChild(dirSector);
+      }
+
+      const deadZoneRing = axis.mobile.deadZoneRing ? document.createElement('div') : null;
+      if (deadZoneRing) {
+        deadZoneRing.className = 'touch-stick__deadzone';
+        const size = radius * 2 * deadZone;
+        deadZoneRing.style.width = `${size}px`;
+        deadZoneRing.style.height = `${size}px`;
+        base.appendChild(deadZoneRing);
+      }
+
+      base.appendChild(thumb);
+      zone.appendChild(base);
+      root.appendChild(zone);
+
+      base.style.width = `${radius * 2}px`;
+      base.style.height = `${radius * 2}px`;
+      const thumbSize = radius * 2 * (110 / 303);
+      thumb.style.width = `${thumbSize}px`;
+      thumb.style.height = `${thumbSize}px`;
+      const sectorStep = directionHint === 'eighth' ? 45 : 90;
+
+      // 默认停靠点（设计像素，相对 zone 左上角）：与右侧主操作钮对齐，开局即在左下角常显
+      let restLeft = radius + 72;
+      let restTop = radius + 72;
+      const applyRestPosition = (): void => {
+        base.style.left = `${restLeft}px`;
+        base.style.top = `${restTop}px`;
+      };
+      const computeRestPosition = (): void => {
+        const logical = ui.logical;
+        const scale = Math.max(0.05, logical.scale);
+        const insets = getDeviceInsets?.() ?? { top: 0, right: 0, bottom: 0, left: 0 };
+        const safeBottomLogic = Math.ceil(insets.bottom / scale);
+        const safeLeftLogic = Math.ceil(insets.left / scale);
+        const edgePad = 32;
+        const zoneTopLogic = logical.logicH * 0.35;
+        const zoneWLogic = logical.logicW * 0.5;
+        const zoneHLogic = logical.logicH * 0.65;
+
+        const centerX = Math.max(
+          radius + edgePad + safeLeftLogic,
+          Math.min(zoneWLogic - radius - 16, 210 + safeLeftLogic),
+        );
+        const centerY = Math.min(
+          logical.logicH - radius - edgePad - safeBottomLogic,
+          logical.logicH - 205 - safeBottomLogic,
+        );
+        restLeft = centerX;
+        restTop = Math.max(radius + 16, Math.min(zoneHLogic - radius - edgePad, centerY - zoneTopLogic));
+        if (!base.classList.contains('is-active')) {
+          applyRestPosition();
+        }
+      };
+
+      const joystick = createJoystick(zone, {
+        radius,
+        deadZone,
+        floating: true,
+        canStart: canStartAtClientPoint,
+        onStart: (origin) => {
+          const rect = zone.getBoundingClientRect();
+          const scale = Math.max(0.05, ui.scale);
+          const localX = (origin.x - rect.left) / scale;
+          const localY = (origin.y - rect.top) / scale;
+          const zoneWLogic = rect.width / scale;
+          const zoneHLogic = rect.height / scale;
+          const clampedX = Math.max(radius * 0.65, Math.min(zoneWLogic - radius * 0.45, localX));
+          const clampedY = Math.max(radius * 0.65, Math.min(zoneHLogic - radius * 0.65, localY));
+          base.classList.add('is-active');
+          base.style.left = `${clampedX}px`;
+          base.style.top = `${clampedY}px`;
+        },
+        scale: () => ui.scale,
+        blurTarget: window,
+        onChange: (value) => {
+          thumb.style.transform = `translate(calc(-50% + ${value.x * radius * 0.71}px), calc(-50% + ${value.y * radius * 0.71}px))`;
+          base.classList.toggle('is-active', value.active);
+          if (!value.active) {
+            applyRestPosition();
+          }
+
+          const engaged = value.x !== 0 || value.y !== 0;
+          deadZoneRing?.classList.toggle('is-visible', engaged);
+          if (dirSector) {
+            dirSector.classList.toggle('is-active', engaged);
+            if (engaged) {
+              const deg =
+                Math.round((Math.atan2(value.y, value.x) * 180) / Math.PI / sectorStep) * sectorStep;
+              dirSector.style.transform = `translate(-50%, -50%) rotate(${deg}deg)`;
+            }
+          }
+        },
+      });
+
+      computeRestPosition();
+
+      mobileAxes.set(name, {
+        setVisible(visible: boolean) {
+          const nowHidden = zone.classList.toggle('is-hidden', !visible);
+          if (nowHidden) {
+            joystick.reset();
+          } else {
+            computeRestPosition();
+          }
+        },
+        setGuideHighlight(dir: 'left' | 'right' | null) {
+          base.classList.toggle('is-guide-highlight', dir !== null);
+          leftHint.classList.toggle('is-guide-dir', dir === 'left');
+          rightHint.classList.toggle('is-guide-dir', dir === 'right');
+        },
+        getLogicalRect(): ControlLogicalRect | null {
+          if (zone.classList.contains('is-hidden')) return null;
+          const logical = ui.logical;
+          const zoneTopLogic = logical.logicH * 0.35;
+          const curLeft = parseFloat(base.style.left) || restLeft;
+          const curTop = parseFloat(base.style.top) || restTop;
+          const size = radius * 2;
+          return {
+            x: curLeft - radius,
+            y: zoneTopLogic + curTop - radius,
+            width: size,
+            height: size,
+          };
+        },
+        updateLayout: computeRestPosition,
+        reset: () => {
+          joystick.reset();
+          applyRestPosition();
+        },
+        dispose: () => joystick.dispose(),
+      });
+
+      analog[`${name}.h`] = () => joystick.value().x;
+      analog[`${name}.v`] = () => joystick.value().y;
+    }
+
+    // 3. 动作按钮最后插入（button > joystick > look）
+    for (const [action, definition] of Object.entries(config.actions ?? {})) {
+      const mobile = definition.mobile;
+      if (mobile?.type !== 'button') {
+        console.warn(`[input] 动作 ${action} 的 mobile.type 不是 'button'，已跳过`);
+        continue;
+      }
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'touch-btn';
+      button.dataset.action = action;
+      button.dataset.qa = `touch-${action}`;
+      button.textContent = mobile.label;
+      applyEdgeAnchors(button, mobile);
+      root.appendChild(button);
+
+      const pointers = new Set<number>();
+      heldPointers.set(action, pointers);
+      const sync = (): void => {
+        button.classList.toggle('is-pressed', pointers.size > 0);
+      };
+
+      if (latched.has(action)) {
+        button.classList.add('is-toggle');
+        latchVisuals.set(action, (on) => button.classList.toggle('is-latched', on));
+      }
+
+      const drag = mobile.drag
+        ? createButtonDrag(button, action, mobile.drag, () =>
+            lookPads.get(mobile.drag?.look ?? DEFAULT_LOOK),
+          )
+        : null;
+      if (drag) dragResets.push(drag.reset);
+
+      button.addEventListener('pointerdown', (event) => {
+        if (event.pointerType === 'mouse' && event.button !== 0) return;
+        try {
+          button.setPointerCapture(event.pointerId);
+        } catch {
+          /* ignore */
+        }
+        pointers.add(event.pointerId);
+        pendingButtonPulses.add(action);
+        drag?.begin(event);
+        sync();
+        event.preventDefault();
+      });
+      const release = (event: PointerEvent): void => {
+        drag?.end(event);
+        if (!pointers.delete(event.pointerId)) return;
+        sync();
+      };
+      button.addEventListener('pointerup', release);
+      button.addEventListener('pointercancel', release);
+      button.addEventListener('lostpointercapture', release);
+
+      buttons[action] = () => pointers.size > 0;
+      buttonPulses[action] = () => pendingButtonPulses.has(action);
+
+      if (mobile.hidden) button.classList.add('is-hidden');
+      const clearPointers = (): void => {
+        pendingButtonPulses.delete(action);
+        pointers.clear();
+        sync();
+        drag?.reset();
+      };
+
+      mobileButtons.set(action, {
+        element: button,
+        mobile,
+        setVisible(visible) {
+          const nowHidden = button.classList.toggle('is-hidden', !visible);
+          if (!nowHidden) return;
+          clearPointers();
+        },
+        setLabel(label) {
+          button.textContent = label;
+        },
+        setHighlighted(highlighted) {
+          button.classList.toggle('is-highlighted', highlighted);
+        },
+        setGuideHighlighted(highlighted) {
+          button.classList.toggle('is-guide-highlight', highlighted);
+        },
+        getLogicalRect(): ControlLogicalRect | null {
+          if (button.classList.contains('is-hidden')) return null;
+          const left = parseFloat(button.style.left);
+          const top = parseFloat(button.style.top);
+          const width = parseFloat(button.style.width);
+          const height = parseFloat(button.style.height);
+          if (!Number.isFinite(left) || !Number.isFinite(top) || !(width > 0) || !(height > 0)) {
+            return null;
+          }
+          return { x: left, y: top, width, height };
+        },
+        clearPointers,
+      });
+    }
+
+    ui.layer('hud').appendChild(root);
+    controls = root;
+    window.addEventListener('blur', onWindowBlur);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    updateMobileButtonLayout();
+  }
+
+  const actionInput = createActionInput({
+    keyboard: keyboard ?? undefined,
+    actions: pcActions,
+    axes: pcAxes,
+    buttons,
+    buttonPulses,
+    analog,
+  });
+
+  return {
+    platform,
+    sample() {
+      actionInput.sample();
+      latchEdge.clear();
+      for (const [action, on] of latched) {
+        if (!actionInput.wasPressed(action)) continue;
+        const next = !on;
+        latched.set(action, next);
+        latchEdge.set(action, next);
+        latchVisuals.get(action)?.(next);
+      }
+    },
+    endFrame() {
+      pendingButtonPulses.clear();
+      keyboard?.endFrame();
+    },
+    isDown: (action) => latched.get(action) ?? actionInput.isDown(action),
+    wasPressed: (action) =>
+      latched.has(action) ? latchEdge.get(action) === true : actionInput.wasPressed(action),
+    wasReleased: (action) =>
+      latched.has(action) ? latchEdge.get(action) === false : actionInput.wasReleased(action),
+    setToggle(action, on) {
+      if (!latched.has(action)) {
+        console.warn(`[input] 动作 ${action} 不是 mode: 'toggle'，setToggle 无效`);
+        return;
+      }
+      if (latched.get(action) === on) return;
+      latched.set(action, on);
+      latchEdge.set(action, on);
+      latchVisuals.get(action)?.(on);
+    },
+    horizontal: (axis = DEFAULT_AXIS) => actionInput.axis(`${axis}.h`),
+    vertical: (axis = DEFAULT_AXIS) => actionInput.axis(`${axis}.v`),
+    lookDelta: (look = DEFAULT_LOOK) => lookPads.get(look)?.consumeDelta() ?? { x: 0, y: 0 },
+    isLookActive: (look = DEFAULT_LOOK) => lookPads.get(look)?.isActive() ?? false,
+    feedLookDelta: (dx, dy, look = DEFAULT_LOOK) => lookPads.get(look)?.feedDelta(dx, dy),
+    setActionButtonVisible(action, visible) {
+      if (isUnknownAction('setActionButtonVisible', action)) return;
+      mobileButtons.get(action)?.setVisible(visible);
+    },
+    setActionLabel(action, label) {
+      if (isUnknownAction('setActionLabel', action)) return;
+      mobileButtons.get(action)?.setLabel(label);
+    },
+    setActionHighlighted(action, highlighted) {
+      if (isUnknownAction('setActionHighlighted', action)) return;
+      mobileButtons.get(action)?.setHighlighted(highlighted);
+    },
+    setActionGuideHighlight(action, highlighted) {
+      if (isUnknownAction('setActionGuideHighlight', action)) return;
+      mobileButtons.get(action)?.setGuideHighlighted(highlighted);
+    },
+    setAxisControlVisible(axis, visible) {
+      mobileAxes.get(axis)?.setVisible(visible);
+    },
+    setAxisGuideHighlight(axis, dir) {
+      mobileAxes.get(axis)?.setGuideHighlight(dir);
+    },
+    getControlLogicalRect(target) {
+      if (platform !== 'mobile' || !controls || controls.style.display === 'none') return null;
+      if (target === 'move') {
+        return mobileAxes.get('move')?.getLogicalRect() ?? null;
+      }
+      return mobileButtons.get(target)?.getLogicalRect() ?? null;
+    },
+    setControlsVisible(visible) {
+      if (controls) {
+        controls.style.display = visible ? '' : 'none';
+        if (!visible) {
+          clearMobileTouchStates();
+        }
+      }
+      if (!visible) {
+        keyboard?.clear();
+        mouse?.clear();
+        actionInput.reset();
+      }
+    },
+    resetInputs() {
+      clearMobileTouchStates();
+      keyboard?.clear();
+      mouse?.clear();
+      actionInput.reset();
+    },
+    updateLayout() {
+      updateMobileButtonLayout();
+    },
+    dispose() {
+      if (platform === 'mobile') {
+        window.removeEventListener('blur', onWindowBlur);
+        document.removeEventListener('visibilitychange', onVisibilityChange);
+      }
+      for (const reset of dragResets) reset();
+      dragResets.length = 0;
+      for (const axis of mobileAxes.values()) axis.dispose();
+      mobileAxes.clear();
+      latched.clear();
+      latchEdge.clear();
+      latchVisuals.clear();
+      mobileButtons.clear();
+      warnedUnknownActions.clear();
+      for (const pad of lookPads.values()) pad.dispose();
+      lookPads.clear();
+      keyboard?.dispose();
+      mouse?.dispose();
+      actionInput.reset();
+      controls?.remove();
+      controls = null;
+    },
+  };
+}
+
+function pcLookRequireButton(look: InputLookConfig): number | null {
+  const required = look.pc?.requireButton;
+  return required === undefined ? 2 : required;
+}
+
+const MOUSE_TOKEN = /^Mouse([0-4])$/;
+
+function splitPcBinding(names: readonly string[]): { codes: string[]; mouseButtons: number[] } {
+  const codes: string[] = [];
+  const mouseButtons: number[] = [];
+  for (const name of names) {
+    const matched = MOUSE_TOKEN.exec(name);
+    if (matched) mouseButtons.push(Number(matched[1]));
+    else codes.push(name);
+  }
+  return { codes, mouseButtons };
+}
+
+interface MouseButtons {
+  isDown(button: number): boolean;
+  clear(): void;
+  dispose(): void;
+}
+
+function createMouseButtons(
+  canvas: HTMLElement,
+  options: { suppressContextMenu: boolean },
+): MouseButtons {
+  const held = new Set<number>();
+  const onDown = (event: PointerEvent): void => {
+    if (event.pointerType !== 'mouse') return;
+    held.add(event.button);
+  };
+  const onUp = (event: PointerEvent): void => {
+    if (event.pointerType !== 'mouse') return;
+    held.delete(event.button);
+  };
+  const clear = (): void => held.clear();
+  const onContextMenu = (event: MouseEvent): void => event.preventDefault();
+
+  canvas.addEventListener('pointerdown', onDown);
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onUp);
+  window.addEventListener('blur', clear);
+  document.addEventListener('visibilitychange', clear);
+  if (options.suppressContextMenu) canvas.addEventListener('contextmenu', onContextMenu);
+
+  return {
+    isDown: (button) => held.has(button),
+    clear,
+    dispose() {
+      clear();
+      canvas.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('blur', clear);
+      document.removeEventListener('visibilitychange', clear);
+      canvas.removeEventListener('contextmenu', onContextMenu);
+    },
+  };
+}
+
+const KEY_NAME_HINTS: Record<string, string> = {
+  UP: 'ArrowUp',
+  DOWN: 'ArrowDown',
+  LEFT: 'ArrowLeft',
+  RIGHT: 'ArrowRight',
+  SPACE: 'Space',
+  ENTER: 'Enter',
+  SHIFT: 'ShiftLeft',
+  CTRL: 'ControlLeft',
+  ALT: 'AltLeft',
+  TAB: 'Tab',
+  ESC: 'Escape',
+  MOUSE_LEFT: 'Mouse0',
+  MOUSE_MIDDLE: 'Mouse1',
+  MOUSE_RIGHT: 'Mouse2',
+};
+
+function keyNameHint(name: string): string | null {
+  if (MOUSE_TOKEN.test(name)) return null;
+  if (KEY_NAME_HINTS[name]) return KEY_NAME_HINTS[name];
+  if (/^[A-Za-z]$/.test(name)) return `Key${name.toUpperCase()}`;
+  if (/^[0-9]$/.test(name)) return `Digit${name}`;
+  if (name !== name.trim()) return `"${name.trim()}"（去掉首尾空格）`;
+  if (/^[a-z]/.test(name)) return name.charAt(0).toUpperCase() + name.slice(1);
+  return null;
+}
+
+function warnSuspectKeyNames(config: InputConfigFile): void {
+  const names = new Set<string>();
+  for (const axis of Object.values(config.axes ?? {})) {
+    for (const group of [axis.pc.horizontal, axis.pc.vertical]) {
+      group.negative.forEach((name) => names.add(name));
+      group.positive.forEach((name) => names.add(name));
+    }
+  }
+  for (const action of Object.values(config.actions ?? {})) {
+    action.pc.forEach((name) => names.add(name));
+  }
+  for (const name of names) {
+    const hint = keyNameHint(name);
+    if (hint) {
+      console.warn(
+        `[input] 键名 "${name}" 不是 KeyboardEvent.code，永远不会触发；应写成 ${hint}`,
+      );
+    }
+  }
+}
+
+function collectPreventDefault(config: InputConfigFile): string[] {
+  const codes = new Set<string>();
+  const add = (name: string): void => {
+    if (!MOUSE_TOKEN.test(name)) codes.add(name);
+  };
+  for (const axis of Object.values(config.axes ?? {})) {
+    axis.pc.horizontal.negative.forEach(add);
+    axis.pc.horizontal.positive.forEach(add);
+    axis.pc.vertical.negative.forEach(add);
+    axis.pc.vertical.positive.forEach(add);
+  }
+  for (const action of Object.values(config.actions ?? {})) action.pc.forEach(add);
+  for (const code of ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']) codes.add(code);
+  return [...codes];
+}
+
+interface ButtonDrag {
+  begin(event: PointerEvent): void;
+  end(event: PointerEvent): void;
+  reset(): void;
+}
+
+function createButtonDrag(
+  button: HTMLElement,
+  action: string,
+  config: NonNullable<InputActionConfig['mobile']['drag']>,
+  getPad: () => LookPad | undefined,
+): ButtonDrag {
+  const factor = config.sensitivity ?? 1;
+  const deadZonePx = Math.max(0, config.deadZonePx ?? 0);
+  let pointerId: number | null = null;
+  let startX = 0;
+  let startY = 0;
+  let lastX = 0;
+  let lastY = 0;
+  let crossed = false;
+  let warnedMissingLook = false;
+
+  const onMove = (event: PointerEvent): void => {
+    if (event.pointerId !== pointerId) return;
+    event.preventDefault();
+
+    if (!crossed) {
+      if (Math.hypot(event.clientX - startX, event.clientY - startY) < deadZonePx) return;
+      crossed = true;
+      lastX = event.clientX;
+      lastY = event.clientY;
+      return;
+    }
+
+    const dx = event.clientX - lastX;
+    const dy = event.clientY - lastY;
+    lastX = event.clientX;
+    lastY = event.clientY;
+
+    const pad = getPad();
+    if (!pad) {
+      if (!warnedMissingLook) {
+        warnedMissingLook = true;
+        console.warn(
+          `[input] 动作 ${action} 配了 mobile.drag 但 look 通道 "${config.look ?? 'look'}" 不存在，拖拽已忽略`,
+        );
+      }
+      return;
+    }
+    if (pad.isActive()) return;
+    pad.feedDelta(dx * factor, dy * factor);
+  };
+
+  button.addEventListener('pointermove', onMove);
+
+  return {
+    begin(event) {
+      if (pointerId !== null) return;
+      pointerId = event.pointerId;
+      startX = event.clientX;
+      startY = event.clientY;
+      lastX = startX;
+      lastY = startY;
+      crossed = deadZonePx === 0;
+    },
+    end(event) {
+      if (event.pointerId === pointerId) pointerId = null;
+    },
+    reset() {
+      pointerId = null;
+      crossed = deadZonePx === 0;
+    },
+  };
+}
+
+function applyEdgeAnchors(
+  element: HTMLElement,
+  mobile: { x: number; y: number; radius: number },
+): void {
+  const size = mobile.radius * 2;
+  element.style.position = 'absolute';
+  element.style.width = `${size}px`;
+  element.style.height = `${size}px`;
+  if (mobile.x < 0) element.style.right = `${-mobile.x - mobile.radius}px`;
+  else element.style.left = `${mobile.x - mobile.radius}px`;
+  if (mobile.y < 0) element.style.bottom = `${-mobile.y - mobile.radius}px`;
+  else element.style.top = `${mobile.y - mobile.radius}px`;
+}

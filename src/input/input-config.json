@@ -1,0 +1,87 @@
+{
+  "axes": {
+    "move": {
+      "pc": {
+        "horizontal": {
+          "negative": [
+            "KeyA",
+            "ArrowLeft"
+          ],
+          "positive": [
+            "KeyD",
+            "ArrowRight"
+          ]
+        },
+        "vertical": {
+          "negative": [],
+          "positive": []
+        }
+      },
+      "mobile": {
+        "type": "joystick",
+        "radius": 136,
+        "deadZone": 0.22,
+        "deadZoneRing": true,
+        "directionHint": "quarter"
+      }
+    }
+  },
+  "actions": {
+    "jumpWall": {
+      "pc": [
+        "Space",
+        "KeyW",
+        "ArrowUp"
+      ],
+      "mobile": {
+        "type": "button",
+        "label": "跳墙",
+        "x": -180,
+        "y": -205,
+        "radius": 92
+      }
+    },
+    "dropWall": {
+      "pc": [
+        "KeyS",
+        "ArrowDown"
+      ],
+      "mobile": {
+        "type": "button",
+        "label": "下墙",
+        "x": -165,
+        "y": -445,
+        "radius": 76,
+        "hidden": true
+      }
+    },
+    "wallLeft": {
+      "pc": [
+        "KeyA",
+        "ArrowLeft"
+      ],
+      "mobile": {
+        "type": "button",
+        "label": "左摆",
+        "x": 180,
+        "y": -205,
+        "radius": 92,
+        "hidden": true
+      }
+    },
+    "wallRight": {
+      "pc": [
+        "KeyD",
+        "ArrowRight"
+      ],
+      "mobile": {
+        "type": "button",
+        "label": "右摆",
+        "x": -180,
+        "y": -205,
+        "radius": 92,
+        "hidden": true
+      }
+    }
+  }
+}

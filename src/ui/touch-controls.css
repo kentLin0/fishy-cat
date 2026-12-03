@@ -1,0 +1,271 @@
+/**
+ * 移动端虚拟控件样式（挂在 #ui-stage 的 hud 层，坐标与尺寸均为设计像素）。
+ */
+
+#touch-controls {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  /* 平台可选自定义摇杆贴图变量由 src/platform-bridge/skin.css 注入；未配置时自动使用下方内置纯 CSS 渐变 */
+}
+
+.touch-look-zone {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 50%;
+  height: 100%;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.touch-stick-zone {
+  position: absolute;
+  top: 35%;
+  left: 0;
+  width: 50%;
+  height: 65%;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.touch-stick-zone.is-hidden {
+  display: none;
+}
+
+.touch-stick__base {
+  position: absolute;
+  pointer-events: none;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background:
+    var(--touch-stick-base-image, none) center / 100% 100% no-repeat,
+    radial-gradient(
+      circle,
+      rgba(24, 32, 48, 0.36) 0 66%,
+      rgba(255, 255, 255, 0.34) 68% 82%,
+      rgba(24, 32, 48, 0.24) 84%
+    );
+  /* 默认在左下角常显，让玩家一眼识别摇杆；按压拖动时提亮为 1 */
+  opacity: 0.78;
+  transition: opacity 0.14s ease-out, left 0.18s cubic-bezier(0.22, 1.15, 0.36, 1), top 0.18s cubic-bezier(0.22, 1.15, 0.36, 1);
+}
+
+.touch-stick__base.is-active {
+  opacity: 1;
+  transition: opacity 0.08s ease-out;
+}
+
+/* 静态左右滑动提示小箭头，帮助玩家第一时间看懂摇杆用于左右穿梭 */
+.touch-stick__hint {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  font-family: var(--ui-font-family, system-ui, sans-serif);
+  font-size: 28px;
+  font-weight: 900;
+  line-height: 1;
+  color: rgba(255, 253, 246, 0.78);
+  text-shadow: 0 2px 6px rgba(18, 22, 30, 0.45);
+  pointer-events: none;
+  transition: opacity 0.12s ease-out;
+}
+
+.touch-stick__hint--left {
+  left: 16px;
+}
+
+.touch-stick__hint--right {
+  right: 16px;
+}
+
+.touch-stick__base.is-active .touch-stick__hint {
+  opacity: 0.95;
+}
+
+.touch-stick__thumb {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  border-radius: 50%;
+  background:
+    var(--touch-stick-thumb-image, none) center / 100% 100% no-repeat,
+    rgba(255, 255, 255, 0.56);
+}
+
+.touch-stick__dir {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  background-position: center;
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  opacity: 0.35;
+  transition: opacity 0.12s ease-out;
+}
+
+.touch-stick__dir.is-quarter {
+  background-image: var(--touch-stick-dir-quarter-image, none);
+}
+
+.touch-stick__dir.is-eighth {
+  background-image: var(--touch-stick-dir-eighth-image, none);
+}
+
+.touch-stick__dir.is-active {
+  opacity: 1;
+}
+
+.touch-stick__deadzone {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  border-radius: 50%;
+  background:
+    var(--touch-stick-deadzone-image, none) center / 100% 100% no-repeat,
+    radial-gradient(circle, transparent 0 62%, rgba(255, 255, 255, 0.3) 66% 86%, transparent 88%);
+  opacity: 0;
+  transition: opacity 0.12s ease-out;
+}
+
+.touch-stick__deadzone.is-visible {
+  opacity: 1;
+}
+
+.touch-stick__base.is-active .touch-stick__thumb {
+  background:
+    var(--touch-stick-thumb-active-image, none) center / 100% 100% no-repeat,
+    rgba(255, 255, 255, 0.68);
+}
+
+/* 动作按钮：晚于摇杆/滑动区插入，保持 button > joystick > look 命中顺序 */
+.touch-btn {
+  border-radius: 50%;
+  border: none;
+  background:
+    var(--touch-btn-image, none) center / 100% 100% no-repeat,
+    radial-gradient(
+      circle,
+      rgba(24, 32, 48, 0.5) 0 68%,
+      rgba(255, 255, 255, 0.35) 70% 84%,
+      rgba(24, 32, 48, 0.3) 86%
+    );
+  color: #f2f7ff;
+  font-family: var(--ui-font-family, system-ui, sans-serif);
+  font-size: 32px;
+  font-weight: 800;
+  line-height: 1;
+  text-shadow: 0 2px 6px rgba(18, 22, 30, 0.55);
+  padding: 0;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: pointer;
+  transition: transform 0.06s ease-out, box-shadow 0.1s ease-out;
+}
+
+/* 上墙左右交替节奏的当前建议方向高光（不覆盖按压/锁存态） */
+.touch-btn.is-highlighted {
+  box-shadow:
+    0 0 0 8px rgba(230, 136, 52, 0.45),
+    0 0 28px rgba(230, 136, 52, 0.65);
+  transform: scale(1.06);
+}
+
+.touch-btn.is-pressed {
+  transform: scale(0.92);
+  background:
+    var(--touch-btn-pressed-image, none) center / 100% 100% no-repeat,
+    radial-gradient(circle, rgba(126, 138, 156, 0.62) 0 84%, rgba(255, 255, 255, 0.7) 86%);
+}
+
+.touch-btn.is-latched {
+  background:
+    var(--touch-btn-latched-image, none) center / 100% 100% no-repeat,
+    radial-gradient(circle, rgba(74, 163, 255, 0.78) 0 84%, #d7ecff 86%);
+  box-shadow: 0 0 0 3px rgba(74, 163, 255, 0.3);
+}
+
+.touch-btn.is-hidden {
+  display: none;
+}
+
+/* 墙头节奏建议方向：外圈扩散光环（只动 transform / opacity） */
+.touch-btn.is-highlighted::after {
+  content: '';
+  position: absolute;
+  inset: -10px;
+  border-radius: 50%;
+  border: 6px solid rgba(230, 136, 52, 0.55);
+  pointer-events: none;
+  animation: touch-ring 0.75s ease-out infinite;
+}
+
+/* 第一关手把手实操引导：强烈金色高亮按钮 + 双圈脉冲提示 */
+.touch-btn.is-guide-highlight {
+  box-shadow:
+    0 0 0 10px rgba(255, 212, 74, 0.78),
+    0 0 42px rgba(255, 174, 42, 0.92),
+    inset 0 0 22px rgba(255, 248, 200, 0.58);
+  filter: brightness(1.16);
+  animation: touch-guide-pulse 0.9s ease-in-out infinite alternate;
+}
+
+.touch-btn.is-guide-highlight::after {
+  content: '';
+  position: absolute;
+  inset: -14px;
+  border-radius: 50%;
+  border: 8px solid rgba(255, 224, 102, 0.92);
+  pointer-events: none;
+  animation: touch-ring 0.85s ease-out infinite;
+}
+
+/* 第一关手把手实操引导：摇杆发光高亮 + 建议方向箭头发光跳动 */
+.touch-stick__base.is-guide-highlight {
+  opacity: 1;
+  box-shadow:
+    0 0 0 10px rgba(255, 212, 74, 0.62),
+    0 0 38px rgba(255, 174, 42, 0.82);
+}
+
+.touch-stick__hint.is-guide-dir {
+  color: #ffe36e;
+  font-size: 38px;
+  text-shadow:
+    0 0 14px rgba(255, 196, 48, 0.95),
+    0 3px 8px rgba(45, 28, 12, 0.65);
+  animation: touch-dir-bounce 0.68s ease-in-out infinite alternate;
+}
+
+@keyframes touch-guide-pulse {
+  from { transform: scale(1.03); }
+  to { transform: scale(1.12); }
+}
+
+@keyframes touch-dir-bounce {
+  from { transform: translateY(-50%) scale(1); }
+  to { transform: translateY(-50%) scale(1.26); }
+}
+
+@keyframes touch-ring {
+  from { transform: scale(0.92); opacity: 0.9; }
+  to { transform: scale(1.2); opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .touch-btn.is-highlighted::after,
+  .touch-btn.is-guide-highlight,
+  .touch-btn.is-guide-highlight::after,
+  .touch-stick__hint.is-guide-dir { animation: none; opacity: 0.85; }
+}

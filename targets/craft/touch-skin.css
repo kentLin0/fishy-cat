@@ -1,0 +1,12 @@
+/* Craft 轻游专属虚拟摇杆皮肤贴图（仅注入 Craft 壳，绝不进入 OpenGame/独立 Web 包） */
+#touch-controls {
+  --touch-stick-base-image: url('https://file.craft.qq.com/Game/资产/相关资产/通用/UI/界面/摇杆/摇杆04背景.png');
+  --touch-stick-thumb-image: url('https://file.craft.qq.com/Game/资产/相关资产/通用/UI/界面/摇杆/摇杆04.png');
+  --touch-stick-thumb-active-image: url('https://file.craft.qq.com/Game/资产/相关资产/通用/UI/界面/摇杆/摇杆05.png');
+  --touch-stick-deadzone-image: url('https://file.craft.qq.com/Game/资产/相关资产/通用/UI/界面/摇杆/摇杆06.png');
+  --touch-stick-dir-quarter-image: url('https://file.craft.qq.com/Game/资产/相关资产/通用/UI/界面/摇杆/摇杆方向01.png');
+  --touch-stick-dir-eighth-image: url('https://file.craft.qq.com/Game/资产/相关资产/通用/UI/界面/摇杆/摇杆方向02.png');
+  --touch-btn-image: url('https://file.craft.qq.com/Game/资产/相关资产/通用/UI/界面/摇杆/技能背景02.png');
+  --touch-btn-pressed-image: url('https://file.craft.qq.com/Game/资产/相关资产/通用/UI/界面/摇杆/技能背景03.png');
+  --touch-btn-latched-image: url('https://file.craft.qq.com/Game/资产/相关资产/通用/UI/界面/摇杆/蓝色摇杆技能01.png');
+}

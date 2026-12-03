@@ -1,0 +1,414 @@
+import * as THREE from 'three';
+import gameConfig from '../configs/game.json';
+import './style.css';
+import { createPlatformBridge } from './platform-bridge';
+import { initUiStage } from './display/ui-stage';
+import { createSafeAreaManager } from './display/safe-area';
+import { RenderQuality } from './display/render-quality';
+import { getInputPlatform } from './input/input-platform';
+import { createInputLayer } from './input/input-layer';
+import { DEFAULT_CAT_ID, isCatId } from './cats';
+import { PlayerProgression } from './progression';
+import { GameLeaderboardService } from './leaderboard-service';
+import { CatGoingOutGame } from './game';
+import { preloadYuziGlb } from './yuzi-glb';
+import { CAT_SHOP_ENABLED, GameUiController } from './ui';
+import { failLoadingScreen, finishLoadingScreen, getLoadingState, setLoadingStage } from './loading';
+import type { GameConfig, GameProbeSnapshot } from './types';
+
+setLoadingStage(36, 'module-ready', '正在铺设暖阳街巷…');
+
+// 必须在任何 markReady() 之前初始化平台桥接服务（绝不 await 阻塞首帧）
+const platformBridge = createPlatformBridge();
+void platformBridge.init();
+
+const progression = new PlayerProgression(platformBridge);
+const leaderboardService = new GameLeaderboardService(platformBridge);
+
+declare global {
+  interface Window {
+    __GAME_PROBE__?: {
+      snapshot(): GameProbeSnapshot;
+    };
+  }
+}
+
+const container = document.querySelector<HTMLDivElement>('#game')!;
+const canvas = document.createElement('canvas');
+container.append(canvas);
+
+// UI 层与输入虚拟控件必须在 connectPreview 之前初始化，确保截图与触点层级完整。
+const uiStage = initUiStage(container);
+const platform = getInputPlatform();
+const safeArea = createSafeAreaManager(container, platform);
+const input = createInputLayer({
+  container,
+  ui: uiStage,
+  canvas,
+  getExclusions: () => safeArea.getExclusions(),
+  getDeviceInsets: () => safeArea.getDeviceInsets(),
+});
+
+const preview = platformBridge.connectPreview(canvas, {
+  uiRoot: '#ui-root',
+  renderForCapture: () => {
+    if (!isContextLost) {
+      renderer.render(scene, camera);
+    }
+  },
+});
+
+let renderer: THREE.WebGLRenderer;
+try {
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+} catch (err) {
+  failLoadingScreen('图形渲染器初始化失败，请确认浏览器已开启 WebGL 后重试。');
+  throw err;
+}
+renderer.toneMapping = THREE.NeutralToneMapping;
+renderer.toneMappingExposure = 1.02;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.shadowMap.enabled = true;
+// three r185 起 PCFSoftShadowMap 已弃用并自动回退为 PCFShadowMap，显式使用以消除控制台警告（画面一致）
+renderer.shadowMap.type = THREE.PCFShadowMap;
+const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
+const yuziGlbPromise = preloadYuziGlb(maxAnisotropy);
+setLoadingStage(52, 'webgl-ready', '正在摆好鱼摊和水果摊…');
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(46, 16 / 9, 0.25, 220);
+
+let viewportW = Math.max(1, container.clientWidth);
+let viewportH = Math.max(1, container.clientHeight);
+// 高清渲染：按设备原生像素比，小屏 / 宿主放大显示时超采样，掉帧时自适应回收（见 display/render-quality.ts）
+const renderQuality = new RenderQuality();
+let currentDpr = 1;
+let isPageHidden = document.hidden;
+let isContextLost = false;
+
+let game: CatGoingOutGame | null = null;
+let uiController: GameUiController | null = null;
+
+function applyRendererResolution(): void {
+  currentDpr = renderQuality.compute(viewportW, viewportH, window.devicePixelRatio || 1);
+  renderer.setPixelRatio(currentDpr);
+  renderer.setSize(viewportW, viewportH);
+}
+
+function applyViewSize(): void {
+  const vw = container.clientWidth;
+  const vh = container.clientHeight;
+  if (!(vw > 0) || !(vh > 0)) return;
+  viewportW = vw;
+  viewportH = vh;
+  applyRendererResolution();
+  camera.aspect = vw / vh;
+  camera.updateProjectionMatrix();
+
+  uiStage.apply(vw, vh);
+  safeArea.update(vw, vh);
+  input.updateLayout();
+  uiController?.updateLayout(vw, vh);
+  game?.refreshCamera();
+}
+
+uiController = new GameUiController(container, uiStage, safeArea, platform, input, leaderboardService, {
+  onStart: (level) => {
+    if (level !== undefined) {
+      progression.selectLevel(level);
+    }
+    game?.startRun(level);
+  },
+  onRestart: () => game?.restartRun(),
+  onNextLevel: () => game?.startNextLevel(),
+  onReturnTitle: () => game?.returnToTitle(),
+  onReload: () => window.location.reload(),
+  onToggleSound: () => game?.toggleMuted() ?? false,
+  onShopShowcaseChange: (open, previewCatId) => {
+    if (!CAT_SHOP_ENABLED && open) return;
+    game?.setShopShowcase(open, previewCatId);
+  },
+  onShopSpinPreview: () => {
+    if (!CAT_SHOP_ENABLED) return;
+    game?.spinShopShowcase();
+  },
+  onSelectCat: (catId) => {
+    if (!CAT_SHOP_ENABLED) return false;
+    const ok = progression.selectCat(catId);
+    if (ok) game?.setCat(catId, true);
+    return ok;
+  },
+  onRedeemCat: (catId) => {
+    if (!CAT_SHOP_ENABLED) return { ok: false, reason: 'not_for_sale', catId };
+    const res = progression.redeemCat(catId);
+    if (res.ok) game?.setCat(catId, true);
+    return res;
+  },
+  onEndingVideoState: (playing) => {
+    if (playing) {
+      game?.pauseAudioForVideo();
+    } else {
+      game?.resumeAudioAfterVideo();
+    }
+  },
+});
+
+setLoadingStage(68, 'building-scene', '正在给白墙防盗网擦亮…');
+const initialProgress = progression.getState();
+game = new CatGoingOutGame(
+  scene,
+  camera,
+  gameConfig as GameConfig,
+  input,
+  {
+    onHudUpdate: (hud) => uiController?.update(hud),
+    onToast: (toast) => uiController?.showToast(toast),
+    onFishEarned: (delta, runFishEaten) => {
+      progression.recordFishEarned(delta, runFishEaten);
+    },
+    onLevelCleared: (level, runFishEaten, clearTimeMs) => {
+      const rec = progression.recordLevelCleared(level, runFishEaten, clearTimeMs);
+      const latest = progression.getState();
+      void leaderboardService.reportBestTimes(latest.levelBestTimesMs, latest.bestTotalClearMs);
+      return rec;
+    },
+    onRunFinished: (runFishEaten) => {
+      progression.flushRunCheckpoint(runFishEaten);
+    },
+    getProgress: () => progression.getState(),
+  },
+  {
+    maxAnisotropy,
+    initialCatId: CAT_SHOP_ENABLED ? initialProgress.selectedCat : DEFAULT_CAT_ID,
+    catShopEnabled: CAT_SHOP_ENABLED,
+  },
+);
+uiController.setSoundMuted(game.isMuted());
+uiController.setProgressState(initialProgress);
+
+// 云存档异步读回或关卡/鲜鱼变更后，同步重建 UI 与 3D 出战猫咪
+const unsubProgress = progression.subscribe((state) => {
+  uiController?.setProgressState(state);
+  game?.syncProgressFromStore();
+});
+
+// 身份就绪后将已有各关最快通关耗时与全通总用时同步上报全服速通榜（失败不阻断游玩）
+const syncLeaderboardOnActive = (): void => {
+  const s = progression.getState();
+  if (s.highestLevelCleared > 0 || Object.keys(s.levelBestTimesMs).length > 0) {
+    void leaderboardService.reportBestTimes(s.levelBestTimesMs, s.bestTotalClearMs);
+  }
+};
+void platformBridge.whenReady().then(() => {
+  if (platformBridge.isReady()) syncLeaderboardOnActive();
+});
+const unsubPlatformReport = platformBridge.onStateChange((state) => {
+  if (state === 'active') syncLeaderboardOnActive();
+});
+setLoadingStage(86, 'scene-ready', '哈基米正在压腿热身…');
+
+const resizeObserver = new ResizeObserver(applyViewSize);
+resizeObserver.observe(container);
+window.addEventListener('resize', applyViewSize);
+window.visualViewport?.addEventListener('resize', applyViewSize);
+applyViewSize();
+
+// 全平台首次交互安全解锁音频（轻量捕获，不阻止默认行为也不抢触点；若自动播放被策略挂起则立刻补起封面 BGM）
+const onFirstUserGesture = (): void => {
+  game?.unlockAudio();
+};
+window.addEventListener('pointerdown', onFirstUserGesture, { capture: true, passive: true });
+window.addEventListener('touchstart', onFirstUserGesture, { capture: true, passive: true });
+window.addEventListener('keydown', onFirstUserGesture, { capture: true, passive: true });
+
+// 页面前后台切换与暂停恢复（避免后台时间跳变与触点残留）
+let rafId = 0;
+let lastTs = performance.now();
+
+const onVisibilityChange = (): void => {
+  isPageHidden = document.hidden;
+  if (isPageHidden) {
+    input.resetInputs();
+    game?.suspendForBackground();
+  } else {
+    lastTs = performance.now();
+    renderQuality.restartWarmup();
+    game?.resumeFromBackground();
+    applyViewSize();
+  }
+};
+
+const onPageHide = (): void => {
+  isPageHidden = true;
+  input.resetInputs();
+  game?.suspendForBackground();
+};
+
+const onContextLost = (event: Event): void => {
+  event.preventDefault();
+  isContextLost = true;
+  input.resetInputs();
+  game?.suspendForBackground();
+  uiController?.setContextLost(true);
+};
+
+const onContextRestored = (): void => {
+  isContextLost = false;
+  lastTs = performance.now();
+  renderQuality.restartWarmup();
+  uiController?.setContextLost(false);
+  applyViewSize();
+  game?.resumeFromBackground();
+};
+
+document.addEventListener('visibilitychange', onVisibilityChange);
+window.addEventListener('pagehide', onPageHide);
+canvas.addEventListener('webglcontextlost', onContextLost);
+canvas.addEventListener('webglcontextrestored', onContextRestored);
+
+// 显式安装真实玩法观测探针
+window.__GAME_PROBE__ = {
+  snapshot(): GameProbeSnapshot {
+    const snap = game!.getProbeSnapshot(viewportW, viewportH, currentDpr);
+    const quality = renderQuality.getState();
+    snap.render = {
+      calls: renderer.info.render.calls,
+      triangles: renderer.info.render.triangles,
+      geometries: renderer.info.memory.geometries,
+      textures: renderer.info.memory.textures,
+      programs: renderer.info.programs?.length ?? 0,
+      pixelRatio: currentDpr,
+      deviceDpr: window.devicePixelRatio || 1,
+      bufferWidth: renderer.domElement.width,
+      bufferHeight: renderer.domElement.height,
+      targetRatio: quality.targetRatio,
+      floorRatio: quality.floorRatio,
+      adaptiveScale: quality.adaptiveScale,
+      avgFrameMs: quality.avgFrameMs,
+      downgradeLocked: quality.downgradeLocked,
+      maxAnisotropy,
+    };
+    snap.loading = getLoadingState();
+    const prog = progression.getState();
+    const rosterUi = uiController?.getRosterUiState();
+    snap.roster = {
+      activeCatId: game!.getActiveCatId(),
+      selectedCatId: prog.selectedCat,
+      fishBalance: prog.fishBalance,
+      totalFishEarned: prog.totalFishEarned,
+      currentLevel: prog.currentLevel,
+      highestLevelCleared: prog.highestLevelCleared,
+      unlockedCats: prog.unlockedCats,
+      shopVisible: rosterUi?.shopVisible ?? false,
+      shopListedCats: rosterUi?.shopListedCats ?? [],
+      leaderboardVisible: rosterUi?.leaderboardVisible ?? false,
+      lastSyncSource: prog.lastSyncSource,
+    };
+    return snap;
+  },
+};
+
+function renderLoop(now: number): void {
+  if (isPageHidden || isContextLost) {
+    lastTs = now;
+    rafId = requestAnimationFrame(renderLoop);
+    return;
+  }
+
+  const frameMs = now - lastTs;
+  const dt = Math.max(0, frameMs / 1000);
+  lastTs = now;
+  if (renderQuality.sampleFrame(frameMs)) applyRendererResolution();
+
+  input.sample();
+  game!.update(dt);
+  input.endFrame();
+
+  renderer.render(scene, camera);
+  game!.markFrameRendered();
+  preview.afterRender();
+
+  rafId = requestAnimationFrame(renderLoop);
+}
+
+// 同步提交首帧并通知预览就绪（保留平台 markReady 时序，同时结束内联 Loading 揭幕）
+const searchParams = new URLSearchParams(window.location.search);
+const coverShotParam = searchParams.get('coverShot');
+const catPreviewParam = searchParams.get('catPreview');
+const catAngleParam = searchParams.get('angle');
+const headlessShotMode = Boolean(coverShotParam || (catPreviewParam && isCatId(catPreviewParam)));
+if (coverShotParam) {
+  game.setupCoverShowcase(coverShotParam === 'square' ? 'square' : 'wide');
+  const uiRoot = document.getElementById('ui-root');
+  if (uiRoot) uiRoot.style.display = 'none';
+  const loadEl = document.getElementById('app-loading');
+  if (loadEl) loadEl.remove();
+} else if (catPreviewParam && isCatId(catPreviewParam)) {
+  const angle =
+    catAngleParam === 'side' || catAngleParam === 'back' || catAngleParam === 'wall'
+      ? catAngleParam
+      : 'front';
+  game.setupCatInspection(catPreviewParam, angle);
+  const uiRoot = document.getElementById('ui-root');
+  if (uiRoot) uiRoot.style.display = 'none';
+  const loadEl = document.getElementById('app-loading');
+  if (loadEl) loadEl.remove();
+}
+input.sample();
+game.update(0);
+input.endFrame();
+renderer.render(scene, camera);
+game.markFrameRendered();
+preview.afterRender();
+preview.markReady();
+setLoadingStage(96, 'first-frame', '发现金圈鱼摊！');
+finishLoadingScreen();
+void yuziGlbPromise.then((loaded) => {
+  if (!loaded || !game) return;
+  if (game.upgradeYuziToGlbIfActive()) {
+    if (coverShotParam) {
+      game.setupCoverShowcase(coverShotParam === 'square' ? 'square' : 'wide');
+    } else if (catPreviewParam === 'yuzi') {
+      const angle =
+        catAngleParam === 'side' || catAngleParam === 'back' || catAngleParam === 'wall'
+          ? catAngleParam
+          : 'front';
+      game.setupCatInspection('yuzi', angle);
+    }
+    renderer.render(scene, camera);
+  }
+});
+if (!headlessShotMode) {
+  game.startTitleMusic();
+}
+rafId = requestAnimationFrame(renderLoop);
+
+if (import.meta.hot) {
+  import.meta.hot.accept();
+  import.meta.hot.dispose(() => {
+    cancelAnimationFrame(rafId);
+    resizeObserver.disconnect();
+    window.removeEventListener('resize', applyViewSize);
+    window.visualViewport?.removeEventListener('resize', applyViewSize);
+    window.removeEventListener('pointerdown', onFirstUserGesture, { capture: true });
+    window.removeEventListener('touchstart', onFirstUserGesture, { capture: true });
+    window.removeEventListener('keydown', onFirstUserGesture, { capture: true });
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    window.removeEventListener('pagehide', onPageHide);
+    canvas.removeEventListener('webglcontextlost', onContextLost);
+    canvas.removeEventListener('webglcontextrestored', onContextRestored);
+    delete window.__GAME_PROBE__;
+    unsubProgress();
+    unsubPlatformReport();
+    uiController?.dispose();
+    game?.dispose();
+    input.dispose();
+    safeArea.dispose();
+    uiStage.dispose();
+    preview.dispose();
+    progression.dispose();
+    platformBridge.dispose();
+    renderer.dispose();
+    canvas.remove();
+  });
+}

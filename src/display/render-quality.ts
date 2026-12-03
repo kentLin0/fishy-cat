@@ -1,0 +1,184 @@
+/**
+ * 画布渲染分辨率策略（防止手机、小屏与 Craft 手机演示框里画面发糊）。
+ *
+ * 旧做法按「CSS 尺寸 × min(设备像素比, 2)」渲染：DPR 3 的手机只有 2/3 分辨率；
+ * 宿主再用 CSS transform 放大 iframe 显示时（Craft 手机演示框就是这样），WebGL 画布按位图被拉伸，
+ * 屏幕越小、放大倍数越大，越糊。DOM 文字会按放大后的尺寸重新栅格化，所以只有 3D 画面糊。
+ *
+ * 新策略：
+ * 1. 至少按设备原生像素比渲染（上限 3）；
+ * 2. 画布短边不足 MIN_SHORT_EDGE_PX 物理像素时超采样补足，宿主放大后依旧清晰；
+ * 3. 总像素受 MAX_PIXELS 预算约束；
+ * 4. 自适应保护：持续明显掉帧时逐级回收超采样，最低只回到 min(DPR, 2)（旧版画质）；
+ *    - 开局 / 回到前台后有热身期，着色器编译等短暂卡顿不计；
+ *    - 每次降档后核验帧耗时是否真的下降，没下降（如省电模式锁 30 帧）就恢复高清并不再降档。
+ */
+
+export interface RenderQualityState {
+  /** 当前实际使用的像素比 */
+  ratio: number;
+  /** 不掉帧时的目标像素比 */
+  targetRatio: number;
+  /** 自适应回收的下限（旧版画质） */
+  floorRatio: number;
+  /** 1 = 目标画质，0 = 下限画质 */
+  adaptiveScale: number;
+  avgFrameMs: number;
+  /** 降档无效后锁定为高清、不再降档 */
+  downgradeLocked: boolean;
+  bufferWidth: number;
+  bufferHeight: number;
+}
+
+const MIN_SHORT_EDGE_PX = 1080;
+const MAX_RATIO = 3;
+const MAX_PIXELS = 4_200_000;
+const SLOW_FRAME_MS = 26;
+const SEVERE_FRAME_MS = 45;
+const SMOOTH_FRAME_MS = 18.5;
+/** 超过该间隔视为后台节流 / 切页，不计入帧耗时统计 */
+const MAX_SAMPLE_MS = 250;
+const WARMUP_SECONDS = 2.5;
+
+const round2 = (v: number): number => Math.round(v * 100) / 100;
+
+export class RenderQuality {
+  private adaptiveScale = 1;
+  private avgFrameMs = 16.7;
+  private warmup = WARMUP_SECONDS;
+  private slowSeconds = 0;
+  private smoothSeconds = 0;
+  private cooldown = 0;
+  private failedUpgrades = 0;
+  private lastUpgradeAge = Infinity;
+  private downgradeLocked = false;
+  private verify: { prevScale: number; avgBefore: number; wait: number } | null = null;
+  private state: RenderQualityState = {
+    ratio: 1,
+    targetRatio: 1,
+    floorRatio: 1,
+    adaptiveScale: 1,
+    avgFrameMs: 16.7,
+    downgradeLocked: false,
+    bufferWidth: 0,
+    bufferHeight: 0,
+  };
+
+  /** 根据画布 CSS 尺寸与设备像素比计算应使用的像素比 */
+  compute(cssWidth: number, cssHeight: number, devicePixelRatio: number): number {
+    const w = Math.max(1, cssWidth);
+    const h = Math.max(1, cssHeight);
+    const dpr = Math.max(1, Number.isFinite(devicePixelRatio) ? devicePixelRatio : 1);
+    const wanted = Math.min(MAX_RATIO, Math.max(dpr, MIN_SHORT_EDGE_PX / Math.min(w, h)));
+    const budget = Math.sqrt(MAX_PIXELS / (w * h));
+    const targetRatio = Math.max(1, Math.min(wanted, budget));
+    const floorRatio = Math.min(targetRatio, Math.max(1, Math.min(dpr, 2)));
+    const ratio = round2(floorRatio + (targetRatio - floorRatio) * this.adaptiveScale);
+    this.state = {
+      ratio,
+      targetRatio: round2(targetRatio),
+      floorRatio: round2(floorRatio),
+      adaptiveScale: this.adaptiveScale,
+      avgFrameMs: round2(this.avgFrameMs),
+      downgradeLocked: this.downgradeLocked,
+      bufferWidth: Math.round(w * ratio),
+      bufferHeight: Math.round(h * ratio),
+    };
+    return ratio;
+  }
+
+  /** 回到前台、上下文恢复后重新热身，避免恢复瞬间的卡顿被误判 */
+  restartWarmup(): void {
+    this.warmup = WARMUP_SECONDS;
+    this.slowSeconds = 0;
+    this.smoothSeconds = 0;
+  }
+
+  /**
+   * 每帧喂入帧间隔（毫秒）。后台节流、切页等异常长间隔不计入。
+   * 返回 true 表示自适应画质档位变化，需要重新 compute 并重设画布。
+   */
+  sampleFrame(frameMs: number): boolean {
+    if (!(frameMs > 2 && frameMs < MAX_SAMPLE_MS)) return false;
+    const seconds = frameMs / 1000;
+    if (this.warmup > 0) {
+      this.warmup -= seconds;
+      // 热身期只跟踪最近帧耗时，不做任何决定
+      this.avgFrameMs += (frameMs - this.avgFrameMs) * 0.2;
+      return false;
+    }
+    this.avgFrameMs += (frameMs - this.avgFrameMs) * 0.05;
+    this.lastUpgradeAge += seconds;
+    if (this.cooldown > 0) {
+      this.cooldown = Math.max(0, this.cooldown - seconds);
+      return false;
+    }
+
+    // 核验上一次降档是否真的提速；没提速说明瓶颈不在像素（如锁帧），恢复高清并停止降档
+    if (this.verify) {
+      this.verify.wait -= seconds;
+      if (this.verify.wait > 0) return false;
+      const { prevScale, avgBefore } = this.verify;
+      this.verify = null;
+      // 锁帧设备降档后帧耗时几乎不变；像素受限的设备降一档至少快 5% 以上
+      if (this.avgFrameMs > avgBefore * 0.95) {
+        this.adaptiveScale = prevScale;
+        this.downgradeLocked = true;
+        this.resetTimers();
+        return true;
+      }
+    }
+
+    if (this.avgFrameMs > SLOW_FRAME_MS) {
+      this.slowSeconds += seconds;
+      this.smoothSeconds = 0;
+    } else if (this.avgFrameMs < SMOOTH_FRAME_MS) {
+      this.smoothSeconds += seconds;
+      this.slowSeconds = 0;
+    } else {
+      this.slowSeconds = 0;
+      this.smoothSeconds = 0;
+    }
+
+    if (!this.downgradeLocked && this.adaptiveScale > 0) {
+      if (this.avgFrameMs > SEVERE_FRAME_MS && this.slowSeconds > 2) {
+        // 严重掉帧（如软件渲染环境）：一步回到旧版画质，保证可玩
+        this.downgrade(0);
+        return true;
+      }
+      if (this.slowSeconds > 2.5) {
+        this.downgrade(Math.max(0, this.adaptiveScale - 0.25));
+        return true;
+      }
+    }
+    if (this.smoothSeconds > 8 && this.adaptiveScale < 1 && this.failedUpgrades < 2) {
+      this.adaptiveScale = Math.min(1, this.adaptiveScale + 0.25);
+      this.lastUpgradeAge = 0;
+      this.resetTimers();
+      return true;
+    }
+    return false;
+  }
+
+  getState(): RenderQualityState {
+    return {
+      ...this.state,
+      adaptiveScale: this.adaptiveScale,
+      avgFrameMs: round2(this.avgFrameMs),
+      downgradeLocked: this.downgradeLocked,
+    };
+  }
+
+  private downgrade(to: number): void {
+    if (this.lastUpgradeAge < 10) this.failedUpgrades += 1;
+    this.verify = { prevScale: this.adaptiveScale, avgBefore: this.avgFrameMs, wait: 2 };
+    this.adaptiveScale = to;
+    this.resetTimers();
+  }
+
+  private resetTimers(): void {
+    this.slowSeconds = 0;
+    this.smoothSeconds = 0;
+    this.cooldown = 3;
+  }
+}

@@ -1,0 +1,513 @@
+/**
+ * 《猫咪出门》程序合成音效库。
+ *
+ * 只用振荡器、调频（FM）、滤波与预先合成的电火花脉冲，不用噪声呼啸、不用反镲；
+ * 带音高的部分对齐背景音乐的 F 大调。所有函数只依赖传入的 BaseAudioContext 与输出节点：
+ * 游戏里接实时 AudioContext 的音效总线播放，也能在 OfflineAudioContext 里离线渲染试听。
+ */
+
+export type CaughtKind = 'vendor' | 'pushed';
+
+export interface VoiceOptions {
+  type: OscillatorType;
+  /** 绝对开始时间（上下文时间轴，秒） */
+  at: number;
+  /** 总时长（含衰减，秒） */
+  dur: number;
+  freq: number;
+  /** 结束频率（指数滑音） */
+  freqTo?: number;
+  /** 滑音时长，默认等于 dur */
+  glide?: number;
+  /** 峰值增益 */
+  gain: number;
+  /** 起音时长，默认 5 ms */
+  attack?: number;
+  /** 衰减曲线，默认指数 */
+  release?: 'exp' | 'linear';
+  /** 失谐（音分） */
+  detune?: number;
+  filter?: { type: BiquadFilterType; freq: number; freqTo?: number; q?: number };
+  /** 调频：调制器频率 = 载波 × ratio，深度单位 Hz */
+  fm?: { ratio: number; depth: number; depthTo?: number };
+  /** 颤音：速率 Hz、深度 Hz、延迟起效秒数 */
+  vibrato?: { rate: number; depth: number; delay?: number };
+  /** 声像 -1..1 */
+  pan?: number;
+}
+
+const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
+
+/** 单个合成音：振荡器 →（可选滤波）→ 包络 →（可选声像）→ 输出；可叠加 FM 与颤音 */
+export function voice(ctx: BaseAudioContext, out: AudioNode, o: VoiceOptions): void {
+  const t0 = o.at;
+  const end = t0 + o.dur;
+  const glideEnd = t0 + (o.glide ?? o.dur);
+  const osc = ctx.createOscillator();
+  osc.type = o.type;
+  osc.frequency.setValueAtTime(o.freq, t0);
+  if (o.freqTo !== undefined && o.freqTo !== o.freq) {
+    osc.frequency.exponentialRampToValueAtTime(Math.max(20, o.freqTo), glideEnd);
+  }
+  if (o.detune) osc.detune.setValueAtTime(o.detune, t0);
+
+  const amp = ctx.createGain();
+  const attack = o.attack ?? 0.005;
+  amp.gain.setValueAtTime(0.0001, t0);
+  amp.gain.linearRampToValueAtTime(o.gain, t0 + attack);
+  if (o.release === 'linear') {
+    amp.gain.linearRampToValueAtTime(0.0001, end);
+  } else {
+    amp.gain.exponentialRampToValueAtTime(0.0001, end);
+  }
+
+  const owned: AudioNode[] = [osc, amp];
+  let head: AudioNode = osc;
+  if (o.filter) {
+    const filter = ctx.createBiquadFilter();
+    filter.type = o.filter.type;
+    filter.frequency.setValueAtTime(o.filter.freq, t0);
+    if (o.filter.freqTo !== undefined) {
+      filter.frequency.exponentialRampToValueAtTime(Math.max(20, o.filter.freqTo), end);
+    }
+    filter.Q.value = o.filter.q ?? 0.7;
+    head.connect(filter);
+    head = filter;
+    owned.push(filter);
+  }
+  head.connect(amp);
+  let tail: AudioNode = amp;
+  if (o.pan !== undefined && typeof ctx.createStereoPanner === 'function') {
+    const panner = ctx.createStereoPanner();
+    panner.pan.value = Math.max(-1, Math.min(1, o.pan));
+    amp.connect(panner);
+    tail = panner;
+    owned.push(panner);
+  }
+  tail.connect(out);
+
+  const sources: OscillatorNode[] = [osc];
+  if (o.fm) {
+    const mod = ctx.createOscillator();
+    mod.type = 'sine';
+    mod.frequency.setValueAtTime(o.freq * o.fm.ratio, t0);
+    if (o.freqTo !== undefined && o.freqTo !== o.freq) {
+      mod.frequency.exponentialRampToValueAtTime(Math.max(20, o.freqTo * o.fm.ratio), glideEnd);
+    }
+    const depth = ctx.createGain();
+    depth.gain.setValueAtTime(o.fm.depth, t0);
+    if (o.fm.depthTo !== undefined) depth.gain.linearRampToValueAtTime(o.fm.depthTo, end);
+    mod.connect(depth);
+    depth.connect(osc.frequency);
+    sources.push(mod);
+    owned.push(depth);
+  }
+  if (o.vibrato) {
+    const lfo = ctx.createOscillator();
+    lfo.frequency.value = o.vibrato.rate;
+    const depth = ctx.createGain();
+    const delay = o.vibrato.delay ?? 0;
+    depth.gain.setValueAtTime(0, t0);
+    depth.gain.setValueAtTime(0, t0 + delay);
+    depth.gain.linearRampToValueAtTime(o.vibrato.depth, t0 + delay + 0.08);
+    lfo.connect(depth);
+    depth.connect(osc.frequency);
+    sources.push(lfo);
+    owned.push(depth);
+  }
+  for (const src of sources) {
+    src.start(t0);
+    src.stop(end + 0.03);
+  }
+  osc.onended = () => {
+    for (const node of [...owned, ...sources]) node.disconnect();
+  };
+}
+
+// ───────────────────────── 电火花脉冲（衰减正弦「噼啪」，非噪声） ─────────────────────────
+
+const sparkCache = new WeakMap<BaseAudioContext, AudioBuffer[]>();
+
+function seededRandom(seed: number): () => number {
+  let s = seed >>> 0;
+  return () => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** 4 段 0.11 s 的电火花：一记较低的「啪」+ 若干极短高频衰减正弦「噼」，峰值归一 */
+function sparkBuffers(ctx: BaseAudioContext): AudioBuffer[] {
+  const cached = sparkCache.get(ctx);
+  if (cached) return cached;
+  const rate = ctx.sampleRate;
+  const rnd = seededRandom(20261202);
+  const list: AudioBuffer[] = [];
+  for (let v = 0; v < 4; v++) {
+    const length = Math.round(rate * 0.11);
+    const buffer = ctx.createBuffer(1, length, rate);
+    const data = buffer.getChannelData(0);
+    const pops = 7 + Math.floor(rnd() * 6);
+    for (let k = 0; k < pops; k++) {
+      const start = k === 0 ? 0 : Math.floor(rnd() * rate * 0.075);
+      const freq = k === 0 ? 900 + rnd() * 500 : 2200 + rnd() * 5200;
+      const tau = (k === 0 ? 0.0035 : 0.0006 + rnd() * 0.0016) * rate;
+      const amplitude = k === 0 ? 0.9 : 0.25 + rnd() * 0.75;
+      const phase = rnd() * Math.PI * 2;
+      const span = Math.min(length - start, Math.ceil(tau * 7));
+      for (let i = 0; i < span; i++) {
+        data[start + i] += amplitude * Math.exp(-i / tau) * Math.sin(phase + (2 * Math.PI * freq * i) / rate);
+      }
+    }
+    let peak = 0;
+    for (let i = 0; i < length; i++) peak = Math.max(peak, Math.abs(data[i]));
+    if (peak > 0) {
+      const scale = 0.9 / peak;
+      for (let i = 0; i < length; i++) data[i] *= scale;
+    }
+    list.push(buffer);
+  }
+  sparkCache.set(ctx, list);
+  return list;
+}
+
+export function spark(ctx: BaseAudioContext, out: AudioNode, at: number, gain: number, rate = 1, variant?: number): void {
+  const buffers = sparkBuffers(ctx);
+  const src = ctx.createBufferSource();
+  const index = variant ?? Math.floor(Math.random() * buffers.length);
+  src.buffer = buffers[Math.abs(index) % buffers.length];
+  src.playbackRate.value = rate;
+  const g = ctx.createGain();
+  g.gain.value = gain;
+  src.connect(g);
+  g.connect(out);
+  src.onended = () => {
+    src.disconnect();
+    g.disconnect();
+  };
+  src.start(at);
+}
+
+// ───────────────────────── 小猫「喵～」 ─────────────────────────
+
+/** 锯齿声源 + 两个共振峰带通：「咪」→「嗷」元音张开，音高先扬后抑，尾音带颤 */
+export function meow(ctx: BaseAudioContext, out: AudioNode, at: number, gain: number, pitch = 1): void {
+  const dur = 0.56;
+  const end = at + dur;
+  const src = ctx.createOscillator();
+  src.type = 'sawtooth';
+  const f0 = src.frequency;
+  f0.setValueAtTime(560 * pitch, at);
+  f0.linearRampToValueAtTime(780 * pitch, at + 0.13);
+  f0.exponentialRampToValueAtTime(470 * pitch, end);
+
+  const vib = ctx.createOscillator();
+  vib.frequency.value = 6.5;
+  const vibDepth = ctx.createGain();
+  vibDepth.gain.setValueAtTime(0, at);
+  vibDepth.gain.setValueAtTime(0, at + 0.16);
+  vibDepth.gain.linearRampToValueAtTime(16 * pitch, at + 0.3);
+  vib.connect(vibDepth);
+  vibDepth.connect(f0);
+
+  const formant1 = ctx.createBiquadFilter();
+  formant1.type = 'bandpass';
+  formant1.Q.value = 5;
+  formant1.frequency.setValueAtTime(420, at);
+  formant1.frequency.linearRampToValueAtTime(980, at + 0.22);
+  formant1.frequency.linearRampToValueAtTime(760, end);
+  const formant2 = ctx.createBiquadFilter();
+  formant2.type = 'bandpass';
+  formant2.Q.value = 7;
+  formant2.frequency.setValueAtTime(2600, at);
+  formant2.frequency.exponentialRampToValueAtTime(1250, at + 0.3);
+  formant2.frequency.linearRampToValueAtTime(1150, end);
+  const formant2Gain = ctx.createGain();
+  formant2Gain.gain.value = 0.55;
+
+  const amp = ctx.createGain();
+  amp.gain.setValueAtTime(0.0001, at);
+  amp.gain.linearRampToValueAtTime(gain, at + 0.05);
+  amp.gain.setValueAtTime(gain, at + 0.3);
+  amp.gain.exponentialRampToValueAtTime(0.0001, end);
+  // 收掉锯齿的高频毛刺，让喵声更软糯
+  const soften = ctx.createBiquadFilter();
+  soften.type = 'lowpass';
+  soften.frequency.value = 3600;
+  soften.Q.value = 0.5;
+
+  src.connect(formant1);
+  src.connect(formant2);
+  formant1.connect(amp);
+  formant2.connect(formant2Gain);
+  formant2Gain.connect(amp);
+  amp.connect(soften);
+  soften.connect(out);
+  src.start(at);
+  vib.start(at);
+  src.stop(end + 0.02);
+  vib.stop(end + 0.02);
+  src.onended = () => {
+    for (const node of [src, vib, vibDepth, formant1, formant2, formant2Gain, amp, soften]) node.disconnect();
+  };
+}
+
+// ───────────────────────── 被抓 / 被推出画面 ─────────────────────────
+
+/**
+ * 被抓结算音（约 1.8 s）：
+ * 1. 撞击：商贩扫帚「啪」地拍下（木质 FM 敲击 + 低频闷击 + 高频脆响）；被推出画面则是两下软碰撞「噗、噗」并滑出；
+ * 2. 晕乎乎的弹簧下坠；
+ * 3. 「哎——呀」两音下行：降 B → F（与配乐同调），锯齿 + 共振低通由亮到闷，双振荡器微失谐，尾音下沉带颤；
+ * 4. 委屈的小猫「喵～」（优先播放真实录屏猫叫采样，未解码完时回退合成音）。
+ */
+export function synthCaught(
+  ctx: BaseAudioContext,
+  out: AudioNode,
+  at: number,
+  kind: CaughtKind = 'vendor',
+  meowBuffer?: AudioBuffer | null,
+): void {
+  if (kind === 'vendor') {
+    voice(ctx, out, { type: 'sine', at, dur: 0.16, freq: 640, freqTo: 420, glide: 0.05, gain: 0.2, attack: 0.002, fm: { ratio: 1.47, depth: 1300, depthTo: 0 } });
+    // 闷击从 180 Hz 起，手机外放也能听到「咚」，再沉到 50 Hz 给耳机用户分量
+    voice(ctx, out, { type: 'sine', at, dur: 0.3, freq: 180, freqTo: 50, glide: 0.22, gain: 0.26, attack: 0.002 });
+    voice(ctx, out, { type: 'triangle', at, dur: 0.06, freq: 2100, freqTo: 600, gain: 0.08, attack: 0.001 });
+    voice(ctx, out, { type: 'sine', at: at + 0.1, dur: 0.38, freq: 1180, freqTo: 260, gain: 0.09, vibrato: { rate: 15, depth: 60 } });
+  } else {
+    voice(ctx, out, { type: 'sine', at, dur: 0.14, freq: 240, freqTo: 120, gain: 0.28, attack: 0.003 });
+    voice(ctx, out, { type: 'sine', at: at + 0.11, dur: 0.16, freq: 200, freqTo: 95, gain: 0.25, attack: 0.003 });
+    voice(ctx, out, { type: 'triangle', at: at + 0.13, dur: 0.44, freq: 760, freqTo: 170, gain: 0.08, vibrato: { rate: 11, depth: 30 } });
+  }
+
+  const sigh = at + 0.3;
+  for (const detune of [-8, 8]) {
+    voice(ctx, out, {
+      type: 'sawtooth',
+      at: sigh,
+      dur: 0.24,
+      freq: 466.16,
+      gain: 0.07,
+      attack: 0.012,
+      detune,
+      pan: detune < 0 ? -0.15 : 0.15,
+      filter: { type: 'lowpass', freq: 2600, freqTo: 900, q: 7 },
+    });
+    voice(ctx, out, {
+      type: 'sawtooth',
+      at: sigh + 0.22,
+      dur: 0.74,
+      freq: 349.23,
+      freqTo: 311.13,
+      glide: 0.72,
+      gain: 0.08,
+      attack: 0.015,
+      detune,
+      pan: detune < 0 ? -0.15 : 0.15,
+      filter: { type: 'lowpass', freq: 2200, freqTo: 380, q: 8 },
+      vibrato: { rate: 5.5, depth: 7, delay: 0.18 },
+    });
+  }
+  if (meowBuffer) {
+    const src = ctx.createBufferSource();
+    src.buffer = meowBuffer;
+    src.playbackRate.value = 0.96;
+    const tone = ctx.createBiquadFilter();
+    tone.type = 'lowpass';
+    tone.frequency.value = 4600;
+    const gain = ctx.createGain();
+    const startAt = sigh + 0.52;
+    gain.gain.setValueAtTime(0.0001, startAt);
+    gain.gain.linearRampToValueAtTime(0.11, startAt + 0.03);
+    src.connect(tone);
+    tone.connect(gain);
+    gain.connect(out);
+    src.onended = () => {
+      src.disconnect();
+      tone.disconnect();
+      gain.disconnect();
+    };
+    src.start(startAt);
+  } else {
+    meow(ctx, out, sigh + 0.9, 0.07, 0.96);
+  }
+}
+
+// ───────────────────────── 闪电 ─────────────────────────
+
+/** 第一档「闪电加速」：方波上扬起电 + F6 / C7 两声清亮「叮」+ 一串电火花 */
+export function synthLightningCharge(ctx: BaseAudioContext, out: AudioNode, at: number): void {
+  voice(ctx, out, { type: 'square', at, dur: 0.2, freq: 320, freqTo: 1900, gain: 0.07, attack: 0.004, filter: { type: 'highpass', freq: 600 }, fm: { ratio: 2.01, depth: 500, depthTo: 80 } });
+  voice(ctx, out, { type: 'sine', at: at + 0.13, dur: 0.24, freq: 1396.91, gain: 0.09, attack: 0.003, pan: -0.25 });
+  voice(ctx, out, { type: 'sine', at: at + 0.18, dur: 0.28, freq: 2093, gain: 0.07, attack: 0.003, pan: 0.25 });
+  spark(ctx, out, at + 0.15, 0.11, 1.1, 1);
+}
+
+/**
+ * 第二档「白色闪电」变身：
+ * 蓄能（双锯齿上扬 + 带通扫频）→ 劈啪电击（方波急坠 + 高比率 FM + 三串电火花 + 低频冲击）
+ * → F 大调闪光琶音 F6-A6-C7-F7，左右交替。
+ */
+export function synthLightningTransform(ctx: BaseAudioContext, out: AudioNode, at: number): void {
+  for (const detune of [-12, 12]) {
+    voice(ctx, out, {
+      type: 'sawtooth',
+      at,
+      dur: 0.32,
+      freq: 196,
+      freqTo: 1568,
+      glide: 0.3,
+      gain: 0.042,
+      attack: 0.02,
+      release: 'linear',
+      detune,
+      filter: { type: 'bandpass', freq: 500, freqTo: 4200, q: 3.5 },
+    });
+  }
+  const hit = at + 0.3;
+  voice(ctx, out, { type: 'square', at: hit, dur: 0.16, freq: 3400, freqTo: 140, glide: 0.12, gain: 0.075, attack: 0.001, filter: { type: 'highpass', freq: 300 }, fm: { ratio: 3.7, depth: 1800, depthTo: 0 } });
+  voice(ctx, out, { type: 'sine', at: hit, dur: 0.26, freq: 110, freqTo: 52, gain: 0.2, attack: 0.003 });
+  spark(ctx, out, hit, 0.15, 1, 0);
+  spark(ctx, out, hit + 0.06, 0.1, 1.25, 2);
+  spark(ctx, out, hit + 0.15, 0.07, 0.9, 3);
+  [1396.91, 1760, 2093, 2793.83].forEach((freq, i) => {
+    voice(ctx, out, { type: 'sine', at: hit + 0.04 + i * 0.045, dur: 0.34, freq, gain: 0.05 - i * 0.006, attack: 0.002, pan: i % 2 === 0 ? -0.35 : 0.35 });
+  });
+}
+
+/** 闪电退场：电量释放下坠 */
+export function synthLightningEnd(ctx: BaseAudioContext, out: AudioNode, at: number): void {
+  voice(ctx, out, { type: 'sine', at, dur: 0.3, freq: 1300, freqTo: 170, gain: 0.085, attack: 0.004, fm: { ratio: 1.5, depth: 400, depthTo: 0 } });
+  voice(ctx, out, { type: 'triangle', at: at + 0.02, dur: 0.22, freq: 640, freqTo: 120, gain: 0.055 });
+  spark(ctx, out, at, 0.05, 0.8, 2);
+}
+
+/**
+ * 墙头每次左右交替：拨弦步点随连击升调；闪电程度超过 0.35 时叠加「啾」的电击 zap，
+ * 并按闪电程度概率附带电火花。rnd ∈ [0,1) 给每一下微小的音高差，避免机关枪感。
+ */
+export function synthWallStep(
+  ctx: BaseAudioContext,
+  out: AudioNode,
+  at: number,
+  combo: number,
+  lightningLevel: number,
+  rnd: number,
+): void {
+  const level = clamp01(lightningLevel);
+  const pitch = Math.min(1180, 420 + combo * 32 + level * 260) * (0.98 + rnd * 0.04);
+  voice(ctx, out, { type: 'triangle', at, dur: 0.08, freq: pitch, freqTo: pitch * 1.22, gain: 0.1, attack: 0.003 });
+  if (level > 0.35) {
+    const zap = 2300 + level * 1300 + rnd * 500;
+    voice(ctx, out, {
+      type: 'square',
+      at,
+      dur: 0.075,
+      freq: zap,
+      freqTo: 260,
+      glide: 0.06,
+      gain: 0.03 + level * 0.035,
+      attack: 0.001,
+      filter: { type: 'highpass', freq: 700 },
+      fm: { ratio: 2.73, depth: 900 + level * 900, depthTo: 0 },
+    });
+    if (rnd < level * 0.7) spark(ctx, out, at + 0.01, 0.035 + level * 0.04, 0.9 + rnd * 0.4);
+  }
+}
+
+/**
+ * 白色闪电持续电流嗡鸣：锯齿 / 锯齿 / 方波按 1 : 1.5 : 2 叠加 → 带通 → 颤动（三角 LFO 调幅）。
+ * 闪电程度越高音高越高（像马达转速拉高）、带通越亮、颤动越快、音量越大；设为 0 时淡出并停止。
+ */
+export class LightningHum {
+  private nodes: {
+    oscs: OscillatorNode[];
+    lfo: OscillatorNode;
+    lfoDepth: GainNode;
+    bandpass: BiquadFilterNode;
+    tremolo: GainNode;
+    out: GainNode;
+  } | null = null;
+  private current = 0;
+
+  constructor(
+    private readonly ctx: BaseAudioContext,
+    private readonly destination: AudioNode,
+  ) {}
+
+  get level(): number {
+    return this.current;
+  }
+
+  set(level: number, at = this.ctx.currentTime): void {
+    const lv = clamp01(level);
+    if (lv <= 0.001) {
+      if (this.nodes) this.stop(at);
+      this.current = 0;
+      return;
+    }
+    if (!this.nodes) this.start(at);
+    const n = this.nodes!;
+    const base = 98 * (1 + lv * 0.28);
+    const ratios = [1, 1.5, 2.01];
+    n.oscs.forEach((osc, i) => {
+      osc.frequency.cancelScheduledValues(at);
+      osc.frequency.setTargetAtTime(base * ratios[i], at, 0.08);
+    });
+    n.bandpass.frequency.cancelScheduledValues(at);
+    n.bandpass.frequency.setTargetAtTime(650 + lv * 1900, at, 0.1);
+    n.lfo.frequency.cancelScheduledValues(at);
+    n.lfo.frequency.setTargetAtTime(14 + lv * 22, at, 0.1);
+    n.out.gain.cancelScheduledValues(at);
+    n.out.gain.setTargetAtTime(0.012 + lv * 0.05, at, 0.09);
+    this.current = lv;
+  }
+
+  private start(at: number): void {
+    const ctx = this.ctx;
+    const out = ctx.createGain();
+    // 用固有值置 0（不排程），随后 set() 的 cancelScheduledValues 不会把它撤销成默认 1
+    out.gain.value = 0;
+    const tremolo = ctx.createGain();
+    tremolo.gain.value = 0.62;
+    const lfo = ctx.createOscillator();
+    lfo.type = 'triangle';
+    lfo.frequency.value = 14;
+    const lfoDepth = ctx.createGain();
+    lfoDepth.gain.value = 0.38;
+    lfo.connect(lfoDepth);
+    lfoDepth.connect(tremolo.gain);
+    const bandpass = ctx.createBiquadFilter();
+    bandpass.type = 'bandpass';
+    bandpass.Q.value = 2.2;
+    bandpass.frequency.value = 900;
+    const types: OscillatorType[] = ['sawtooth', 'sawtooth', 'square'];
+    const oscs = types.map((type, i) => {
+      const osc = ctx.createOscillator();
+      osc.type = type;
+      osc.frequency.value = 98 * [1, 1.5, 2.01][i];
+      if (i === 1) osc.detune.value = 9;
+      osc.connect(bandpass);
+      return osc;
+    });
+    bandpass.connect(tremolo);
+    tremolo.connect(out);
+    out.connect(this.destination);
+    for (const osc of [...oscs, lfo]) osc.start(at);
+    this.nodes = { oscs, lfo, lfoDepth, bandpass, tremolo, out };
+  }
+
+  private stop(at: number): void {
+    const n = this.nodes;
+    if (!n) return;
+    this.nodes = null;
+    n.out.gain.cancelScheduledValues(at);
+    n.out.gain.setTargetAtTime(0, at, 0.06);
+    for (const osc of [...n.oscs, n.lfo]) osc.stop(at + 0.45);
+    n.lfo.onended = () => {
+      for (const node of [...n.oscs, n.lfo, n.lfoDepth, n.bandpass, n.tremolo, n.out]) node.disconnect();
+    };
+  }
+}

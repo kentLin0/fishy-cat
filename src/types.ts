@@ -1,0 +1,243 @@
+import type { CatId } from './cats';
+
+export type GamePhase = 'title' | 'playing' | 'levelclear' | 'gameover';
+
+export type WallSide = 'none' | 'left' | 'right';
+
+export type DirectionKey = 'left' | 'right';
+
+export type StallKind = 'fish' | 'fruit' | 'veggie' | 'bakery';
+
+export type GuideStep =
+  | 'none'
+  | 'steer_to_fish'
+  | 'jump_wall'
+  | 'wall_left'
+  | 'wall_right'
+  | 'wall_sprint';
+
+export type GuideHighlightTarget = 'move' | 'jumpWall' | 'wallLeft' | 'wallRight';
+
+export interface GuidePromptState {
+  /** 第一关实操引导当前是否激活 */
+  active: boolean;
+  /** 当前实操步骤 */
+  step: GuideStep;
+  /** 展示用步序 1..4（0 表示未激活） */
+  stepIndex: number;
+  totalSteps: number;
+  /** 步骤 1 靠近鱼摊时的建议移动方向 */
+  steerDir: DirectionKey | null;
+  /** 当前是否处于慢动作等待玩家按下对应操作 */
+  slowMo: boolean;
+  /** 顶部简洁行动口令 */
+  message: string;
+  /** 当前被要求操作的高亮控件/按键目标 */
+  highlightTarget: GuideHighlightTarget | null;
+}
+
+export interface GameConfig {
+  background: string;
+  baseSpeed: number;
+  maxWallBoostSpeed: number;
+  lateralSpeed: number;
+  hatePerFish: number;
+  escapeScore?: number;
+  escapeDistance: number;
+  stunDuration: number;
+  vendorBaseSpeed: number;
+  vendorCatchRadius: number;
+}
+
+export interface HudSnapshot {
+  phase: GamePhase;
+  /** 当前关卡编号（1..10） */
+  level: number;
+  /** 当前关卡名称 */
+  levelName: string;
+  /** 当前关卡通关所需吃掉的鱼数 */
+  targetFish: number;
+  /** 本关已成功吃掉的鱼数（甩开商贩并吃完后入账） */
+  levelFishEaten: number;
+  /** 本关限时（秒）；0 表示不限时 */
+  timeLimitSec: number;
+  /** 本关剩余时间（秒） */
+  timeRemaining: number;
+  /** 本关已耗时（毫秒，不含开局 3-2-1 倒计时） */
+  elapsedMs: number;
+  /** 本关过关用时（毫秒，仅 levelclear 时有值） */
+  clearTimeMs: number;
+  /** 本关历史最快用时（毫秒，0 表示尚无记录） */
+  bestLevelTimeMs: number;
+  /** 本次过关是否刷新本关最快通关纪录 */
+  isNewTimeRecord: boolean;
+  /** 开局 3-2-1 倒计时展示值：3 / 2 / 1 / 0('开偷！') / -1(已结束) */
+  startCountdown: number;
+  /** 是否进入最后 10 秒倒计时预警 */
+  inFinalTenSeconds: boolean;
+  /** 仅用于展示当前是否鱼数已够、正等待甩掉最后商贩仇恨 */
+  waitingClearHate: boolean;
+  /** 当前关卡是否为第 10 关终章结局视频关 */
+  hasEndingVideo: boolean;
+  /** 本关是否为第一关实操引导关 */
+  isTutorialLevel: boolean;
+  /** 历史最高已通关关数 */
+  highestLevelCleared: number;
+  /** 历史单关最多偷鱼条数 */
+  bestFish: number;
+  distance: number;
+  /** 本关已叼走鱼的次数（含嘴里正叼着的） */
+  fishStolen: number;
+  carryingFish: boolean;
+  /** 当前嘴里叼着的是否为双倍大金鱼 */
+  carryingGoldenFish: boolean;
+  hate: number;
+  chasingCount: number;
+  escapeProgress: number; // 0..1 when being chased
+  escapedCount: number;
+  onWall: boolean;
+  wallSide: WallSide;
+  wallBoost: boolean;
+  wallCombo: number;
+  lightningLevel: number; // 0..1 速度越快越白越像闪电
+  expectedWallKey: DirectionKey | 'any';
+  pushedByPasserby: boolean;
+  stunned: boolean;
+  stunRemaining: number;
+  caught: boolean;
+  caughtReason: string;
+  speed: number;
+  /** 0..1 危险程度（追兵逼近 / 被路人推向画面下缘 / 末10秒），驱动屏幕红色暗角 */
+  dangerLevel: number;
+  /** 当前展示或出战的猫咪 ID */
+  catId: CatId;
+  /** 当前可用鲜鱼余额（兑换新猫消耗） */
+  fishBalance: number;
+  /** 历史累计偷到的鲜鱼总数（只增不减，用于累计偷鱼榜） */
+  totalFishEarned: number;
+  /** 第一关交互式实操引导状态 */
+  guide: GuidePromptState;
+}
+
+export interface ToastNotice {
+  id: number;
+  text: string;
+  tone: 'score' | 'warn' | 'danger' | 'boost';
+}
+
+export interface GameProbeSnapshot {
+  engine: 'js3d';
+  ready: boolean;
+  frameCount: number;
+  viewport: {
+    width: number;
+    height: number;
+    dpr: number;
+  };
+  camera: {
+    position: [number, number, number];
+    target: [number, number, number];
+    fov: number;
+    aspect: number;
+  };
+  game: {
+    phase: GamePhase;
+    level: number;
+    levelName: string;
+    targetFish: number;
+    levelFishEaten: number;
+    timeLimitSec: number;
+    timeRemaining: number;
+    startCountdown: number;
+    inFinalTenSeconds: boolean;
+    waitingClearHate: boolean;
+    isTutorialLevel: boolean;
+    distance: number;
+    fishStolen: number;
+    carryingFish: boolean;
+    carryingGoldenFish: boolean;
+    tableLeaping: boolean;
+    spilledStalls: number;
+    wrongStallsHit: number;
+    hate: number;
+    chasingCount: number;
+    escapedCount: number;
+    onWall: boolean;
+    wallSide: WallSide;
+    wallBoost: boolean;
+    wallCombo: number;
+    wallTapRate: number;
+    snakeMorph: number;
+    lightningLevel: number;
+    pushedByPasserby: boolean;
+    pushBackOffset: number;
+    stunned: boolean;
+    caught: boolean;
+    speed: number;
+    catX: number;
+    catY: number;
+    catZ: number;
+  };
+  guide: GuidePromptState;
+  audio: {
+    unlocked: boolean;
+    contextState: string;
+    muted: boolean;
+    musicLoaded: boolean;
+    musicPlaying: boolean;
+    musicMood: 'off' | 'title' | 'indoor' | 'outdoor';
+    chaseLevel: number;
+    musicError: string;
+    lightningHum: number;
+    sfxCounts: Record<string, number>;
+  };
+  motion?: {
+    squash: number;
+    bodyPitch: number;
+    trauma: number;
+    blinking: boolean;
+    chomping: boolean;
+    catchZoom: number;
+    particles: number;
+    floatingScore: boolean;
+    dangerLevel: number;
+    reducedMotion: boolean;
+  };
+  render?: {
+    calls: number;
+    triangles: number;
+    geometries: number;
+    textures: number;
+    programs: number;
+    /** 画布实际像素比与绘制缓冲尺寸（高清渲染验收用） */
+    pixelRatio: number;
+    deviceDpr: number;
+    bufferWidth: number;
+    bufferHeight: number;
+    targetRatio: number;
+    floorRatio: number;
+    adaptiveScale: number;
+    avgFrameMs: number;
+    downgradeLocked: boolean;
+    maxAnisotropy: number;
+  };
+  loading?: {
+    visible: boolean;
+    progress: number;
+    stage: string;
+    failed: boolean;
+  };
+  roster?: {
+    activeCatId: CatId;
+    selectedCatId: CatId;
+    fishBalance: number;
+    totalFishEarned: number;
+    currentLevel: number;
+    highestLevelCleared: number;
+    unlockedCats: CatId[];
+    shopVisible: boolean;
+    shopListedCats: CatId[];
+    leaderboardVisible: boolean;
+    lastSyncSource: string;
+  };
+}

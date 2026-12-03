@@ -1,0 +1,12 @@
+{
+  "background": "#f3efde",
+  "baseSpeed": 12.5,
+  "maxWallBoostSpeed": 36,
+  "lateralSpeed": 10.5,
+  "hatePerFish": 35,
+  "escapeScore": 10,
+  "escapeDistance": 14,
+  "stunDuration": 2.2,
+  "vendorBaseSpeed": 14.6,
+  "vendorCatchRadius": 1.35
+}

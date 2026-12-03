@@ -1,0 +1,25 @@
+{
+  "name": "fishy-cat",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "哈基米偷鱼吃 (Fishy Hajimi) — 3D 街巷偷鱼跑酷，单源主仓 + 双平台（OpenGame / Craft）解耦发布工程",
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "build": "npm run typecheck && vite build && node scripts/verify-web-dist.mjs",
+    "preview": "vite preview",
+    "sync:craft": "node scripts/sync-craft.mjs",
+    "check:craft-sync": "node scripts/sync-craft.mjs --check",
+    "build:craft": "node scripts/sync-craft.mjs --build",
+    "build:all": "npm run build && npm run build:craft"
+  },
+  "dependencies": {
+    "three": "0.185.1"
+  },
+  "devDependencies": {
+    "@types/three": "0.185.1",
+    "typescript": "5.8.3",
+    "vite": "7.3.5"
+  }
+}
