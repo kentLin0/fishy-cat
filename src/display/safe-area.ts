@@ -192,7 +192,8 @@ export function createSafeAreaManager(
         if (isPortrait) {
           push({ x: 0, y: 0, width: viewportW, height: 120 });
         } else {
-          push({ x: 0, y: 0, width: 96, height: 96 });
+          // 实测横屏左上角同时存在圆形返回键與全屏切换键（合计约 140×72 CSS px），预留 152×88 完整避让
+          push({ x: 0, y: 0, width: 152, height: 88 });
           push({ x: viewportW - 240, y: 0, width: 240, height: 96 });
         }
       }

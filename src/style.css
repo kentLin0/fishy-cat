@@ -272,104 +272,148 @@ html, body {
   background: linear-gradient(90deg, #4db883, #2f9664);
 }
 
-/* ── 围墙蛇行左右交替节奏指示器（纯展示 HUD，不拦截触点） ── */
+/* ── 左下角极简墙头左右交替键帽提示（纯展示 HUD，仅 PC 显示，绝不遮挡前方跑道视线） ── */
 
 .wall-guide {
   position: absolute;
-  left: 50%;
-  top: 176px;
-  transform: translateX(-50%);
-  background: var(--ui-cream);
-  border: 2px solid rgba(63, 132, 124, 0.35);
-  border-radius: 26px;
-  padding: 14px 26px;
-  box-shadow: var(--ui-shadow-card);
-  display: flex;
-  flex-direction: column;
+  left: 32px;
+  bottom: 36px;
+  top: auto;
+  transform: none;
+  background: rgba(251, 247, 234, 0.92);
+  border: 2px solid rgba(112, 86, 52, 0.28);
+  border-radius: 22px;
+  padding: 10px 14px;
+  box-shadow: 0 8px 22px rgba(48, 34, 18, 0.18);
+  backdrop-filter: blur(6px);
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
   pointer-events: none;
-  max-width: 92%;
   box-sizing: border-box;
-}
-
-.wall-guide-title {
-  font-size: 24px;
-  font-weight: 800;
-  color: var(--ui-teal);
-  text-align: center;
+  z-index: 18;
 }
 
 .wall-keys {
   display: flex;
   align-items: center;
-  gap: 16px;
+  gap: 10px;
 }
 
 .wall-key-pill {
   flex-shrink: 0;
   white-space: nowrap;
-  border: 2px solid rgba(88, 70, 52, 0.22);
-  background: #efe8d8;
-  color: var(--ui-text-muted);
-  border-radius: 16px;
-  padding: 10px 22px;
-  font-size: 26px;
-  font-weight: 900;
-  transition: transform 80ms ease, background 100ms ease, color 100ms ease;
+  border: 2px solid rgba(98, 76, 48, 0.3);
+  border-bottom-width: 5px;
+  background: linear-gradient(180deg, #fffef9, #ede3cc);
+  color: #5b4630;
+  border-radius: 14px;
+  padding: 8px 18px;
+  font-family: var(--ui-font-art);
+  font-size: 25px;
+  font-weight: 700;
+  line-height: 1.1;
+  transition: transform 80ms ease, background 100ms ease, color 100ms ease, border-color 100ms ease;
 }
 
 .wall-key-pill.active {
-  background: var(--ui-primary);
-  border-color: var(--ui-primary-strong);
+  background: linear-gradient(180deg, #74bd78, #4d9456);
+  border-color: #2f6c38;
   color: #fffdf7;
-  transform: scale(1.06);
-  box-shadow: 0 6px 16px rgba(203, 108, 28, 0.35);
+  transform: translateY(-2px) scale(1.06);
+  box-shadow: 0 6px 16px rgba(68, 134, 72, 0.38);
 }
 
 .wall-combo-badge {
-  min-width: 190px;
   white-space: nowrap;
   text-align: center;
-  font-size: 24px;
-  font-weight: 800;
-  color: var(--ui-text-dark);
+  font-family: var(--ui-font-art);
+  font-size: 23px;
+  font-weight: 700;
+  color: var(--ui-teal);
+  background: rgba(116, 189, 120, 0.18);
+  border: 1.5px solid rgba(77, 148, 86, 0.36);
+  border-radius: 999px;
+  padding: 4px 12px;
 }
 
 .wall-combo-badge.boosted {
-  color: var(--ui-teal);
+  color: #2c7e54;
 }
 
 .wall-combo-badge.lightning {
-  color: #1f7fa6;
-  background: rgba(164, 231, 255, 0.34);
-  border-radius: 999px;
-  padding: 4px 14px;
-  box-shadow: 0 0 14px rgba(132, 224, 255, 0.48);
+  color: #146c94;
+  background: rgba(154, 228, 255, 0.42);
+  border-color: rgba(56, 168, 214, 0.62);
+  box-shadow: 0 0 12px rgba(120, 218, 255, 0.52);
 }
 
-/* ── 底部单行键位提示（仅 PC 展示，移动端由虚拟触控控件自身承载） ── */
+.wall-drop-cap {
+  flex-shrink: 0;
+  white-space: nowrap;
+  border: 1.5px solid rgba(112, 92, 66, 0.26);
+  border-bottom-width: 3.5px;
+  background: rgba(244, 236, 218, 0.9);
+  color: #74614b;
+  border-radius: 12px;
+  padding: 6px 12px;
+  font-size: 19px;
+  font-weight: 800;
+  margin-left: 2px;
+}
+
+/* ── 左下角极简地面键帽提示（仅 PC 地面展示，移动端由虚拟触控控件自身承载） ── */
 
 .controls-hint {
   position: absolute;
-  left: 50%;
-  bottom: 28px;
-  transform: translateX(-50%);
-  background: rgba(248, 244, 232, 0.86);
-  border: 2px solid var(--ui-border);
-  border-radius: 999px;
-  padding: 10px 26px;
-  display: flex;
+  left: 32px;
+  bottom: 36px;
+  transform: none;
+  background: rgba(251, 247, 234, 0.88);
+  border: 2px solid rgba(112, 86, 52, 0.24);
+  border-radius: 22px;
+  padding: 9px 14px;
+  display: inline-flex;
   align-items: center;
   gap: 12px;
-  font-size: 24px;
+  font-size: 21px;
+  font-weight: 800;
   color: var(--ui-text-dark);
   white-space: nowrap;
-  box-shadow: 0 6px 18px rgba(45, 36, 26, 0.12);
+  box-shadow: 0 8px 20px rgba(45, 36, 26, 0.14);
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+  z-index: 18;
 }
 
-.controls-hint .dot {
-  color: var(--ui-text-muted);
+.controls-hint .hint-key-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: transform 140ms ease, background 140ms ease;
+}
+
+.controls-hint kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 13px;
+  border-radius: 12px;
+  border: 2px solid rgba(98, 76, 48, 0.3);
+  border-bottom-width: 4.5px;
+  background: linear-gradient(180deg, #fffef9, #ece1c8);
+  font-family: var(--ui-font-art);
+  font-size: 21px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: #543e28;
+}
+
+.controls-hint em {
+  font-style: normal;
+  font-size: 20px;
+  font-weight: 800;
+  color: #6b5842;
+  margin-left: 2px;
 }
 
 /* ── 飘字提示 ── */
@@ -1124,10 +1168,10 @@ html, body {
 .cat-hud:not(.hidden) .hud-card { animation: hud-in 460ms cubic-bezier(0.22, 1.25, 0.36, 1) both; }
 .cat-hud:not(.hidden) .hud-aggro { animation-delay: 90ms; }
 @keyframes hud-in { from { opacity: 0; transform: translateY(-26px); } }
-.controls-hint:not(.hidden) { animation: hint-in 420ms cubic-bezier(0.22, 1.2, 0.36, 1) 160ms both; }
+.controls-hint:not(.hidden) { animation: hint-in 360ms cubic-bezier(0.22, 1.2, 0.36, 1) 120ms both; }
 @keyframes hint-in {
-  from { opacity: 0; transform: translate(-50%, 24px); }
-  to { opacity: 1; transform: translate(-50%, 0); }
+  from { opacity: 0; transform: translateY(18px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 /* 得分弹跳 */
@@ -1148,11 +1192,11 @@ html, body {
 }
 @keyframes toast-out { to { opacity: 0; transform: translate(-50%, -12px) scale(0.96); } }
 
-/* 墙头节奏：提示条弹出、该按的键呼吸、连击数字跳一下 */
-.wall-guide:not(.hidden) { animation: guide-in 320ms cubic-bezier(0.22, 1.35, 0.36, 1) both; }
+/* 墙头节奏：左下角键帽弹出、该按的键呼吸、连击数字跳一下 */
+.wall-guide:not(.hidden) { animation: guide-in 260ms cubic-bezier(0.22, 1.35, 0.36, 1) both; }
 @keyframes guide-in {
-  from { opacity: 0; transform: translate(-50%, -14px) scale(0.92); }
-  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+  from { opacity: 0; transform: translateY(14px) scale(0.94); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 .wall-key-pill.active { animation: key-pulse 0.55s ease-in-out infinite alternate; }
 @keyframes key-pulse {
@@ -2243,11 +2287,15 @@ html, body {
   color: #9e4c0c;
 }
 
-.controls-hint span.is-hot {
+.controls-hint .hint-key-group.is-hot kbd {
+  background: linear-gradient(180deg, #ffe799, #f5b947);
+  border-color: #b86b14;
+  color: #5c2d06;
+  box-shadow: 0 4px 12px rgba(224, 138, 28, 0.34);
+}
+
+.controls-hint .hint-key-group.is-hot em {
   color: #b45312;
-  background: rgba(255, 219, 108, 0.36);
-  padding: 2px 10px;
-  border-radius: 999px;
 }
 
 /* 开局 3-2-1-开偷 倒计时大字 */
@@ -4968,6 +5016,138 @@ html[data-lang='en'] .stall-mini-btn {
 html[data-lang='en'] .title-en-pill {
   letter-spacing: 1.2px;
 }
+
+/* ── 移动端局内 HUD、飘字、引导条与结算面板整体放大约 1.45x ── */
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .hud-card {
+  padding: 18px 28px;
+  border-radius: 30px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .hud-level-badge {
+  font-size: 26px;
+  padding: 5px 16px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .stat-label,
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .mini-label {
+  font-size: 29px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .stat-value {
+  font-size: 60px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .mini-val {
+  font-size: 36px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .hud-timer-pill {
+  font-size: 42px;
+  padding: 12px 28px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .hud-aggro {
+  min-width: 440px;
+  gap: 12px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .aggro-num {
+  font-size: 34px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .bar-track {
+  height: 20px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .carry-pill,
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .chase-tag {
+  font-size: 26px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .hud-stats {
+  width: 492px;
+  padding: 16px 20px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .hud-stats .hud-level-badge {
+  font-size: 26px;
+  padding: 5px 14px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .hud-stats .stat-label {
+  font-size: 25px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .hud-stats .stat-value {
+  font-size: 56px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .hud-stats .mini-label {
+  font-size: 23px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .hud-stats .mini-val {
+  font-size: 29px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .hud-timer-pill {
+  font-size: 38px;
+  padding: 10px 24px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .hud-aggro {
+  width: 492px;
+  padding: 16px 20px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .hud-aggro .mini-label {
+  font-size: 25px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .hud-aggro .aggro-num {
+  font-size: 32px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .hud-aggro .bar-track {
+  height: 18px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .hud-aggro .carry-pill,
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .hud-aggro .chase-tag {
+  font-size: 23px;
+}
+
+#game[data-platform='mobile'] .cat-toast {
+  font-size: 36px;
+  padding: 16px 36px;
+}
+
+#game[data-platform='mobile'] .guide-banner {
+  padding: 18px 32px;
+}
+
+#game[data-platform='mobile'] .guide-step-pill {
+  font-size: 26px;
+}
+
+#game[data-platform='mobile'] .guide-banner-text {
+  font-size: 34px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .stall-art-stage {
+  width: 900px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .stall-img-btn-label {
+  font-size: 38px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .stall-mini-btn {
+  min-height: 66px;
+  font-size: 27px;
+  padding: 12px 22px;
+}
+
 
 /* 系统开启「减少动态效果」时关闭装饰性动画 */
 @media (prefers-reduced-motion: reduce) {

@@ -58,10 +58,14 @@ export class HomeLevelCarousel {
 
   // 拖拽手势状态
   private dragPointerId: number | null = null;
+  private dragDownLevel = 0;
   private dragStartX = 0;
   private dragStartY = 0;
+  private dragStartTime = 0;
+  private dragLastX = 0;
+  private dragLastTime = 0;
+  private dragVelocityX = 0;
   private dragDeltaX = 0;
-  private dragAxisLocked: 'none' | 'x' | 'y' = 'none';
   private dragMoved = false;
   private suppressClickUntil = 0;
   private lastWheelTs = 0;
@@ -141,7 +145,7 @@ export class HomeLevelCarousel {
     this.viewportEl.addEventListener('pointerdown', this.onPointerDown);
     window.addEventListener('pointermove', this.onPointerMove);
     window.addEventListener('pointerup', this.onPointerUp);
-    window.addEventListener('pointercancel', this.onPointerUp);
+    window.addEventListener('pointercancel', this.onPointerCancel);
     this.viewportEl.addEventListener('wheel', this.onWheel, { passive: false });
     window.addEventListener('keydown', this.onKeyDown);
 
@@ -166,7 +170,7 @@ export class HomeLevelCarousel {
         data-role="lv3d-card"
         style="--lv-accent:${theme.accent};--lv-accent-deep:${theme.accentDeep};--lv-pill-bg:${theme.pillBg};--lv-pill-border:${theme.pillBorder};--lv-pill-text:${theme.pillText};"
       >
-        <img class="lv3d-art" src="${artUrl}" alt="" draggable="false" loading="${cfg.level <= 3 ? 'eager' : 'lazy'}" decoding="async" />
+        <img class="lv3d-art" src="${artUrl}" alt="" draggable="false" decoding="sync" />
         <span class="lv3d-badge-num${isFinale ? ' is-finale' : ''}" data-role="lv-num-badge">第 ${cfg.level} 关</span>
         <img class="lv3d-cleared-stamp hidden" data-role="lv-cleared-stamp" src="${HOME_UI_ART.badgeCleared}" alt="已通关" draggable="false" />
 
@@ -308,8 +312,12 @@ export class HomeLevelCarousel {
 
   private updateCarouselTransforms(isDragging: boolean): void {
     this.trackEl.classList.toggle('is-dragging', isDragging);
-    const cardWidthCss = Math.max(180, this.getPrimarySlotCssWidth());
-    const dragFraction = isDragging ? this.dragDeltaX / (cardWidthCss * 0.85) : 0;
+    const stepCss = this.getStepCssWidth();
+    const dragFraction = isDragging ? this.dragDeltaX / stepCss : 0;
+    const nearestIndex = Math.max(
+      0,
+      Math.min(TOTAL_LEVELS - 1, Math.round(this.activeIndex - dragFraction)),
+    );
 
     for (const cfg of ALL_LEVELS) {
       const refs = this.slots.get(cfg.level);
@@ -325,14 +333,14 @@ export class HomeLevelCarousel {
             ? 0.86 * (1 - (absOff - 1) / 0.55)
             : 0;
       const clampedVisible = opacity > 0.01;
-      const isCenter = !isDragging && idx === this.activeIndex;
-      const isNeighbor = !isDragging && Math.abs(idx - this.activeIndex) === 1;
+      const isCenter = idx === nearestIndex;
+      const isNeighbor = Math.abs(idx - nearestIndex) === 1;
 
       refs.slot.classList.toggle('is-active', isCenter);
       refs.slot.classList.toggle('is-neighbor', isNeighbor);
       refs.slot.classList.toggle('is-far', !clampedVisible);
       refs.slot.setAttribute('aria-hidden', String(!isCenter && !isNeighbor));
-      refs.slot.tabIndex = isCenter ? 0 : -1;
+      refs.slot.tabIndex = !isDragging && idx === this.activeIndex ? 0 : -1;
 
       refs.slot.style.setProperty('--lv-offset', offset.toFixed(4));
       refs.slot.style.setProperty('--lv-abs', Math.min(2, absOff).toFixed(4));
@@ -341,11 +349,12 @@ export class HomeLevelCarousel {
     }
   }
 
-  private getPrimarySlotCssWidth(): number {
+  private getStepCssWidth(): number {
     const activeSlot = this.slots.get(this.activeIndex + 1)?.slot;
-    if (!activeSlot) return 320;
+    if (!activeSlot) return 220;
     const rect = activeSlot.getBoundingClientRect();
-    return rect.width > 40 ? rect.width : 320;
+    const rawW = rect.width > 36 ? rect.width : 220;
+    return Math.max(84, rawW * 0.82);
   }
 
   private updateNavAndFooter(): void {
@@ -367,12 +376,24 @@ export class HomeLevelCarousel {
   private readonly onPointerDown = (event: PointerEvent): void => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     if (this.dragPointerId !== null) return;
+    const slotEl = (event.target as HTMLElement | null)?.closest<HTMLElement>('.lv3d-slot');
+    this.dragDownLevel = slotEl ? Number(slotEl.dataset.level || 0) : 0;
     this.dragPointerId = event.pointerId;
+    const now = performance.now();
     this.dragStartX = event.clientX;
     this.dragStartY = event.clientY;
+    this.dragStartTime = now;
+    this.dragLastX = event.clientX;
+    this.dragLastTime = now;
+    this.dragVelocityX = 0;
     this.dragDeltaX = 0;
-    this.dragAxisLocked = 'none';
     this.dragMoved = false;
+
+    try {
+      this.viewportEl.setPointerCapture(event.pointerId);
+    } catch {
+      /* ignore */
+    }
   };
 
   private readonly onPointerMove = (event: PointerEvent): void => {
@@ -380,20 +401,21 @@ export class HomeLevelCarousel {
     const dx = event.clientX - this.dragStartX;
     const dy = event.clientY - this.dragStartY;
 
-    if (this.dragAxisLocked === 'none') {
-      if (Math.hypot(dx, dy) < 8) return;
-      this.dragAxisLocked = Math.abs(dx) >= Math.abs(dy) * 0.85 ? 'x' : 'y';
-      if (this.dragAxisLocked === 'x') {
-        try {
-          this.viewportEl.setPointerCapture(event.pointerId);
-        } catch {
-          /* ignore */
-        }
-      }
+    if (!this.dragMoved) {
+      // 首页舞台无纵向滚动条，不再用死锁 y 轴拦截弧线拇指滑动；超过 6px 且带水平分量即进入顺滑跟手态
+      if (Math.hypot(dx, dy) < 6 || Math.abs(dx) < 4) return;
+      this.dragMoved = true;
     }
-    if (this.dragAxisLocked !== 'x') return;
 
-    this.dragMoved = true;
+    const now = performance.now();
+    const dt = now - this.dragLastTime;
+    if (dt > 0) {
+      const instVx = (event.clientX - this.dragLastX) / dt;
+      this.dragVelocityX = this.dragVelocityX * 0.35 + instVx * 0.65;
+      this.dragLastX = event.clientX;
+      this.dragLastTime = now;
+    }
+
     const atLeftEdge = this.activeIndex === 0 && dx > 0;
     const atRightEdge = this.activeIndex === TOTAL_LEVELS - 1 && dx < 0;
     this.dragDeltaX = atLeftEdge || atRightEdge ? dx * 0.32 : dx;
@@ -401,12 +423,34 @@ export class HomeLevelCarousel {
   };
 
   private readonly onPointerUp = (event: PointerEvent): void => {
+    this.finishPointerGesture(event, false);
+  };
+
+  private readonly onPointerCancel = (event: PointerEvent): void => {
+    this.finishPointerGesture(event, true);
+  };
+
+  private finishPointerGesture(event: PointerEvent, cancelled: boolean): void {
     if (this.dragPointerId !== event.pointerId) return;
-    const wasHorizontal = this.dragAxisLocked === 'x' && this.dragMoved;
+    const wasMoved = this.dragMoved;
+    const downLevel = this.dragDownLevel;
     const deltaX = this.dragDeltaX;
+    const now = performance.now();
+    const totalDuration = Math.max(1, now - this.dragStartTime);
+    const idleBeforeRelease = now - this.dragLastTime;
+    const rawVx =
+      idleBeforeRelease > 95
+        ? 0
+        : totalDuration < 240
+          ? Math.abs(deltaX / totalDuration) > Math.abs(this.dragVelocityX)
+            ? deltaX / totalDuration
+            : this.dragVelocityX
+          : this.dragVelocityX;
+
     this.dragPointerId = null;
-    this.dragAxisLocked = 'none';
+    this.dragDownLevel = 0;
     this.dragDeltaX = 0;
+    this.dragVelocityX = 0;
     this.dragMoved = false;
 
     try {
@@ -417,19 +461,43 @@ export class HomeLevelCarousel {
       /* ignore */
     }
 
-    if (!wasHorizontal) return;
-    this.suppressClickUntil = performance.now() + 260;
+    if (!wasMoved) {
+      if (
+        !cancelled &&
+        downLevel >= 1 &&
+        Math.hypot(event.clientX - this.dragStartX, event.clientY - this.dragStartY) < 10
+      ) {
+        this.suppressClickUntil = now + 320;
+        const idx = downLevel - 1;
+        if (idx !== this.activeIndex) {
+          this.setActiveIndex(idx);
+        } else {
+          this.activateLevel(downLevel);
+        }
+      }
+      return;
+    }
 
-    const cardWidthCss = Math.max(180, this.getPrimarySlotCssWidth());
-    const threshold = Math.min(72, cardWidthCss * 0.19);
-    if (deltaX <= -threshold && this.activeIndex < TOTAL_LEVELS - 1) {
-      this.setActiveIndex(this.activeIndex + 1);
-    } else if (deltaX >= threshold && this.activeIndex > 0) {
-      this.setActiveIndex(this.activeIndex - 1);
+    this.suppressClickUntil = now + 320;
+    const stepCss = this.getStepCssWidth();
+    const dragFraction = deltaX / stepCss;
+
+    let targetIndex = this.activeIndex;
+    if (Math.abs(dragFraction) >= 0.72) {
+      targetIndex = Math.round(this.activeIndex - dragFraction - Math.sign(rawVx) * 0.22);
+    } else if (dragFraction <= -0.14 || (deltaX <= -12 && rawVx <= -0.22)) {
+      targetIndex = this.activeIndex + 1;
+    } else if (dragFraction >= 0.14 || (deltaX >= 12 && rawVx >= 0.22)) {
+      targetIndex = this.activeIndex - 1;
+    }
+
+    const clamped = Math.max(0, Math.min(TOTAL_LEVELS - 1, targetIndex));
+    if (clamped !== this.activeIndex) {
+      this.setActiveIndex(clamped);
     } else {
       this.updateCarouselTransforms(false);
     }
-  };
+  }
 
   private readonly onWheel = (event: WheelEvent): void => {
     const primaryDelta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
@@ -546,7 +614,7 @@ export class HomeLevelCarousel {
     this.viewportEl.removeEventListener('pointerdown', this.onPointerDown);
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);
-    window.removeEventListener('pointercancel', this.onPointerUp);
+    window.removeEventListener('pointercancel', this.onPointerCancel);
     this.viewportEl.removeEventListener('wheel', this.onWheel);
     window.removeEventListener('keydown', this.onKeyDown);
     this.root.remove();

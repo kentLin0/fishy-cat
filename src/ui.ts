@@ -2,6 +2,7 @@ import endingVideoUrl from './assets/video/ending-family.mp4?url';
 import type { UiStageHandle } from './display/ui-stage';
 import {
   clientPointToContainerCss,
+  logicalRectToCss,
   rectsIntersect,
   type ExclusionRect,
   type SafeAreaManager,
@@ -30,6 +31,7 @@ import {
 
 export interface UiHandlers {
   onStart: (level?: number) => void;
+  onPreviewLevel?: (level: number) => void;
   onRestart: () => void;
   onNextLevel: () => void;
   onReturnTitle: () => void;
@@ -99,6 +101,9 @@ export class GameUiController {
 
   // ── 活封面 & 弹窗子模块 ──
   private readonly titleModal: HTMLDivElement;
+  private readonly homeFishBadge: HTMLDivElement;
+  private readonly homeCornerActions: HTMLDivElement;
+  private readonly titleLogoSvg: SVGSVGElement;
   private readonly titleStartBtn: HTMLButtonElement;
   private readonly titleStartBg: HTMLImageElement;
   private readonly titleStartLabel: HTMLSpanElement;
@@ -282,24 +287,15 @@ export class GameUiController {
     this.hudLayer.append(this.finalTenLayer);
     this.finalTenNum = this.finalTenLayer.querySelector('[data-role="final-ten-num"]')!;
 
-    // ── 围墙防盗网蛇行左右交替节奏提示器（第 2~10 关上墙显示） ──
+    // ── 围墙防盗网蛇行左下角极简左右键帽提示（仅 PC 上墙显示，不遮挡前方跑道视野） ──
     this.wallGuide = document.createElement('div');
-    this.wallGuide.className = 'wall-guide hidden';
+    this.wallGuide.className = 'wall-guide only-pc hidden';
     this.wallGuide.innerHTML = `
-      <div class="wall-guide-title">
-        <span class="only-pc" data-i18n="wall-guide-pc">防盗网蛇行 · 交替按 A / D 越快越白（连按同侧眩晕）</span>
-        <span class="only-mobile" data-i18n="wall-guide-mobile">防盗网蛇行 · 交替点左 / 右摆 越快越白（连按同侧眩晕）</span>
-      </div>
       <div class="wall-keys">
-        <span class="wall-key-pill" data-role="wall-left-pill">
-          <span class="only-pc" data-i18n="wall-left-pc">← A 左摆</span>
-          <span class="only-mobile" data-i18n="wall-left-mobile">← 左摆</span>
-        </span>
-        <span class="wall-combo-badge" data-role="wall-combo">左右交替穿网</span>
-        <span class="wall-key-pill" data-role="wall-right-pill">
-          <span class="only-pc" data-i18n="wall-right-pc">右摆 D →</span>
-          <span class="only-mobile" data-i18n="wall-right-mobile">右摆 →</span>
-        </span>
+        <span class="wall-key-pill" data-role="wall-left-pill" data-i18n="wall-left-pc">← A</span>
+        <span class="wall-key-pill" data-role="wall-right-pill" data-i18n="wall-right-pc">D →</span>
+        <span class="wall-combo-badge hidden" data-role="wall-combo"></span>
+        <span class="wall-drop-cap" data-i18n="wall-drop-pc">S 下墙</span>
       </div>
     `;
     this.hudLayer.append(this.wallGuide);
@@ -308,17 +304,12 @@ export class GameUiController {
     this.rightKeyPill = this.wallGuide.querySelector('[data-role="wall-right-pill"]')!;
     this.wallComboBadge = this.wallGuide.querySelector('[data-role="wall-combo"]')!;
 
-    // ── 底部极简键位栏（仅 PC 非引导态显示） ──
+    // ── 左下角极简地面键帽提示（仅 PC 地面非引导态显示，上墙时自动切换为 wallGuide） ──
     this.controlsHint = document.createElement('div');
     this.controlsHint.className = 'controls-hint only-pc hidden';
     this.controlsHint.innerHTML = `
-      <span data-hint="move"><b>A / D</b> 穿梭跳桌偷鱼</span>
-      <span class="dot">·</span>
-      <span data-hint="jump"><b>Space / W</b> 上白墙防盗网</span>
-      <span class="dot">·</span>
-      <span data-hint="wall"><b>交替 A / D</b> 蛇行闪电加速</span>
-      <span class="dot">·</span>
-      <span data-hint="drop"><b>S / ↓</b> 下墙</span>
+      <span class="hint-key-group" data-hint="move"><kbd>← A</kbd><kbd>D →</kbd></span>
+      <span class="hint-key-group" data-hint="jump"><kbd>Space</kbd><em>上墙</em></span>
     `;
     this.hudLayer.append(this.controlsHint);
 
@@ -436,6 +427,9 @@ export class GameUiController {
     `;
     this.panelLayer.append(this.titleModal);
 
+    this.homeFishBadge = this.titleModal.querySelector<HTMLDivElement>('[data-role="title-wallet-badge"]')!;
+    this.homeCornerActions = this.titleModal.querySelector<HTMLDivElement>('[data-role="title-meta-bar"]')!;
+    this.titleLogoSvg = this.titleModal.querySelector<SVGSVGElement>('.title-logo-svg')!;
     this.titleStartBtn = this.titleModal.querySelector<HTMLButtonElement>('[data-qa="start"]')!;
     this.titleStartBg = this.titleModal.querySelector<HTMLImageElement>('[data-role="home-start-bg"]')!;
     this.titleStartLabel = this.titleModal.querySelector<HTMLSpanElement>('[data-role="home-start-label"]')!;
@@ -461,6 +455,7 @@ export class GameUiController {
       },
       onActiveLevelChange: (level, unlocked, cleared) => {
         this.syncHomeStartButton(level, unlocked, cleared);
+        this.handlers.onPreviewLevel?.(level);
       },
       canHandleKeyboard: () =>
         this.currentPhase === 'title' &&
@@ -1008,18 +1003,9 @@ export class GameUiController {
       'hud-dist': L('距离', 'DIST'),
       'hud-hate': L('商贩仇恨', 'VENDOR HEAT'),
       'final-ten': L('最后冲刺', 'FINAL SPRINT'),
-      'wall-guide-pc': L(
-        '防盗网蛇行 · 交替按 A / D 越快越白（连按同侧眩晕）',
-        'Wall Weave · Alternate A / D faster for lightning (same side stuns)',
-      ),
-      'wall-guide-mobile': L(
-        '防盗网蛇行 · 交替点左 / 右摆 越快越白（连按同侧眩晕）',
-        'Wall Weave · Alternate Left / Right faster (same side stuns)',
-      ),
-      'wall-left-pc': L('← A 左摆', '← A Left'),
-      'wall-left-mobile': L('← 左摆', '← Left'),
-      'wall-right-pc': L('右摆 D →', 'Right D →'),
-      'wall-right-mobile': L('右摆 →', 'Right →'),
+      'wall-left-pc': '← A',
+      'wall-right-pc': 'D →',
+      'wall-drop-pc': L('S 下墙', 'S Drop'),
       'home-rank-tag': L('排行', 'Ranks'),
       'clear-record-tag': L('⚡新纪录', '⚡NEW BEST'),
       'clear-fish-label': L('本关鲜鱼', 'Level Fish'),
@@ -1124,25 +1110,15 @@ export class GameUiController {
       langBtn.setAttribute('title', tip);
     }
 
-    // PC 底部键位栏
+    // PC 左下角极简地面键帽提示
     this.controlsHint.innerHTML = en
       ? `
-        <span data-hint="move"><b>A / D</b> Weave &amp; Steal Fish</span>
-        <span class="dot">·</span>
-        <span data-hint="jump"><b>Space / W</b> Leap onto Wall</span>
-        <span class="dot">·</span>
-        <span data-hint="wall"><b>Alternate A / D</b> Lightning Sprint</span>
-        <span class="dot">·</span>
-        <span data-hint="drop"><b>S / ↓</b> Drop Down</span>
+        <span class="hint-key-group" data-hint="move"><kbd>← A</kbd><kbd>D →</kbd></span>
+        <span class="hint-key-group" data-hint="jump"><kbd>Space</kbd><em>Wall</em></span>
       `
       : `
-        <span data-hint="move"><b>A / D</b> 穿梭跳桌偷鱼</span>
-        <span class="dot">·</span>
-        <span data-hint="jump"><b>Space / W</b> 上白墙防盗网</span>
-        <span class="dot">·</span>
-        <span data-hint="wall"><b>交替 A / D</b> 蛇行闪电加速</span>
-        <span class="dot">·</span>
-        <span data-hint="drop"><b>S / ↓</b> 下墙</span>
+        <span class="hint-key-group" data-hint="move"><kbd>← A</kbd><kbd>D →</kbd></span>
+        <span class="hint-key-group" data-hint="jump"><kbd>Space</kbd><em>上墙</em></span>
       `;
 
     // 结局主按钮与播放按钮无障碍标签
@@ -1263,7 +1239,7 @@ export class GameUiController {
 
     const isPlaying = hud.phase === 'playing';
     this.hudBar.classList.toggle('hidden', !isPlaying);
-    this.controlsHint.classList.toggle('hidden', !isPlaying || hud.guide.active);
+    this.controlsHint.classList.toggle('hidden', !isPlaying || hud.guide.active || hud.onWall);
 
     if (hud.phase !== prevPhase) {
       this.onPhaseChanged(prevPhase, hud.phase, hud);
@@ -1375,7 +1351,7 @@ export class GameUiController {
       this.escapeFill.style.width = `${Math.round(hud.escapeProgress * 100)}%`;
     }
 
-    // ── 墙头左右交替节奏提示器（第 1 关引导激活时让位给更直观的大手与键帽盘，避免双层重叠） ──
+    // ── 左下角极简墙头左右交替键帽提示（仅 PC 非引导态显示，不遮挡前方街巷视野） ──
     const showWall = isPlaying && hud.onWall && !hud.guide.active;
     this.wallGuide.classList.toggle('hidden', !showWall);
     if (showWall && hud.wallCombo > this.lastCombo && hud.wallCombo > 1) {
@@ -1388,35 +1364,22 @@ export class GameUiController {
       this.leftKeyPill.classList.toggle('active', expectLeft);
       this.rightKeyPill.classList.toggle('active', expectRight);
       const isLightning = hud.wallBoost && hud.lightningLevel >= 0.4;
-      if (hud.wallBoost && hud.lightningLevel >= 0.72) {
-        this.wallComboBadge.textContent = L(
-          `⚡ 白色闪电 x${hud.wallCombo} · ${hud.speed}m/s`,
-          `⚡ White Lightning x${hud.wallCombo} · ${hud.speed}m/s`,
-        );
-      } else if (isLightning) {
-        this.wallComboBadge.textContent = L(
-          `⚡ 闪电加速 x${hud.wallCombo} · ${hud.speed}m/s`,
-          `⚡ Lightning Boost x${hud.wallCombo} · ${hud.speed}m/s`,
-        );
-      } else if (hud.wallBoost) {
-        this.wallComboBadge.textContent = L(
-          `蛇行穿网 x${hud.wallCombo} · ${hud.speed}m/s`,
-          `Wall Weave x${hud.wallCombo} · ${hud.speed}m/s`,
-        );
-      } else {
-        this.wallComboBadge.textContent = L('左右交替穿网', 'Alternate Left & Right');
+      const showCombo = hud.wallCombo > 1;
+      this.wallComboBadge.classList.toggle('hidden', !showCombo);
+      if (showCombo) {
+        this.wallComboBadge.textContent =
+          hud.wallBoost && hud.lightningLevel >= 0.4 ? `⚡x${hud.wallCombo}` : `x${hud.wallCombo}`;
+        this.wallComboBadge.classList.toggle('boosted', hud.wallBoost && !isLightning);
+        this.wallComboBadge.classList.toggle('lightning', isLightning);
       }
-      this.wallComboBadge.classList.toggle('boosted', hud.wallBoost && !isLightning);
-      this.wallComboBadge.classList.toggle('lightning', isLightning);
     }
 
-    // ── PC 底部键位轻动态高亮（非引导关） ──
-    if (isPlaying && !hud.guide.active) {
+    // ── PC 左下角地面键位轻动态高亮（非引导关） ──
+    if (isPlaying && !hud.guide.active && !hud.onWall) {
       this.controlsHint.querySelector('[data-hint="jump"]')?.classList.toggle(
         'is-hot',
-        !hud.onWall && (hud.carryingFish || chasing),
+        hud.carryingFish || chasing,
       );
-      this.controlsHint.querySelector('[data-hint="wall"]')?.classList.toggle('is-hot', hud.onWall);
     }
 
     // ── 第一关实操引导指示层（伸出手指点击/滑动 + PC 立体高亮键帽） ──
@@ -1583,19 +1546,29 @@ export class GameUiController {
       const minTopLogic = -Math.floor(logical.offsetY / scale) + 12;
       const statsTopLogic = Math.max(minTopLogic, topTargetLogic);
 
-      // 竖屏顶部单行左右并排：左（鲜鱼进度） + 中（倒计时胶囊） + 右（商贩仇恨）
+      // 竖屏顶部左右并排：左（鲜鱼进度） + 右（商贩仇恨）；倒计时空间充足时同排居中，大号移动端字体时紧贴下沿居中
       this.hudStatsCard.style.top = `${statsTopLogic}px`;
       this.hudAggroCard.style.top = `${statsTopLogic}px`;
       const statsHeightLogic = Math.max(92, this.hudStatsCard.offsetHeight || 100);
       const aggroHeightLogic = Math.max(82, this.hudAggroCard.offsetHeight || 96);
+      let maxTopBottom = statsTopLogic + Math.max(statsHeightLogic, aggroHeightLogic);
 
       if (!this.hudTimerPill.classList.contains('hidden')) {
         const timerH = Math.max(50, this.hudTimerPill.offsetHeight || 56);
-        const timerTop = statsTopLogic + Math.max(0, Math.round((Math.min(statsHeightLogic, aggroHeightLogic) - timerH) * 0.5));
-        this.hudTimerPill.style.top = `${timerTop}px`;
+        const timerW = Math.max(150, this.hudTimerPill.offsetWidth || 180);
+        const statsRight = (this.hudStatsCard.offsetLeft || 20) + (this.hudStatsCard.offsetWidth || 416);
+        const aggroLeft = logical.logicW - 20 - (this.hudAggroCard.offsetWidth || 416);
+        if (aggroLeft - statsRight >= timerW + 16) {
+          const timerTop = statsTopLogic + Math.max(0, Math.round((Math.min(statsHeightLogic, aggroHeightLogic) - timerH) * 0.5));
+          this.hudTimerPill.style.top = `${timerTop}px`;
+        } else {
+          const timerTop = maxTopBottom + 10;
+          this.hudTimerPill.style.top = `${timerTop}px`;
+          maxTopBottom = timerTop + timerH;
+        }
       }
 
-      hudBottomLogic = statsTopLogic + Math.max(statsHeightLogic, aggroHeightLogic);
+      hudBottomLogic = maxTopBottom;
     } else {
       const topLeftExclusions = exclusions.filter(
         (ex) => ex.y <= 4 && ex.x <= 4 && ex.width < viewportW * 0.6,
@@ -1682,17 +1655,21 @@ export class GameUiController {
       hudBottomLogic = Math.max(statsBottom, aggroBottom, timerBottom);
     }
 
-    // 3. 墙头节奏条、第一关引导胶囊、末 10 秒冲刺大字与飘字吐司紧跟顶部 HUD 下沿，彼此零重叠
+    // 3. 第一关引导胶囊、飘字吐司与末 10 秒冲刺大字紧跟顶部 HUD 下沿；PC 按键提示锚定左下角安全区
     const subHudTop = Math.max(isPortrait ? 252 : 164, hudBottomLogic + 14);
-    this.wallGuide.style.top = `${subHudTop}px`;
     this.guideOverlay.setBannerTop(subHudTop);
     this.guideOverlay.refreshLayout();
 
-    const wallBottom = !this.wallGuide.classList.contains('hidden')
-      ? subHudTop + Math.max(108, this.wallGuide.offsetHeight || 114) + 14
-      : subHudTop;
-    this.toastEl.style.top = `${wallBottom}px`;
-    this.finalTenLayer.style.top = `${Math.max(isPortrait ? 380 : 210, wallBottom + 10)}px`;
+    const bottomHintLeftLogic = Math.max(32, Math.ceil((insets.left + 20 - logical.offsetX) / scale));
+    const bottomHintBottomLogic = Math.max(36, Math.ceil((insets.bottom + 24 - logical.offsetY) / scale));
+    this.wallGuide.style.left = `${bottomHintLeftLogic}px`;
+    this.wallGuide.style.bottom = `${bottomHintBottomLogic}px`;
+    this.wallGuide.style.top = 'auto';
+    this.controlsHint.style.left = `${bottomHintLeftLogic}px`;
+    this.controlsHint.style.bottom = `${bottomHintBottomLogic}px`;
+
+    this.toastEl.style.top = `${subHudTop}px`;
+    this.finalTenLayer.style.top = `${Math.max(isPortrait ? 380 : 210, subHudTop + 10)}px`;
 
     // 4. 活封面、猫舍与全部模态弹窗统一 0px 精准居中 + 安全区对称避让
     this.applyTitleStagePadding(viewportW, viewportH, exclusions, insets, isPortrait);
@@ -1727,8 +1704,8 @@ export class GameUiController {
         }
       }
     }
-    const padTop = Math.max(isPortrait ? 34 : 28, Math.ceil((topClearCss + 12 - logical.offsetY) / scale));
-    const padBottom = Math.max(isPortrait ? 40 : 28, Math.ceil((insets.bottom + 18 - logical.offsetY) / scale));
+    const padTop = Math.max(isPortrait ? 34 : 18, Math.ceil((topClearCss + 12 - logical.offsetY) / scale));
+    const padBottom = Math.max(isPortrait ? 36 : 18, Math.ceil((insets.bottom + 14 - logical.offsetY) / scale));
     const padLeft = Math.max(28, Math.ceil((insets.left + 12 - logical.offsetX) / scale));
     const padRight = Math.max(28, Math.ceil((insets.right + 12 - logical.offsetX) / scale));
     this.titleModal.style.paddingTop = `${padTop}px`;
@@ -1738,6 +1715,91 @@ export class GameUiController {
     this.titleModal.style.setProperty('--title-pad-top', `${padTop}px`);
     this.titleModal.style.setProperty('--title-pad-left', `${padLeft}px`);
     this.titleModal.style.setProperty('--title-pad-right', `${padRight}px`);
+
+    // 每次从默认首选锚点重新计算角落挂件局部避让（用布局尺寸换算，不受进场 transform 动画干扰）
+    this.homeFishBadge.style.marginLeft = '';
+    this.homeFishBadge.style.marginTop = '';
+    this.homeCornerActions.style.marginTop = '';
+    this.homeCornerActions.classList.remove('is-stacked');
+
+    if (!isPortrait && !this.titleModal.classList.contains('hidden')) {
+      const topLeftExclusions = exclusions.filter(
+        (ex) => ex.y <= 8 && ex.x <= 8 && ex.width < viewportW * 0.6,
+      );
+      const topRightExclusions = exclusions.filter(
+        (ex) => ex.y <= 8 && ex.x + ex.width >= viewportW - 8 && ex.width < viewportW * 0.6,
+      );
+      const logoW = this.titleLogoSvg.clientWidth || 560;
+      const logoCss = logicalRectToCss(
+        {
+          x: (logical.logicW - logoW) * 0.5,
+          y: padTop,
+          width: logoW,
+          height: this.titleLogoSvg.clientHeight || 150,
+        },
+        logical,
+      );
+
+      if (topLeftExclusions.length > 0) {
+        const fishW = this.homeFishBadge.offsetWidth || 300;
+        const fishH = this.homeFishBadge.offsetHeight || 132;
+        const origFishCss = logicalRectToCss(
+          { x: padLeft, y: padTop, width: fishW, height: fishH },
+          logical,
+        );
+        let shiftRightCss = 0;
+        let maxLeftBottomCss = 0;
+        for (const ex of topLeftExclusions) {
+          if (rectsIntersect(origFishCss, ex)) {
+            shiftRightCss = Math.max(shiftRightCss, ex.x + ex.width + 12 - origFishCss.x);
+            maxLeftBottomCss = Math.max(maxLeftBottomCss, ex.y + ex.height);
+          }
+        }
+        if (shiftRightCss > 0) {
+          const shiftRightLogic = Math.ceil(shiftRightCss / scale);
+          const shiftedFishCss = logicalRectToCss(
+            { x: padLeft + shiftRightLogic, y: padTop, width: fishW, height: fishH },
+            logical,
+          );
+          if (
+            rectsIntersect(shiftedFishCss, logoCss) ||
+            shiftedFishCss.x + shiftedFishCss.width + 10 > logoCss.x
+          ) {
+            const shiftDownLogic = Math.ceil(Math.max(0, maxLeftBottomCss + 12 - origFishCss.y) / scale);
+            this.homeFishBadge.style.marginTop = `${shiftDownLogic}px`;
+          } else {
+            this.homeFishBadge.style.marginLeft = `${shiftRightLogic}px`;
+          }
+        }
+      }
+
+      if (topRightExclusions.length > 0) {
+        const actionsW = this.homeCornerActions.offsetWidth || 290;
+        const actionsH = this.homeCornerActions.offsetHeight || 148;
+        const origActionsCss = logicalRectToCss(
+          {
+            x: logical.logicW - padRight - actionsW,
+            y: padTop,
+            width: actionsW,
+            height: actionsH,
+          },
+          logical,
+        );
+        let maxRightBottomCss = 0;
+        let intersectsRight = false;
+        for (const ex of topRightExclusions) {
+          if (rectsIntersect(origActionsCss, ex)) {
+            intersectsRight = true;
+            maxRightBottomCss = Math.max(maxRightBottomCss, ex.y + ex.height);
+          }
+        }
+        if (intersectsRight) {
+          this.homeCornerActions.classList.add('is-stacked');
+          const shiftDownLogic = Math.ceil(Math.max(0, maxRightBottomCss + 12 - origActionsCss.y) / scale);
+          this.homeCornerActions.style.marginTop = `${shiftDownLogic}px`;
+        }
+      }
+    }
     void viewportH;
   }
 

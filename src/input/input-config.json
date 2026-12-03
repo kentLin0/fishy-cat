@@ -19,8 +19,8 @@
       },
       "mobile": {
         "type": "joystick",
-        "radius": 136,
-        "deadZone": 0.22,
+        "radius": 178,
+        "deadZone": 0.2,
         "deadZoneRing": true,
         "directionHint": "quarter"
       }
@@ -36,9 +36,9 @@
       "mobile": {
         "type": "button",
         "label": "跳墙",
-        "x": -180,
-        "y": -205,
-        "radius": 92
+        "x": -212,
+        "y": -236,
+        "radius": 124
       }
     },
     "dropWall": {
@@ -49,9 +49,9 @@
       "mobile": {
         "type": "button",
         "label": "下墙",
-        "x": -165,
-        "y": -445,
-        "radius": 76,
+        "x": -192,
+        "y": -512,
+        "radius": 100,
         "hidden": true
       }
     },
@@ -63,9 +63,9 @@
       "mobile": {
         "type": "button",
         "label": "左摆",
-        "x": 180,
-        "y": -205,
-        "radius": 92,
+        "x": 212,
+        "y": -236,
+        "radius": 124,
         "hidden": true
       }
     },
@@ -77,9 +77,9 @@
       "mobile": {
         "type": "button",
         "label": "右摆",
-        "x": -180,
-        "y": -205,
-        "radius": 92,
+        "x": -212,
+        "y": -236,
+        "radius": 124,
         "hidden": true
       }
     }

@@ -482,6 +482,30 @@ export class CatGoingOutGame {
     this.builtStallPattern = pattern;
   }
 
+  /** 将全部 14 个摊位与摊主摆放到两侧人行道正确 Z 轴位置，防止重建后堆叠在马路正中央 (0,0,0) */
+  private layoutStallsForLevel(levelCfg: LevelConfig, allowGolden: boolean): void {
+    const firstStallZ = levelCfg.isTutorial ? -17.5 : -15;
+    for (let i = 0; i < this.stalls.length; i++) {
+      this.placeStall(this.stalls[i], firstStallZ - i * levelCfg.stallSpacing, allowGolden);
+    }
+  }
+
+  /** 首页标题态将哈基米安置在左下前景暖阳街边，避开居中卡与左侧邻卡遮挡 */
+  private syncTitleCatPosition(): void {
+    if (this.phase !== 'title' || this.inspectMode || this.coverShowcase) return;
+    if (this.shopShowcase) {
+      this.cat.root.position.set(0, 0, 0);
+      return;
+    }
+    const aspect = Math.max(0.4, this.camera.aspect);
+    const portraitFactor = clamp((1.15 - aspect) / 0.65, 0, 1);
+    const wideFactor = clamp((aspect - 1.7) / 0.5, 0, 1);
+    const landX = THREE.MathUtils.lerp(-3.38, -3.92, wideFactor);
+    const tx = THREE.MathUtils.lerp(landX, -0.58, portraitFactor);
+    const tz = THREE.MathUtils.lerp(1.95, 2.35, portraitFactor);
+    this.cat.root.position.set(tx, 0, tz);
+  }
+
   pauseAudioForVideo(): void {
     this.audio.pauseForEndingVideo();
   }
@@ -496,9 +520,7 @@ export class CatGoingOutGame {
     this.currentLevelConfig = nextCfg;
     if (this.phase === 'title') {
       this.rebuildStallsForLevel(nextCfg);
-      for (let i = 0; i < this.stalls.length; i++) {
-        this.placeStall(this.stalls[i], -15 - i * nextCfg.stallSpacing, false);
-      }
+      this.layoutStallsForLevel(nextCfg, false);
       this.emitHud();
     }
   }
@@ -528,6 +550,7 @@ export class CatGoingOutGame {
   }
 
   refreshCamera(): void {
+    this.syncTitleCatPosition();
     this.updateCamera(1);
   }
 
@@ -645,6 +668,7 @@ export class CatGoingOutGame {
         this.setCat(selected, false);
       }
     }
+    this.syncTitleCatPosition();
   }
 
   /** 在猫舍展示台中手动转 90°，方便玩家细看三视图 */
@@ -666,6 +690,7 @@ export class CatGoingOutGame {
       if (nextCfg.level !== this.currentLevelConfig.level) {
         this.currentLevelConfig = nextCfg;
         this.rebuildStallsForLevel(nextCfg);
+        this.layoutStallsForLevel(nextCfg, false);
       }
     }
     if (this.phase !== 'playing' && !this.shopShowcase && !this.inspectMode) {
@@ -1018,12 +1043,7 @@ export class CatGoingOutGame {
     }
 
     // 重置摊位与摊贩（第 1 关首摊贴近开局左侧方便第一眼就看清实操目标）
-    const firstStallZ = cfg.isTutorial ? -17.5 : -15;
-    for (let i = 0; i < this.stalls.length; i++) {
-      const stall = this.stalls[i];
-      const z = firstStallZ - i * cfg.stallSpacing;
-      this.placeStall(stall, z, nextPhase === 'playing');
-    }
+    this.layoutStallsForLevel(cfg, nextPhase === 'playing');
 
     // 重置路中漫步行人（按当前关卡配置启用；第 1 关隐藏无路人干扰）
     const patrolSpacing = cfg.doublePatrolLane ? 42 : 54;
@@ -1076,7 +1096,8 @@ export class CatGoingOutGame {
     this.cat.boostTrail.visible = false;
     this.cat.lightningGroup.visible = false;
     this.cat.root.position.set(this.catX, this.catY, this.catZ);
-    this.cat.root.rotation.set(0, nextPhase === 'title' ? -2.42 : preserveCamera ? -2.42 : 0, 0);
+    this.syncTitleCatPosition();
+    this.cat.root.rotation.set(0, nextPhase === 'title' ? -2.36 : preserveCamera ? -2.36 : 0, 0);
     this.cat.bodyGroup.rotation.set(0, 0, 0);
     this.cat.bodyGroup.scale.set(1, 1, 1);
     this.cat.headGroup.rotation.x = 0;
@@ -3175,6 +3196,7 @@ export class CatGoingOutGame {
     }
 
     if (this.phase === 'title' && !this.caught) {
+      this.syncTitleCatPosition();
       if (this.shopShowcase) {
         // 猫舍 3D 展示台：先正脸偏 3/4 亮相，再柔和旋转让玩家细看每只猫的正/侧/背三视图
         const autoSpin = this.reducedMotion ? 0 : this.idleTime * 0.55;
@@ -3183,8 +3205,8 @@ export class CatGoingOutGame {
         this.cat.headGroup.rotation.y = Math.sin(this.idleTime * 1.6) * 0.14;
         this.earFlop = Math.sin(this.idleTime * 2.4) * 0.04;
       } else {
-        // 活封面：哈基米在街口 3/4 回眸看玩家，并每隔几秒悄悄瞄一眼前方鱼摊
-        this.cat.root.rotation.y = -2.42 + (this.reducedMotion ? 0 : Math.sin(this.idleTime * 0.72) * 0.07);
+        // 活封面：哈基米在左前方暖阳街角 3/4 回眸迎客，并每隔几秒悄悄瞄一眼前方鱼摊
+        this.cat.root.rotation.y = -2.36 + (this.reducedMotion ? 0 : Math.sin(this.idleTime * 0.72) * 0.07);
         const cycle = this.idleTime % 4.6;
         const peek =
           !this.reducedMotion && cycle > 2.4 && cycle < 3.7

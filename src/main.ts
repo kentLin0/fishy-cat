@@ -42,8 +42,14 @@ container.append(canvas);
 // UI 层与输入虚拟控件必须在 connectPreview 之前初始化，确保截图与触点层级完整。
 const uiStage = initUiStage(container);
 const platform = getInputPlatform();
+const hostOverlayParam = new URLSearchParams(window.location.search).get('hostOverlay');
 const safeArea = createSafeAreaManager(container, platform, {
-  hostOverlayFallback: platformBridge.target === 'craft',
+  hostOverlayFallback:
+    hostOverlayParam === '1'
+      ? true
+      : hostOverlayParam === '0'
+        ? false
+        : platformBridge.target === 'craft',
 });
 const input = createInputLayer({
   container,
@@ -135,6 +141,9 @@ uiController = new GameUiController(container, uiStage, safeArea, platform, inpu
       progression.selectLevel(level);
     }
     game?.startRun(level);
+  },
+  onPreviewLevel: (level) => {
+    game?.setSelectedLevel(level);
   },
   onRestart: () => game?.restartRun(),
   onNextLevel: () => game?.startNextLevel(),
