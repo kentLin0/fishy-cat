@@ -24,6 +24,7 @@ fishy-cat/
 │   └── touch-skin.css          # Craft 版虚拟摇杆皮肤变量
 └── scripts/
     ├── verify-web-dist.mjs     # OpenGame 产物体检（断言零 QQ/Craft 平台残留）
+    ├── pack-opengame-zip.mjs   # 产出根目录直含 index.html 的 OpenGame 标准 zip 包
     └── sync-craft.mjs          # 增量镜像同步共享代码到 Craft 壳（严格保护托管文件）
 ```
 
@@ -35,6 +36,9 @@ npm run dev
 
 # 2. 打包 OpenGame / 独立 Web 静态包（含零残留安检）
 npm run build
+
+# 3. 一键生成可直接上传 OpenGame 后台的标准 zip 压缩包（输出至 release/fishy-cat-opengame.zip）
+npm run pack:opengame
 
 # 3. 仅同步最新改动到本机 Craft 轻游壳工程
 npm run sync:craft
