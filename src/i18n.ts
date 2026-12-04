@@ -24,14 +24,36 @@ export function parseLocaleTag(raw: string | null | undefined): Locale | null {
   return null;
 }
 
+export interface DetectLocaleOptions {
+  /** 为 true 时在无 URL/本地偏好覆盖下直接使用 fallbackLocale（用于 OpenGame 国际站默认英文） */
+  preferFallback?: boolean;
+}
+
+/** 判断当前是否运行在 OpenGame 线上托管环境（*.opengame.gg 或 opengame.io 嵌入页） */
+export function isOpenGameHosted(): boolean {
+  try {
+    const host = (window.location.hostname || '').toLowerCase();
+    const ref = (document.referrer || '').toLowerCase();
+    return (
+      /(^|\.)opengame\.(gg|io)$/i.test(host) ||
+      /\/\/([^/]*\.)?opengame\.(gg|io)(\/|$)/i.test(ref)
+    );
+  } catch {
+    return false;
+  }
+}
+
 /**
  * 四级自动语言识别：
  * 1. URL 参数 `?lang=en|zh`（便于分享双语链接与自动化验收）
  * 2. 玩家手动切换并保存在 localStorage 的偏好
- * 3. 浏览器/系统语言 `navigator.languages` / `navigator.language`（中文系 -> zh，其余 -> en）
- * 4. 平台默认兜底（OpenGame 默认 en，Craft 默认 zh）
+ * 3. 若处于 OpenGame 托管环境且无显式偏好，直接默认英文（仍可点击右上角地球按钮切换中文）
+ * 4. 其余环境按浏览器/系统语言 `navigator.languages` / `navigator.language` 判定，最后回落 fallbackLocale
  */
-export function detectLocale(fallbackLocale: Locale = 'en'): Locale {
+export function detectLocale(
+  fallbackLocale: Locale = 'en',
+  options?: DetectLocaleOptions,
+): Locale {
   try {
     const urlLang = parseLocaleTag(new URLSearchParams(window.location.search).get('lang'));
     if (urlLang) return urlLang;
@@ -44,6 +66,10 @@ export function detectLocale(fallbackLocale: Locale = 'en'): Locale {
     if (saved) return saved;
   } catch {
     // 忽略无痕/受限存储环境
+  }
+
+  if (options?.preferFallback || isOpenGameHosted()) {
+    return fallbackLocale;
   }
 
   try {
@@ -75,11 +101,11 @@ function applyDocumentLocale(locale: Locale): void {
   document.documentElement.lang = locale === 'en' ? 'en' : 'zh-CN';
   document.documentElement.dataset.lang = locale;
   document.title =
-    locale === 'en' ? 'Fishy Hajimi — 3D Alley Fish Heist' : '哈基米偷鱼吃 - Fishy Hajimi';
+    locale === 'en' ? 'Fishy Cat — 3D Alley Fish Heist' : '哈基米偷鱼吃 - Fishy Cat';
 }
 
-export function initI18n(fallbackLocale: Locale = 'en'): Locale {
-  currentLocale = detectLocale(fallbackLocale);
+export function initI18n(fallbackLocale: Locale = 'en', options?: DetectLocaleOptions): Locale {
+  currentLocale = detectLocale(fallbackLocale, options);
   initialized = true;
   applyDocumentLocale(currentLocale);
   return currentLocale;

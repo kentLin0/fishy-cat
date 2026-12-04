@@ -146,3 +146,13 @@ export const RANK_UI_ART = {
   medalBronze: medalBronzeUrl,
   btnCloseWood: btnCloseWoodUrl,
 } as const;
+
+/** 启动外层 Loading 必须全部下载并解码完毕的全量 UI 与十关卡片图片清单（去重） */
+export const ALL_UI_IMAGE_URLS: readonly string[] = Array.from(
+  new Set<string>([
+    ...Object.values(LEVEL_CARD_ART),
+    ...Object.values(HOME_UI_ART),
+    ...Object.values(RANK_UI_ART),
+    ...Object.values(STALL_ART),
+  ]),
+);

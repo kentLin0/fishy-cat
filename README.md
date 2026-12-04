@@ -1,4 +1,4 @@
-# 哈基米偷鱼吃（Fishy Hajimi）
+# 哈基米偷鱼吃（Fishy Cat）
 
 3D 街巷偷鱼跑酷游戏（Three.js + TypeScript + Vite）。
 

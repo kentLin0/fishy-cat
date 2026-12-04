@@ -1,8 +1,8 @@
 {
   "$schema": "https://opengame.io/schema/opengame.json",
-  "title": "Fishy Hajimi",
+  "title": "Fishy Cat",
   "tagline": "Snatch fresh fish from bustling alley stalls, vault onto narrow white walls, and outrun angry vendors!",
-  "description": "Sneak through a sunny 3D alley as Hajimi the orange tabby! Snatch fresh fish from bustling market stalls, dodge fruit decoy stands, vault onto narrow white walls to break line-of-sight, and chain lightning dashes across 10 escalating stages.",
+  "description": "Sneak through a sunny 3D alley as a cheeky orange tabby cat! Snatch fresh fish from bustling market stalls, dodge fruit decoy stands, vault onto narrow white walls to break line-of-sight, and chain lightning dashes across 10 escalating stages.",
   "genre": "action-adventure",
   "kind": "game",
   "build": {
@@ -137,7 +137,7 @@
     {
       "id": "all_stages_clear",
       "title": "Feast for the Family",
-      "description": "Clear all 10 stages and unlock Hajimi's family reunion."
+      "description": "Clear all 10 stages and unlock the cat family reunion."
     }
   ]
 }

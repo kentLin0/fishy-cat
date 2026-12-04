@@ -258,7 +258,7 @@
 
 .lv3d-slot.is-far {
   pointer-events: none;
-  visibility: hidden;
+  opacity: 0;
 }
 
 .lv3d-slot.is-neighbor {

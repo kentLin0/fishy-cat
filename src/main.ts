@@ -3,7 +3,7 @@ import gameConfig from '../configs/game.json';
 import './style.css';
 import './ui/home-rank-3d.css';
 import { createPlatformBridge } from './platform-bridge';
-import { getLocale, initI18n, L, subscribeLocale } from './i18n';
+import { getLocale, initI18n, isOpenGameHosted, L, subscribeLocale } from './i18n';
 import { initUiStage } from './display/ui-stage';
 import { createSafeAreaManager } from './display/safe-area';
 import { RenderQuality } from './display/render-quality';
@@ -15,13 +15,16 @@ import { GameLeaderboardService } from './leaderboard-service';
 import { CatGoingOutGame } from './game';
 import { preloadYuziGlb } from './yuzi-glb';
 import { CAT_SHOP_ENABLED, GameUiController } from './ui';
+import { preloadGameVisualAssets } from './ui/asset-preloader';
 import { failLoadingScreen, finishLoadingScreen, getLoadingState, setLoadingStage } from './loading';
 import type { GameConfig, GameProbeSnapshot } from './types';
 
 // 必须在任何 markReady() 之前初始化平台桥接服务与自动双语引擎（绝不 await 阻塞首帧）
 const platformBridge = createPlatformBridge();
-initI18n(platformBridge.target === 'craft' ? 'zh' : 'en');
-setLoadingStage(36, 'module-ready', L('正在铺设暖阳街巷…', 'Setting up the sunny alley…'));
+initI18n(platformBridge.target === 'craft' ? 'zh' : 'en', {
+  preferFallback: platformBridge.target === 'opengame' && isOpenGameHosted(),
+});
+setLoadingStage(32, 'module-ready', L('正在铺设暖阳街巷…', 'Setting up the sunny alley…'));
 void platformBridge.init();
 
 const progression = new PlayerProgression(platformBridge);
@@ -96,7 +99,7 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
 const yuziGlbPromise = preloadYuziGlb(maxAnisotropy);
-setLoadingStage(52, 'webgl-ready', L('正在摆好鱼摊和水果摊…', 'Setting up fish & fruit stalls…'));
+setLoadingStage(44, 'webgl-ready', L('正在摆好鱼摊和水果摊…', 'Setting up fish & fruit stalls…'));
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(46, 16 / 9, 0.25, 220);
@@ -182,7 +185,7 @@ uiController = new GameUiController(container, uiStage, safeArea, platform, inpu
   },
 });
 
-setLoadingStage(68, 'building-scene', L('正在给白墙防盗网擦亮…', 'Polishing the white security bars…'));
+setLoadingStage(54, 'building-scene', L('正在给白墙防盗网擦亮…', 'Polishing the white security bars…'));
 const initialProgress = progression.getState();
 game = new CatGoingOutGame(
   scene,
@@ -270,7 +273,7 @@ const unsubLocale = subscribeLocale(() => {
   uiController?.applyLocale();
   game?.refreshHudForLocale();
 });
-setLoadingStage(86, 'scene-ready', L('哈基米正在压腿热身…', 'Hajimi is stretching those paws…'));
+setLoadingStage(62, 'scene-ready', L('哈基米正在压腿热身…', 'The orange cat is stretching those paws…'));
 
 const resizeObserver = new ResizeObserver(applyViewSize);
 resizeObserver.observe(container);
@@ -417,16 +420,7 @@ if (coverShotParam) {
   const loadEl = document.getElementById('app-loading');
   if (loadEl) loadEl.remove();
 }
-input.sample();
-game.update(0);
-input.endFrame();
-renderer.render(scene, camera);
-game.markFrameRendered();
-preview.afterRender();
-preview.markReady();
-setLoadingStage(96, 'first-frame', L('发现金圈鱼摊！', 'Spotted a gold-ring fish stall!'));
-finishLoadingScreen();
-void yuziGlbPromise.then((loaded) => {
+const syncYuziGlbModel = (loaded: boolean): void => {
   if (!loaded || !game) return;
   if (game.upgradeYuziToGlbIfActive()) {
     if (coverShotParam) {
@@ -440,15 +434,71 @@ void yuziGlbPromise.then((loaded) => {
     }
     renderer.render(scene, camera);
   }
-});
-if (!headlessShotMode) {
-  game.startTitleMusic();
-}
+};
+
+input.sample();
+game.update(0);
+input.endFrame();
+renderer.render(scene, camera);
+game.markFrameRendered();
+preview.afterRender();
+
+// 后台先起渲染循环预热着色器与 DPR，同时外层 #app-loading 严格等待所有关卡卡片/UI图片/字体/3D橘猫全部解码后再揭幕
 rafId = requestAnimationFrame(renderLoop);
+
+let isDisposed = false;
+const assetPreload = headlessShotMode
+  ? {
+      ready: yuziGlbPromise
+        .then((loaded) => {
+          if (!isDisposed) syncYuziGlbModel(loaded);
+        })
+        .catch(() => {}),
+      dispose: () => {},
+    }
+  : preloadGameVisualAssets({
+      warmerHost: container,
+      uiRoot: uiStage.root,
+      extraTasks: [
+        yuziGlbPromise.then((loaded) => {
+          if (!isDisposed) syncYuziGlbModel(loaded);
+        }),
+      ],
+      timeoutMs: 15000,
+      onProgress: (loaded, total) => {
+        if (isDisposed) return;
+        const pct = 64 + Math.round((loaded / Math.max(1, total)) * 32);
+        setLoadingStage(
+          pct,
+          'loading-assets',
+          L(
+            `正在加载立体卡片与街巷素材 (${loaded}/${total})…`,
+            `Loading 3D cards & alley art (${loaded}/${total})…`,
+          ),
+        );
+      },
+    });
+
+void assetPreload.ready.then(() => {
+  if (isDisposed) return;
+  if (!isContextLost) {
+    renderer.render(scene, camera);
+    game?.markFrameRendered();
+    preview.afterRender();
+  }
+  setLoadingStage(98, 'assets-ready', L('发现金圈鱼摊！', 'Spotted a gold-ring fish stall!'));
+  preview.markReady();
+  finishLoadingScreen();
+  if (!headlessShotMode) {
+    game?.startTitleMusic();
+  }
+});
 
 if (import.meta.hot) {
   import.meta.hot.accept();
   import.meta.hot.dispose(() => {
+    isDisposed = true;
+    assetPreload.dispose();
     cancelAnimationFrame(rafId);
     resizeObserver.disconnect();
     window.removeEventListener('resize', applyViewSize);

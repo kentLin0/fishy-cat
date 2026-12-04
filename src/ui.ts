@@ -344,7 +344,7 @@ export class GameUiController {
       </div>
 
       <div class="title-hero" data-role="title-hero">
-        <div class="title-logo-wrap" role="heading" aria-level="1" aria-label="哈基米偷鱼吃 Fishy Hajimi">
+        <div class="title-logo-wrap" role="heading" aria-level="1" aria-label="哈基米偷鱼吃 Fishy Cat">
           <svg class="title-logo-svg" viewBox="0 2 720 192" aria-hidden="true">
             <defs>
               <linearGradient id="hajimiFillGrad" x1="0" y1="0" x2="0" y2="1">
@@ -1069,12 +1069,12 @@ export class GameUiController {
     // 活封面大字 SVG Logo（Q 版艺术字，中英无缝排版）
     const logoWrap = this.titleModal.querySelector<HTMLElement>('.title-logo-wrap');
     if (logoWrap) {
-      logoWrap.setAttribute('aria-label', en ? 'Fishy Hajimi' : '哈基米偷鱼吃 Fishy Hajimi');
+      logoWrap.setAttribute('aria-label', en ? 'Fishy Cat' : '哈基米偷鱼吃 Fishy Cat');
     }
     this.titleModal.querySelectorAll<SVGTextElement>('[data-role="title-logo-text"]').forEach((t) => {
-      t.textContent = en ? 'FISHY HAJIMI' : '哈基米偷鱼吃';
-      t.setAttribute('font-size', en ? '80' : '96');
-      t.setAttribute('letter-spacing', en ? '3' : '5');
+      t.textContent = en ? 'FISHY CAT' : '哈基米偷鱼吃';
+      t.setAttribute('font-size', en ? '94' : '96');
+      t.setAttribute('letter-spacing', en ? '4' : '5');
     });
 
     // 活封面角标与辅助按钮无障碍提示

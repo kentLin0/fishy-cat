@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>哈基米偷鱼吃 - Fishy Hajimi</title>
+  <title>哈基米偷鱼吃 - Fishy Cat</title>
   <style>
     html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#f3efde}
     #app-loading{
@@ -140,7 +140,7 @@
                 fill="url(#ldTitleGrad)" stroke="#fffdf6" stroke-width="4" stroke-linejoin="round" paint-order="stroke"
                 font-family="system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif">哈基米偷鱼吃</text>
         </svg>
-        <div class="ld-sub" id="ld-sub">FISHY HAJIMI</div>
+        <div class="ld-sub" id="ld-sub">FISHY CAT</div>
       </div>
 
       <div class="ld-track-wrap">
@@ -230,6 +230,11 @@
           var saved = parseLang(localStorage.getItem('fishy_hajimi_lang_v1'));
           if (saved) return saved;
         } catch (e) {}
+        var host = (location.hostname || '').toLowerCase();
+        var ref = (document.referrer || '').toLowerCase();
+        if (/(^|\.)opengame\.(gg|io)$/i.test(host) || /\/\/([^/]*\.)?opengame\.(gg|io)(\/|$)/i.test(ref)) {
+          return 'en';
+        }
         var list = (navigator.languages && navigator.languages.length) ? navigator.languages : [navigator.language || ''];
         for (var i = 0; i < list.length; i++) {
           var item = String(list[i] || '').trim().toLowerCase();
@@ -243,13 +248,13 @@
       document.documentElement.lang = isEn ? 'en' : 'zh-CN';
       document.documentElement.dataset.lang = bootLang;
       if (isEn) {
-        document.title = 'Fishy Hajimi — 3D Alley Fish Heist';
+        document.title = 'Fishy Cat — 3D Alley Fish Heist';
       }
 
       var tips = isEn ? [
         'Setting up the fish & fruit stalls…',
         'Polishing the white security bars…',
-        'Hajimi is stretching those paws…',
+        'The orange cat is stretching those paws…',
         'Eyeing the fishmonger\'s bucket…'
       ] : [
         '正在摆好鱼摊和水果摊…',
@@ -265,19 +270,19 @@
       var errMsg = document.getElementById('ld-err-msg');
       var retryBtn = document.getElementById('ld-retry');
       if (isEn) {
-        if (el) el.setAttribute('aria-label', 'Loading Fishy Hajimi');
+        if (el) el.setAttribute('aria-label', 'Loading Fishy Cat');
         var tStroke = document.getElementById('ld-title-stroke');
         var tFill = document.getElementById('ld-title-fill');
         var subEl = document.getElementById('ld-sub');
         if (tStroke) {
-          tStroke.textContent = 'FISHY HAJIMI';
-          tStroke.setAttribute('font-size', '46');
-          tStroke.setAttribute('letter-spacing', '1.5');
+          tStroke.textContent = 'FISHY CAT';
+          tStroke.setAttribute('font-size', '54');
+          tStroke.setAttribute('letter-spacing', '2.5');
         }
         if (tFill) {
-          tFill.textContent = 'FISHY HAJIMI';
-          tFill.setAttribute('font-size', '46');
-          tFill.setAttribute('letter-spacing', '1.5');
+          tFill.textContent = 'FISHY CAT';
+          tFill.setAttribute('font-size', '54');
+          tFill.setAttribute('letter-spacing', '2.5');
         }
         if (subEl) subEl.textContent = 'ALLEY FISH HEIST';
         if (errMsg) errMsg.textContent = 'Loading interrupted — tap to retry';
@@ -317,6 +322,7 @@
 
       var tipTimer = setInterval(function () {
         if (finished || failed) { clearInterval(tipTimer); return; }
+        if (stage === 'loading-assets' || stage === 'assets-ready') return;
         tipIdx = (tipIdx + 1) % tips.length;
         if (tipEl) tipEl.textContent = tips[tipIdx];
       }, 1500);

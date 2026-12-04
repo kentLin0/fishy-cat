@@ -3,7 +3,7 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "哈基米偷鱼吃 (Fishy Hajimi) — 3D 街巷偷鱼跑酷，单源主仓 + 双平台（OpenGame / Craft）解耦发布工程",
+  "description": "哈基米偷鱼吃 (Fishy Cat) — 3D 街巷偷鱼跑酷，单源主仓 + 双平台（OpenGame / Craft）解耦发布工程",
   "scripts": {
     "dev": "vite",
     "typecheck": "tsc --noEmit",

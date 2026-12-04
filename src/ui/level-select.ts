@@ -170,7 +170,7 @@ export class HomeLevelCarousel {
         data-role="lv3d-card"
         style="--lv-accent:${theme.accent};--lv-accent-deep:${theme.accentDeep};--lv-pill-bg:${theme.pillBg};--lv-pill-border:${theme.pillBorder};--lv-pill-text:${theme.pillText};"
       >
-        <img class="lv3d-art" src="${artUrl}" alt="" draggable="false" decoding="sync" />
+        <img class="lv3d-art" src="${artUrl}" alt="" draggable="false" loading="eager" decoding="sync" fetchpriority="high" />
         <span class="lv3d-badge-num${isFinale ? ' is-finale' : ''}" data-role="lv-num-badge">第 ${cfg.level} 关</span>
         <img class="lv3d-cleared-stamp hidden" data-role="lv-cleared-stamp" src="${HOME_UI_ART.badgeCleared}" alt="已通关" draggable="false" />
 
