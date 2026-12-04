@@ -1,9 +1,12 @@
+import { og, type ScoreEntry } from '@opengamehq/sdk';
+import opengameManifest from '../../opengame.json';
 import type {
   CloudLoadResult,
   CloudSaveAdapter,
   CloudWriteResult,
   LeaderboardAdapter,
   LeaderboardBoardSpec,
+  LeaderboardEntry,
   LeaderboardQueryResult,
   LeaderboardReportResult,
   PlatformBridge,
@@ -19,15 +22,116 @@ declare global {
 }
 
 /**
- * OpenGame / 独立 Web 平台适配器：
- * - 零第三方私有 SDK、零外部域名请求，完全满足 OpenGame 静态包安全校验；
- * - 首帧提交时派发 `og:ready` 信号（兼容 OpenGame 自动检测首帧可玩耗时）；
- * - 存档走本机 localStorage（由 PlayerProgression 负责），排行榜当前返回本地模式，
- *   后续接入 OpenGame 官方 SDK / api.opengame.gg 时仅需完善本文件即可，游戏核心零改动。
+ * OpenGame / 独立 Web 平台适配器（基于官方 `@opengamehq/sdk`）：
+ * - 在 OpenGame 线上环境与 `opengame dev` 本地沙盒中自动完成握手、首帧 `og.ready()`、
+ *   宿主海报暂停/静音控制（`og.onPause` / `og.audio.onHostMute`）、全服速通排行榜、成就与事件上报；
+ * - 在普通独立浏览器打开时，`og.init()` 立即以离线模式返回，自动平滑回退为本机纪录模式，零报错畅玩。
  */
 export function createOpenGamePlatformBridge(): PlatformBridge {
   let disposed = false;
   let readyEmitted = false;
+  let state: PlatformState = 'pending';
+  let hasLeaderboards = false;
+  let playerId = '';
+  let playerName = '';
+
+  const isEmbedded = (() => {
+    try {
+      return window.self !== window.top;
+    } catch {
+      return true;
+    }
+  })();
+
+  // OpenGame 嵌入框在玩家点击 Play 前处于海报静音与暂停态：在 init 完成前先保持静音，避免抢播音频
+  let hostPaused = false;
+  let hostMuted = isEmbedded;
+
+  const stateListeners = new Set<(next: PlatformState) => void>();
+  const pauseListeners = new Set<(paused: boolean) => void>();
+  const muteListeners = new Set<(muted: boolean) => void>();
+  const sdkUnsubs: Array<() => void> = [];
+  const unlockedThisSession = new Set<string>();
+
+  let initPromise: Promise<void> | null = null;
+
+  const notifyState = (next: PlatformState): void => {
+    if (state === next) return;
+    state = next;
+    for (const fn of stateListeners) {
+      try {
+        fn(state);
+      } catch {
+        // 忽略单个监听器异常
+      }
+    }
+  };
+
+  const notifyPause = (paused: boolean): void => {
+    hostPaused = paused;
+    for (const fn of pauseListeners) {
+      try {
+        fn(hostPaused);
+      } catch {
+        // 忽略单个监听器异常
+      }
+    }
+  };
+
+  const notifyMute = (muted: boolean): void => {
+    hostMuted = muted;
+    for (const fn of muteListeners) {
+      try {
+        fn(hostMuted);
+      } catch {
+        // 忽略单个监听器异常
+      }
+    }
+  };
+
+  const startInit = (): Promise<void> => {
+    if (initPromise) return initPromise;
+
+    sdkUnsubs.push(
+      og.player.onChange((player) => {
+        playerId = typeof player.id === 'string' ? player.id : '';
+        playerName = typeof player.handle === 'string' ? player.handle : '';
+      }),
+    );
+
+    initPromise = og
+      .init({ manifest: opengameManifest })
+      .then((env) => {
+        if (disposed) return;
+        hasLeaderboards = env.capabilities.includes('leaderboards');
+        if (env.connected) {
+          sdkUnsubs.push(
+            og.onPause((paused) => {
+              if (!disposed) notifyPause(paused);
+            }),
+          );
+          sdkUnsubs.push(
+            og.audio.onHostMute((muted) => {
+              if (!disposed) notifyMute(muted);
+            }),
+          );
+          notifyState('active');
+        } else {
+          notifyPause(false);
+          notifyMute(false);
+          notifyState('noop');
+        }
+      })
+      .catch(() => {
+        if (disposed) return;
+        hasLeaderboards = false;
+        notifyPause(false);
+        notifyMute(false);
+        notifyState('noop');
+      });
+
+    return initPromise;
+  };
 
   const noopCloudSave = (): CloudSaveAdapter => {
     let saveDisposed = false;
@@ -36,7 +140,7 @@ export function createOpenGamePlatformBridge(): PlatformBridge {
         return saveDisposed;
       },
       setDebounceMs() {
-        // 独立 Web 模式仅写本地缓存，无需远端防抖
+        // OpenGame / 独立 Web 模式进度写本机 localStorage，速通成绩走 og.leaderboard
       },
       async loadCloud(): Promise<CloudLoadResult> {
         return { result: 'LOCAL_ONLY', source: 'local' };
@@ -53,16 +157,71 @@ export function createOpenGamePlatformBridge(): PlatformBridge {
     };
   };
 
-  const localOnlyLeaderboard = (): LeaderboardAdapter => ({
-    supported: false,
+  const createOgLeaderboard = (): LeaderboardAdapter => ({
+    get supported(): boolean {
+      // 初始化未完成前保持 true，使排行榜服务等待 whenReady() 后再精确判定
+      return state === 'pending' ? true : hasLeaderboards;
+    },
     configure(_spec: LeaderboardBoardSpec) {
-      // TODO: 接入 OpenGame 官方排行榜 API 时在此注册榜配置
+      // 榜单结构已在 opengame.json 静态声明并随 og.init({ manifest }) 注入
     },
-    async report(): Promise<LeaderboardReportResult> {
-      return { result: 'LOCAL_ONLY' };
+    async report(boardKey: string, score: number): Promise<LeaderboardReportResult> {
+      await startInit();
+      if (!hasLeaderboards) return { result: 'LOCAL_ONLY' };
+      const safeScore = Math.floor(score);
+      if (!Number.isFinite(safeScore) || safeScore <= 0) {
+        return { result: 'INVALID_SCORE' };
+      }
+      const res = await og.leaderboard(boardKey).submit(safeScore);
+      if (res.ok) {
+        return { result: 'OK' };
+      }
+      if (res.error === 'board_unavailable' || res.error === 'invalid_board') {
+        return { result: 'BOARD_NOT_FOUND', message: res.reason ?? res.error };
+      }
+      return { result: 'PLATFORM_UNAVAILABLE', message: res.reason ?? res.error };
     },
-    async query(): Promise<LeaderboardQueryResult> {
-      return { result: 'LOCAL_ONLY', items: [], self: null, total: 0 };
+    async query(boardKey: string, limit: number): Promise<LeaderboardQueryResult> {
+      await startInit();
+      if (!hasLeaderboards) {
+        return { result: 'LOCAL_ONLY', items: [], self: null, total: 0 };
+      }
+      const safeLimit = Math.max(1, Math.min(100, Math.floor(limit || 50)));
+      const board = og.leaderboard(boardKey);
+      const [topRes, meRes] = await Promise.all([board.top({ limit: safeLimit }), board.me()]);
+
+      if (!topRes.ok) {
+        if (topRes.error === 'board_unavailable' || topRes.error === 'invalid_board') {
+          return { result: 'BOARD_NOT_FOUND', items: [], self: null, total: 0 };
+        }
+        return {
+          result: 'PLATFORM_UNAVAILABLE',
+          message: topRes.reason ?? topRes.error,
+          items: [],
+          self: null,
+          total: 0,
+        };
+      }
+
+      const selfMarker = playerId || '__og_self__';
+      const mapRow = (entry: ScoreEntry, index: number): LeaderboardEntry => ({
+        rank: entry.rank > 0 ? entry.rank : index + 1,
+        player_id: entry.isMe ? selfMarker : `og_${entry.rank || index + 1}_${entry.name ?? 'guest'}`,
+        player_name: entry.name || 'Guest',
+        score: entry.score,
+      });
+
+      const items = topRes.value.entries.map(mapRow);
+      const selfFromTop = items.find((item) => item.player_id === selfMarker) ?? null;
+      const selfFromMe =
+        !selfFromTop && meRes.ok && meRes.value ? mapRow(meRes.value, Math.max(0, meRes.value.rank - 1)) : null;
+
+      return {
+        result: 'OK',
+        items,
+        self: selfFromTop ?? selfFromMe,
+        total: topRes.value.total ?? items.length,
+      };
     },
   });
 
@@ -70,54 +229,98 @@ export function createOpenGamePlatformBridge(): PlatformBridge {
     if (readyEmitted) return;
     readyEmitted = true;
     try {
+      og.ready();
       window.__OPENGAME_READY__ = true;
       window.dispatchEvent(new CustomEvent('og:ready'));
-      if (window.parent && window.parent !== window) {
-        window.parent.postMessage({ type: 'og:ready' }, '*');
-      }
     } catch {
-      // 忽略受限宿主环境下的跨域通知异常
+      // 忽略受限宿主环境异常
     }
   };
 
   return {
     target: 'opengame',
-    async init() {
-      // 纯静态 Web / OpenGame 无需登录或初始化外部会话
+    init() {
+      return startInit();
     },
-    async whenReady() {
-      // 立即返回，永不阻塞首帧
+    whenReady() {
+      return startInit();
     },
     isReady() {
-      return false;
+      return !disposed && state === 'active';
     },
     getPlayerId() {
-      return '';
+      return playerId || (state === 'active' ? '__og_self__' : '');
     },
     getPlayerName() {
-      return '';
+      return playerName;
     },
-    onStateChange(_listener: (state: PlatformState) => void) {
-      return () => {};
+    onStateChange(listener: (next: PlatformState) => void) {
+      stateListeners.add(listener);
+      listener(state);
+      return () => {
+        stateListeners.delete(listener);
+      };
+    },
+    onHostPause(listener: (paused: boolean) => void) {
+      pauseListeners.add(listener);
+      listener(hostPaused);
+      return () => {
+        pauseListeners.delete(listener);
+      };
+    },
+    onHostMute(listener: (muted: boolean) => void) {
+      muteListeners.add(listener);
+      listener(hostMuted);
+      return () => {
+        muteListeners.delete(listener);
+      };
+    },
+    trackEvent(name: string, props?: Record<string, string | number>) {
+      if (disposed) return;
+      try {
+        og.track(name, props);
+      } catch {
+        // 事件统计绝不影响主流程
+      }
+    },
+    unlockAchievement(id: string) {
+      if (disposed || unlockedThisSession.has(id)) return;
+      unlockedThisSession.add(id);
+      void og.achievements.unlock(id).catch(() => {});
     },
     connectPreview(_canvas: HTMLCanvasElement, _options: PreviewConnectOptions): PreviewBridge {
       return {
         afterRender() {
-          // 独立 Web 无需逐帧合成截屏回调
+          // 独立 Web / OpenGame 无需逐帧编码截图流
         },
         markReady() {
           emitOpenGameReady();
         },
         dispose() {
-          // 无额外监听器需要释放
+          // 无需额外释放
         },
       };
     },
-    createCloudSave: noopCloudSave,
-    createLeaderboard: localOnlyLeaderboard,
+    createCloudSave() {
+      return noopCloudSave();
+    },
+    createLeaderboard() {
+      return createOgLeaderboard();
+    },
     dispose() {
       if (disposed) return;
       disposed = true;
+      for (const unsub of sdkUnsubs.splice(0)) {
+        try {
+          unsub();
+        } catch {
+          // 忽略解绑异常
+        }
+      }
+      stateListeners.clear();
+      pauseListeners.clear();
+      muteListeners.clear();
+      og.dispose();
     },
   };
 }

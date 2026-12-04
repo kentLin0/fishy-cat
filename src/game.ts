@@ -541,6 +541,10 @@ export class CatGoingOutGame {
     return this.audio.isMuted();
   }
 
+  setHostMuted(hostMuted: boolean): void {
+    this.audio.setHostMuted(hostMuted);
+  }
+
   suspendForBackground(): void {
     this.audio.suspendForBackground();
   }

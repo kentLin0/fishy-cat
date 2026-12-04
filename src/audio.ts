@@ -101,6 +101,7 @@ export class GameAudio {
   private musicDuck: GainNode | null = null;
 
   private muted = loadMutedPref();
+  private hostMuted = false;
   private readonly rawMusic: Promise<ArrayBuffer[]>;
   private readonly rawMeows: Promise<ArrayBuffer[]>;
   private buffers: { base: AudioBuffer; chase: AudioBuffer } | null = null;
@@ -137,8 +138,12 @@ export class GameAudio {
 
   // ───────────────────────── 生命周期 ─────────────────────────
 
+  private isSilenced(): boolean {
+    return this.muted || this.hostMuted;
+  }
+
   unlock(): void {
-    if (this.muted) return;
+    if (this.isSilenced()) return;
     if (!this.ensureContext()) return;
     this.resumeContext();
     void this.ensureMusicDecoded();
@@ -152,7 +157,7 @@ export class GameAudio {
     if (this.wanted === 'off') {
       this.wanted = 'title';
     }
-    if (this.muted) return;
+    if (this.isSilenced()) return;
     if (!this.ensureContext()) return;
     this.resumeContext();
     void this.ensureMusicDecoded();
@@ -171,7 +176,7 @@ export class GameAudio {
   }
 
   resumeFromBackground(): void {
-    if (this.muted) return;
+    if (this.isSilenced()) return;
     this.resumeContext();
   }
 
@@ -184,14 +189,12 @@ export class GameAudio {
     return this.muted;
   }
 
-  setMuted(muted: boolean): void {
-    this.muted = muted;
-    saveMutedPref(muted);
+  private applyEffectiveSilence(): void {
     if (this.suspendTimer !== null) {
       window.clearTimeout(this.suspendTimer);
       this.suspendTimer = null;
     }
-    if (muted) {
+    if (this.isSilenced()) {
       this.stopLightningHum();
       this.stopActiveMeow(0.05);
       this.pendingMeow = null;
@@ -199,7 +202,7 @@ export class GameAudio {
         this.rampParam(this.master.gain, 0, 0.08);
         this.suspendTimer = window.setTimeout(() => {
           this.suspendTimer = null;
-          if (this.muted) this.suspendForBackground();
+          if (this.isSilenced()) this.suspendForBackground();
         }, 140);
       }
       return;
@@ -211,6 +214,19 @@ export class GameAudio {
     void this.ensureMusicDecoded().then(() => {
       if (this.wanted !== 'off' && !this.voice && this.canPlayMusic()) this.startVoice(this.wanted, false);
     });
+  }
+
+  setMuted(muted: boolean): void {
+    this.muted = muted;
+    saveMutedPref(muted);
+    this.applyEffectiveSilence();
+  }
+
+  /** 宿主平台静音开关（如 OpenGame 海报静音 / 页面顶栏静音），不覆盖玩家本地音量偏好 */
+  setHostMuted(hostMuted: boolean): void {
+    if (this.hostMuted === hostMuted) return;
+    this.hostMuted = hostMuted;
+    this.applyEffectiveSilence();
   }
 
   dispose(): void {
@@ -259,7 +275,7 @@ export class GameAudio {
     this.clearHomeTimer();
     this.wanted = 'outdoor';
     this.pendingRunReset = true;
-    if (this.muted) return;
+    if (this.isSilenced()) return;
     if (!this.ensureContext()) return;
     this.resumeContext();
     if (!this.canPlayMusic()) {
@@ -346,7 +362,7 @@ export class GameAudio {
   }
 
   private canPlayMusic(): boolean {
-    return Boolean(this.ctx && this.ctx.state === 'running' && this.buffers && !this.muted);
+    return Boolean(this.ctx && this.ctx.state === 'running' && this.buffers && !this.isSilenced());
   }
 
   private tryStartWantedMusic(): void {
@@ -359,7 +375,7 @@ export class GameAudio {
 
   private flushPendingMeow(): void {
     const pending = this.pendingMeow;
-    if (!pending || this.muted || !this.meowBuffers || this.meowBuffers.length === 0) return;
+    if (!pending || this.isSilenced() || !this.meowBuffers || this.meowBuffers.length === 0) return;
     if (!this.ctx || this.ctx.state !== 'running') return;
     this.pendingMeow = null;
     if (performance.now() - pending.atMs <= 650) {
@@ -404,7 +420,7 @@ export class GameAudio {
         this.meowBuffers = decoded;
         const pending = this.pendingMeow;
         this.pendingMeow = null;
-        if (pending && performance.now() - pending.atMs <= 450 && !this.muted) {
+        if (pending && performance.now() - pending.atMs <= 450 && !this.isSilenced()) {
           this.playMeow(pending.mood, 0.02);
         }
       })
@@ -628,7 +644,7 @@ export class GameAudio {
     delay = 0,
   ): void {
     const ctx = this.ctx;
-    if (this.muted || !ctx || !this.sfxBus || ctx.state !== 'running') return;
+    if (this.isSilenced() || !ctx || !this.sfxBus || ctx.state !== 'running') return;
     try {
       const now = ctx.currentTime + delay;
       const osc = ctx.createOscillator();
@@ -706,7 +722,7 @@ export class GameAudio {
   /** 音效可播放时返回实时上下文与音效总线 */
   private sfxOut(): { ctx: AudioContext; bus: GainNode } | null {
     const ctx = this.ctx;
-    if (this.muted || !ctx || !this.sfxBus || ctx.state !== 'running') return null;
+    if (this.isSilenced() || !ctx || !this.sfxBus || ctx.state !== 'running') return null;
     return { ctx, bus: this.sfxBus };
   }
 
@@ -839,7 +855,7 @@ export class GameAudio {
   playMeow(mood: MeowMood = 'start', delay = 0): void {
     const o = this.sfxOut();
     if (!o) {
-      if (!this.muted) {
+      if (!this.isSilenced()) {
         this.pendingMeow = { mood, atMs: performance.now() };
       }
       return;

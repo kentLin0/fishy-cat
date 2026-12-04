@@ -37,7 +37,11 @@ npm run dev
 # 2. 打包 OpenGame / 独立 Web 静态包（含零残留安检）
 npm run build
 
-# 3. 一键生成可直接上传 OpenGame 后台的标准 zip 压缩包（输出至 release/fishy-cat-opengame.zip）
+# 3. 通过官方 OpenGame CLI 本地安检与上传私有预览
+opengame check . --build
+opengame deploy . --wait
+
+# 4. 离线生成根目录直含 index.html 的标准 zip 压缩包（输出至 release/fishy-cat-opengame.zip）
 npm run pack:opengame
 
 # 3. 仅同步最新改动到本机 Craft 轻游壳工程

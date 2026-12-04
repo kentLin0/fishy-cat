@@ -1,0 +1,143 @@
+{
+  "$schema": "https://opengame.io/schema/opengame.json",
+  "title": "Fishy Hajimi",
+  "tagline": "Snatch fresh fish from bustling alley stalls, vault onto narrow white walls, and outrun angry vendors!",
+  "description": "Sneak through a sunny 3D alley as Hajimi the orange tabby! Snatch fresh fish from bustling market stalls, dodge fruit decoy stands, vault onto narrow white walls to break line-of-sight, and chain lightning dashes across 10 escalating stages.",
+  "genre": "action-adventure",
+  "kind": "game",
+  "build": {
+    "command": "npm run build",
+    "output": "dist"
+  },
+  "controls": ["keyboard", "mouse"],
+  "players": "auto",
+  "leaderboards": [
+    {
+      "key": "fastest_all_clear",
+      "order": "asc",
+      "label": "10-Stage Total Speedrun",
+      "scoreLabel": "Clear Time",
+      "format": "duration_ms",
+      "keep": "best",
+      "min": 1000,
+      "max": 3600000
+    },
+    {
+      "key": "fastest_level_1",
+      "order": "asc",
+      "label": "Stage 1 Fastest Clear",
+      "scoreLabel": "Clear Time",
+      "format": "duration_ms",
+      "keep": "best",
+      "min": 500,
+      "max": 600000
+    },
+    {
+      "key": "fastest_level_2",
+      "order": "asc",
+      "label": "Stage 2 Fastest Clear",
+      "scoreLabel": "Clear Time",
+      "format": "duration_ms",
+      "keep": "best",
+      "min": 500,
+      "max": 600000
+    },
+    {
+      "key": "fastest_level_3",
+      "order": "asc",
+      "label": "Stage 3 Fastest Clear",
+      "scoreLabel": "Clear Time",
+      "format": "duration_ms",
+      "keep": "best",
+      "min": 500,
+      "max": 600000
+    },
+    {
+      "key": "fastest_level_4",
+      "order": "asc",
+      "label": "Stage 4 Fastest Clear",
+      "scoreLabel": "Clear Time",
+      "format": "duration_ms",
+      "keep": "best",
+      "min": 500,
+      "max": 600000
+    },
+    {
+      "key": "fastest_level_5",
+      "order": "asc",
+      "label": "Stage 5 Fastest Clear",
+      "scoreLabel": "Clear Time",
+      "format": "duration_ms",
+      "keep": "best",
+      "min": 500,
+      "max": 600000
+    },
+    {
+      "key": "fastest_level_6",
+      "order": "asc",
+      "label": "Stage 6 Fastest Clear",
+      "scoreLabel": "Clear Time",
+      "format": "duration_ms",
+      "keep": "best",
+      "min": 500,
+      "max": 600000
+    },
+    {
+      "key": "fastest_level_7",
+      "order": "asc",
+      "label": "Stage 7 Fastest Clear",
+      "scoreLabel": "Clear Time",
+      "format": "duration_ms",
+      "keep": "best",
+      "min": 500,
+      "max": 600000
+    },
+    {
+      "key": "fastest_level_8",
+      "order": "asc",
+      "label": "Stage 8 Fastest Clear",
+      "scoreLabel": "Clear Time",
+      "format": "duration_ms",
+      "keep": "best",
+      "min": 500,
+      "max": 600000
+    },
+    {
+      "key": "fastest_level_9",
+      "order": "asc",
+      "label": "Stage 9 Fastest Clear",
+      "scoreLabel": "Clear Time",
+      "format": "duration_ms",
+      "keep": "best",
+      "min": 500,
+      "max": 600000
+    },
+    {
+      "key": "fastest_level_10",
+      "order": "asc",
+      "label": "Stage 10 Fastest Clear",
+      "scoreLabel": "Clear Time",
+      "format": "duration_ms",
+      "keep": "best",
+      "min": 500,
+      "max": 600000
+    }
+  ],
+  "achievements": [
+    {
+      "id": "stage_1_clear",
+      "title": "First Catch",
+      "description": "Clear Stage 1 and bring home your first fresh fish."
+    },
+    {
+      "id": "stage_5_clear",
+      "title": "Alley Acrobat",
+      "description": "Clear Stage 5 by outsmarting patrolling market vendors."
+    },
+    {
+      "id": "all_stages_clear",
+      "title": "Feast for the Family",
+      "description": "Clear all 10 stages and unlock Hajimi's family reunion."
+    }
+  ]
+}

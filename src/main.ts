@@ -107,7 +107,10 @@ let viewportH = Math.max(1, container.clientHeight);
 const renderQuality = new RenderQuality();
 let currentDpr = 1;
 let isPageHidden = document.hidden;
+let isHostPaused = false;
 let isContextLost = false;
+let rafId = 0;
+let lastTs = performance.now();
 
 let game: CatGoingOutGame | null = null;
 let uiController: GameUiController | null = null;
@@ -196,6 +199,19 @@ game = new CatGoingOutGame(
       const rec = progression.recordLevelCleared(level, runFishEaten, clearTimeMs);
       const latest = progression.getState();
       void leaderboardService.reportBestTimes(latest.levelBestTimesMs, latest.bestTotalClearMs);
+      platformBridge.trackEvent?.('level_cleared', {
+        level,
+        duration_ms: Math.floor(clearTimeMs),
+        score: runFishEaten,
+        result: 'completed',
+      });
+      if (level >= 1) platformBridge.unlockAchievement?.('stage_1_clear');
+      if (level >= 5 || latest.highestLevelCleared >= 5) {
+        platformBridge.unlockAchievement?.('stage_5_clear');
+      }
+      if (level >= 10 || latest.highestLevelCleared >= 10) {
+        platformBridge.unlockAchievement?.('all_stages_clear');
+      }
       return rec;
     },
     onRunFinished: (runFishEaten) => {
@@ -231,6 +247,24 @@ void platformBridge.whenReady().then(() => {
 const unsubPlatformReport = platformBridge.onStateChange((state) => {
   if (state === 'active') syncLeaderboardOnActive();
 });
+const unsubHostMute = platformBridge.onHostMute?.((muted) => {
+  game?.setHostMuted(muted);
+});
+const unsubHostPause = platformBridge.onHostPause?.((paused) => {
+  if (isHostPaused === paused) return;
+  isHostPaused = paused;
+  if (paused) {
+    input.resetInputs();
+    game?.suspendForBackground();
+  } else {
+    lastTs = performance.now();
+    renderQuality.restartWarmup();
+    if (!isPageHidden && !isContextLost) {
+      game?.resumeFromBackground();
+      applyViewSize();
+    }
+  }
+});
 const unsubLocale = subscribeLocale(() => {
   syncMobileActionLabels();
   uiController?.applyLocale();
@@ -253,9 +287,6 @@ window.addEventListener('touchstart', onFirstUserGesture, { capture: true, passi
 window.addEventListener('keydown', onFirstUserGesture, { capture: true, passive: true });
 
 // 页面前后台切换与暂停恢复（避免后台时间跳变与触点残留）
-let rafId = 0;
-let lastTs = performance.now();
-
 const onVisibilityChange = (): void => {
   isPageHidden = document.hidden;
   if (isPageHidden) {
@@ -341,7 +372,7 @@ window.__GAME_PROBE__ = {
 };
 
 function renderLoop(now: number): void {
-  if (isPageHidden || isContextLost) {
+  if (isPageHidden || isHostPaused || isContextLost) {
     lastTs = now;
     rafId = requestAnimationFrame(renderLoop);
     return;
@@ -432,6 +463,8 @@ if (import.meta.hot) {
     delete window.__GAME_PROBE__;
     unsubProgress();
     unsubPlatformReport();
+    unsubHostMute?.();
+    unsubHostPause?.();
     unsubLocale();
     uiController?.dispose();
     game?.dispose();

@@ -168,6 +168,23 @@ export class GameLeaderboardService {
 
     await this.bridge.whenReady();
 
+    if (!this.board.supported) {
+      return {
+        tab,
+        level: safeLevel,
+        boardKey,
+        status: 'local_only',
+        items: [],
+        self: null,
+        selfPlayerId: '',
+        total: 0,
+        message: L(
+          '当前为独立网页版，下方已保存你的本机最快通关纪录',
+          'Standalone web build — your personal best clear times are saved below.',
+        ),
+      };
+    }
+
     if (!this.bridge.isReady()) {
       return {
         tab,

@@ -100,6 +100,10 @@ export interface PlatformBridge {
   getPlayerId(): string;
   getPlayerName(): string;
   onStateChange(listener: (state: PlatformState) => void): () => void;
+  onHostPause?(listener: (paused: boolean) => void): () => void;
+  onHostMute?(listener: (muted: boolean) => void): () => void;
+  trackEvent?(name: string, props?: Record<string, string | number>): void;
+  unlockAchievement?(id: string): void;
   connectPreview(canvas: HTMLCanvasElement, options: PreviewConnectOptions): PreviewBridge;
   createCloudSave(): CloudSaveAdapter;
   createLeaderboard(): LeaderboardAdapter;
