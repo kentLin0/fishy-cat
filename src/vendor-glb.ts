@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import vendorFishUrl from './assets/models/vendor-fish.glb?url';
 import vendorFruitUrl from './assets/models/vendor-fruit.glb?url';
 import vendorVeggieUrl from './assets/models/vendor-veggie.glb?url';
@@ -159,23 +158,15 @@ let broomCache: PreparedBroomTemplate | null = null;
 let broomPromise: Promise<boolean> | null = null;
 
 let sharedLoader: GLTFLoader | null = null;
-let sharedDraco: DRACOLoader | null = null;
 
 function getLoader(): GLTFLoader {
   if (sharedLoader) return sharedLoader;
-  const loader = new GLTFLoader();
-  // Three.js r185 的 DRACOLoader 内置本地 WASM 解码器 URL，Vite 自动离线打包，零外链零警告
-  const draco = new DRACOLoader();
-  loader.setDRACOLoader(draco);
-  sharedDraco = draco;
-  sharedLoader = loader;
-  return loader;
+  sharedLoader = new GLTFLoader();
+  return sharedLoader;
 }
 
-/** 释放空闲中的 Draco Worker（可选清理钩子） */
+/** 释放空闲中的模型加载器引用（可选清理钩子） */
 export function disposeVendorGlbLoader(): void {
-  sharedDraco?.dispose();
-  sharedDraco = null;
   sharedLoader = null;
 }
 

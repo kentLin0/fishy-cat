@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import yuziModelUrl from './assets/models/cat-orange-new.glb?url';
 import {
   createQuadrupedCatAutoRigPrototype,
@@ -48,19 +47,15 @@ export function preloadYuziGlb(maxAnisotropy = 4): Promise<boolean> {
   if (loadPromise) return loadPromise;
 
   const loader = new GLTFLoader();
-  const draco = new DRACOLoader();
-  loader.setDRACOLoader(draco);
 
   loadPromise = loader
     .loadAsync(yuziModelUrl)
     .then((gltf: GLTF) => {
       cachedPrototype = createQuadrupedCatAutoRigPrototype(gltf.scene, maxAnisotropy);
-      draco.dispose();
       return true;
     })
     .catch((err) => {
       console.warn('[YuziGLB] 加载新胖橘猫 GLB 失败，自动回退程序化模型：', err);
-      draco.dispose();
       loadPromise = null;
       return false;
     });
