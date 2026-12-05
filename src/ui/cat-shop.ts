@@ -7,6 +7,7 @@ import {
 } from '../cats';
 import { getLocalizedCatCopy, L } from '../i18n';
 import type { PlayerProgressState, RedeemResult } from '../progression';
+import { hudIconHtml } from './hud-art';
 
 export interface CatShopHandlers {
   onShowcaseChange: (open: boolean, previewCatId: CatId) => void;
@@ -158,6 +159,8 @@ export class CatShopOverlay {
     currentLevel: 1,
     levelBestTimesMs: {},
     bestTotalClearMs: 0,
+    endlessBestFish: 0,
+    endlessBestTimeMs: 0,
     unlockedCats: [DEFAULT_CAT_ID],
     selectedCat: DEFAULT_CAT_ID,
     lastSyncSource: 'none',
@@ -172,7 +175,7 @@ export class CatShopOverlay {
       <div class="shop-topbar" data-role="shop-topbar">
         <button type="button" class="shop-back-btn" data-qa="shop-close" aria-label="返回封面">← 返回</button>
         <div class="shop-wallet-pills" data-role="shop-wallet-pills" aria-label="我的鲜鱼">
-          <span class="wallet-pill wallet-balance" data-role="shop-balance-wrap">🐟 可用 <b data-role="shop-balance">0</b> 条</span>
+          <span class="wallet-pill wallet-balance" data-role="shop-balance-wrap">${hudIconHtml('fish', 'chip-ico')} 可用 <b data-role="shop-balance">0</b> 条</span>
           <span class="wallet-pill wallet-total" data-role="shop-total-wrap">累计 <b data-role="shop-total">0</b> 条</span>
         </div>
         <button type="button" class="shop-spin-btn" data-qa="shop-spin" aria-label="旋转查看猫咪三视图" title="转一转查看正/侧/背面">↻ 转一转</button>
@@ -350,8 +353,8 @@ export class CatShopOverlay {
     const totWrap = this.root.querySelector<HTMLSpanElement>('[data-role="shop-total-wrap"]');
     if (balWrap) {
       balWrap.innerHTML = L(
-        `🐟 可用 <b data-role="shop-balance">${this.progress.fishBalance}</b> 条`,
-        `🐟 Fish <b data-role="shop-balance">${this.progress.fishBalance}</b>`,
+        `${hudIconHtml('fish', 'chip-ico')} 可用 <b data-role="shop-balance">${this.progress.fishBalance}</b> 条`,
+        `${hudIconHtml('fish', 'chip-ico')} Fish <b data-role="shop-balance">${this.progress.fishBalance}</b>`,
       );
     }
     if (totWrap) {
@@ -391,10 +394,10 @@ export class CatShopOverlay {
         badge.textContent = L('已拥有', 'Owned');
         badge.className = 'shop-cat-badge badge-owned';
       } else if (affordable) {
-        badge.textContent = L(`🐟 ${cat.price} 可换`, `🐟 ${cat.price} Ready`);
+        badge.innerHTML = L(`${hudIconHtml('fish', 'chip-ico')} ${cat.price} 可换`, `${hudIconHtml('fish', 'chip-ico')} ${cat.price} Ready`);
         badge.className = 'shop-cat-badge badge-affordable';
       } else {
-        badge.textContent = L(`🐟 ${cat.price} 条`, `🐟 ${cat.price}`);
+        badge.innerHTML = L(`${hudIconHtml('fish', 'chip-ico')} ${cat.price} 条`, `${hudIconHtml('fish', 'chip-ico')} ${cat.price}`);
         badge.className = 'shop-cat-badge badge-locked';
       }
     }

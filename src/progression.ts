@@ -30,6 +30,10 @@ export interface PlayerProgressState {
   levelBestTimesMs: Record<number, number>;
   /** 1～10 关全通关最快总耗时（毫秒，仅当全部 10 关都有纪录时 > 0） */
   bestTotalClearMs: number;
+  /** 无限模式单局历史最多偷鱼条数（用于无限偷鱼榜降序排名） */
+  endlessBestFish: number;
+  /** 无限模式单局历史最长坚持时间（毫秒） */
+  endlessBestTimeMs: number;
   /** 已解锁角色集合（始终包含主角 yuzi） */
   unlockedCats: CatId[];
   /** 当前出战角色 */
@@ -43,6 +47,13 @@ export interface LevelClearRecord {
   prevBestMs: number;
   bestMs: number;
   totalClearMs: number;
+}
+
+export interface EndlessRunRecord {
+  isNewFishRecord: boolean;
+  prevBestFish: number;
+  bestFish: number;
+  bestTimeMs: number;
 }
 
 export interface RedeemResult {
@@ -163,6 +174,8 @@ function buildDefaultState(): PlayerProgressState {
     currentLevel: 1,
     levelBestTimesMs: {},
     bestTotalClearMs: 0,
+    endlessBestFish: 0,
+    endlessBestTimeMs: 0,
     unlockedCats: [DEFAULT_CAT_ID],
     selectedCat: DEFAULT_CAT_ID,
     lastSyncSource: 'none',
@@ -321,6 +334,46 @@ export class PlayerProgression {
     void this.persistToSaveManager(true);
   }
 
+  /** 无限模式局内实时刷新最高偷鱼条数（不等待翻车，确保强退也不丢纪录） */
+  recordEndlessFishProgress(currentRunFish: number): boolean {
+    const runFish = Math.max(0, Math.floor(currentRunFish));
+    if (runFish <= this.state.endlessBestFish) return false;
+    this.state.endlessBestFish = runFish;
+    if (runFish > this.state.bestFish) {
+      this.state.bestFish = runFish;
+    }
+    this.persistLocalCache();
+    this.emit();
+    void this.persistToSaveManager(false);
+    return true;
+  }
+
+  /** 无限模式结算：记录本局偷鱼条数与坚持时长，立刻刷盘并同步云端 */
+  recordEndlessRunFinished(fishEaten: number, elapsedMs: number): EndlessRunRecord {
+    const safeFish = Math.max(0, Math.floor(fishEaten));
+    const safeMs = Math.max(0, Math.round(elapsedMs));
+    const prevBestFish = this.state.endlessBestFish;
+    const isNewFishRecord = safeFish > prevBestFish && safeFish > 0;
+    if (safeFish > this.state.endlessBestFish) {
+      this.state.endlessBestFish = safeFish;
+    }
+    if (safeMs > this.state.endlessBestTimeMs) {
+      this.state.endlessBestTimeMs = safeMs;
+    }
+    if (safeFish > this.state.bestFish) {
+      this.state.bestFish = safeFish;
+    }
+    this.persistLocalCache();
+    this.emit();
+    void this.persistToSaveManager(true);
+    return {
+      isNewFishRecord,
+      prevBestFish,
+      bestFish: this.state.endlessBestFish,
+      bestTimeMs: this.state.endlessBestTimeMs,
+    };
+  }
+
   /** 用当前可用鲜鱼余额兑换商店猫咪，成功后立即设为出战猫并刷盘 */
   redeemCat(catId: CatId): RedeemResult {
     if (!isShopCatId(catId)) {
@@ -374,6 +427,8 @@ export class PlayerProgression {
         const needPushBack =
           merged.totalFishEarned > remote.totalFishEarned ||
           merged.bestFish > remote.bestFish ||
+          merged.endlessBestFish > remote.endlessBestFish ||
+          merged.endlessBestTimeMs > remote.endlessBestTimeMs ||
           merged.highestLevelCleared > remote.highestLevelCleared ||
           merged.unlockedCats.length > remote.unlockedCats.length ||
           merged.fishSpent > remote.fishSpent ||
@@ -388,6 +443,7 @@ export class PlayerProgression {
         this.cloudSyncedOnce = true;
         if (
           this.state.totalFishEarned > 0 ||
+          this.state.endlessBestFish > 0 ||
           this.state.highestLevelCleared > 0 ||
           this.state.unlockedCats.length > 1
         ) {
@@ -415,6 +471,8 @@ export class PlayerProgression {
       total_fish: state.totalFishEarned,
       fish_spent: state.fishSpent,
       best_fish: state.bestFish,
+      endless_best_fish: state.endlessBestFish,
+      endless_best_time_ms: state.endlessBestTimeMs,
       highest_level: state.highestLevelCleared,
       current_level: state.currentLevel,
       level_best_ms: serializeLevelBestTimes(state.levelBestTimesMs),
@@ -441,6 +499,8 @@ export class PlayerProgression {
     const bestFish = hasNewFishFields
       ? safeInt(fields.best_fish, 0)
       : Math.floor(safeInt(fields.best_score, 0) / 10);
+    const endlessBestFish = safeInt(fields.endless_best_fish, 0);
+    const endlessBestTimeMs = safeInt(fields.endless_best_time_ms, 0);
     const highestLevelCleared = Math.min(TOTAL_LEVELS, safeInt(fields.highest_level, 0));
     const currentLevel = clampLevelSelection(
       safeInt(fields.current_level, highestLevelCleared + 1),
@@ -460,19 +520,23 @@ export class PlayerProgression {
       currentLevel,
       levelBestTimesMs,
       bestTotalClearMs,
+      endlessBestFish,
+      endlessBestTimeMs,
       unlockedCats: unlocked,
       selectedCat,
       lastSyncSource: 'cloud',
     };
   }
 
-  /** 安全合并本地与云端两份进度，保证不丢鲜鱼、不丢通关进度与最快纪录、不丢已解锁猫咪 */
+  /** 安全合并本地与云端两份进度，保证不丢鲜鱼、不丢通关进度与最快纪录、不丢无限模式最高纪录与已解锁猫咪 */
   private mergeStates(local: PlayerProgressState, remote: PlayerProgressState): PlayerProgressState {
     const unlocked = Array.from(new Set<CatId>([DEFAULT_CAT_ID, ...local.unlockedCats, ...remote.unlockedCats]));
     const totalFishEarned = Math.max(local.totalFishEarned, remote.totalFishEarned);
     const fishSpent = Math.max(minimumSpentFor(unlocked), local.fishSpent, remote.fishSpent);
     const fishBalance = Math.max(0, totalFishEarned - fishSpent);
     const bestFish = Math.max(local.bestFish, remote.bestFish);
+    const endlessBestFish = Math.max(local.endlessBestFish, remote.endlessBestFish);
+    const endlessBestTimeMs = Math.max(local.endlessBestTimeMs, remote.endlessBestTimeMs);
     const highestLevelCleared = Math.min(
       TOTAL_LEVELS,
       Math.max(local.highestLevelCleared, remote.highestLevelCleared),
@@ -504,6 +568,8 @@ export class PlayerProgression {
       currentLevel,
       levelBestTimesMs,
       bestTotalClearMs,
+      endlessBestFish,
+      endlessBestTimeMs,
       unlockedCats: unlocked,
       selectedCat,
       lastSyncSource: remote.lastSyncSource,
@@ -564,6 +630,8 @@ export class PlayerProgression {
         const totalFishEarned = Math.max(safeInt(parsed.totalFishEarned, 0), rawBalance + fishSpent);
         const fishBalance = Math.max(0, totalFishEarned - fishSpent);
         const bestFish = safeInt(parsed.bestFish, 0);
+        const endlessBestFish = safeInt(parsed.endlessBestFish, 0);
+        const endlessBestTimeMs = safeInt(parsed.endlessBestTimeMs, 0);
         const highestLevelCleared = Math.min(TOTAL_LEVELS, safeInt(parsed.highestLevelCleared, 0));
         const currentLevel = clampLevelSelection(
           safeInt(parsed.currentLevel, highestLevelCleared + 1),
@@ -584,6 +652,8 @@ export class PlayerProgression {
           currentLevel,
           levelBestTimesMs,
           bestTotalClearMs,
+          endlessBestFish,
+          endlessBestTimeMs,
           unlockedCats: unlocked,
           selectedCat,
           lastSyncSource: 'local',
@@ -617,6 +687,8 @@ export class PlayerProgression {
         currentLevel: 1,
         levelBestTimesMs: {},
         bestTotalClearMs: 0,
+        endlessBestFish: 0,
+        endlessBestTimeMs: 0,
         unlockedCats: unlocked,
         selectedCat,
         lastSyncSource: 'local',
@@ -638,6 +710,8 @@ export class PlayerProgression {
           highestLevelCleared: this.state.highestLevelCleared,
           currentLevel: this.state.currentLevel,
           levelBestTimesMs: this.state.levelBestTimesMs,
+          endlessBestFish: this.state.endlessBestFish,
+          endlessBestTimeMs: this.state.endlessBestTimeMs,
           unlockedCats: this.state.unlockedCats,
           selectedCat: this.state.selectedCat,
         }),

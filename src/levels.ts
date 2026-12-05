@@ -314,3 +314,38 @@ export function getLevelConfig(rawLevel: number): LevelConfig {
   const level = Math.max(1, Math.min(TOTAL_LEVELS, Math.floor(Number.isFinite(rawLevel) ? rawLevel : 1)));
   return ALL_LEVELS[level - 1];
 }
+
+/** 无限模式摊位编排：保持充足鱼摊节奏（7/14 鱼摊），混排三类错摊维持高辨识度与爽感 */
+const ENDLESS_STALL_PATTERN: readonly StallKind[] = [
+  'fish', 'fruit', 'fish', 'veggie', 'fish', 'bakery', 'fish',
+  'fruit', 'fish', 'veggie', 'fish', 'bakery', 'fish', 'fruit',
+];
+
+/**
+ * 无限模式基础配置：
+ * - targetFish=0、timeLimitSec=0（无目标上限、不限时，直到翻车或被挤出画面才结算）；
+ * - 起步速度温和（11.8 m/s），随后随游玩时间持续提速，白墙警示障碍与双倍大金鱼全程启用。
+ */
+export const ENDLESS_LEVEL_CONFIG: LevelConfig = {
+  level: 0,
+  name: '无限模式',
+  subtitle: '速度随时间不断攀升，尽可能多偷鲜鱼冲上全服鱼数榜！',
+  featureTag: '越跑越快 · 无限偷鱼',
+  icon: '⚡',
+  targetFish: 0,
+  timeLimitSec: 0,
+  hasStartCountdown: true,
+  isTutorial: false,
+  baseSpeed: 11.8,
+  vendorBaseSpeed: 14.0,
+  stallSpacing: 15.2,
+  patrolCount: 3,
+  patrolSpeedScale: 1.0,
+  doublePatrolLane: true,
+  baitRingScale: 0.96,
+  hasWallObstacles: true,
+  wallObstacleSpacing: 56,
+  hasGoldenFish: true,
+  hasEndingVideo: false,
+  stallPattern: ENDLESS_STALL_PATTERN,
+};

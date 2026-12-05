@@ -102,6 +102,88 @@ export function woodGreenImageButtonHtml(qa: string, labelRole: string, initialT
     </button>`;
 }
 
+export type StallCircleIconKind = 'replay' | 'levels' | 'rank' | 'home' | 'video' | 'back' | 'endless' | 'shop';
+
+/** 软黏土画风粗圆手绘纯图标 SVG（用于大号圆形触控钮，手机拇指一眼秒懂、零文字赘述） */
+export function stallCircleIconSvg(kind: StallCircleIconKind): string {
+  if (kind === 'replay') {
+    return `
+      <svg class="stall-circle-svg" viewBox="0 0 64 64" aria-hidden="true">
+        <path d="M48 31 A16.5 16.5 0 1 1 42.5 18.6" fill="none" stroke="#3c8a4c" stroke-width="7.5" stroke-linecap="round"/>
+        <path d="M46 11 L47.5 23 L35.5 22.5 Z" fill="#3c8a4c" stroke="#3c8a4c" stroke-width="2.5" stroke-linejoin="round"/>
+      </svg>`;
+  }
+  if (kind === 'levels') {
+    return `
+      <svg class="stall-circle-svg" viewBox="0 0 64 64" aria-hidden="true">
+        <rect x="13" y="14" width="16" height="16" rx="4.5" fill="#2c8f76" stroke="#1b5e4d" stroke-width="2.5"/>
+        <rect x="35" y="14" width="16" height="16" rx="4.5" fill="#f0a236" stroke="#9e5a0c" stroke-width="2.5"/>
+        <rect x="13" y="36" width="16" height="16" rx="4.5" fill="#f0a236" stroke="#9e5a0c" stroke-width="2.5"/>
+        <rect x="35" y="36" width="16" height="16" rx="4.5" fill="#3496d8" stroke="#185b8e" stroke-width="2.5"/>
+      </svg>`;
+  }
+  if (kind === 'rank') {
+    return `
+      <svg class="stall-circle-svg" viewBox="0 0 64 64" aria-hidden="true">
+        <path d="M21 15 H43 V27 C43 34.5 38 39.5 32 39.5 C26 39.5 21 34.5 21 27 Z" fill="#f6b93b" stroke="#9c5b0b" stroke-width="3.2" stroke-linejoin="round"/>
+        <path d="M21 19 H14 C14 27 16.5 31 21.5 31" fill="none" stroke="#b56c10" stroke-width="4" stroke-linecap="round"/>
+        <path d="M43 19 H50 C50 27 47.5 31 42.5 31" fill="none" stroke="#b56c10" stroke-width="4" stroke-linecap="round"/>
+        <rect x="28.5" y="39" width="7" height="8" rx="2" fill="#d98c1c" stroke="#9c5b0b" stroke-width="2.5"/>
+        <rect x="20" y="46.5" width="24" height="6.5" rx="3.2" fill="#c77614" stroke="#7d4306" stroke-width="2.6"/>
+        <circle cx="32" cy="25.5" r="3.5" fill="#fff7d6"/>
+      </svg>`;
+  }
+  if (kind === 'home') {
+    return `
+      <svg class="stall-circle-svg" viewBox="0 0 64 64" aria-hidden="true">
+        <path d="M12 31 L32 14 L52 31" fill="none" stroke="#c85f22" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M18 29 V49 C18 51 19.5 52 21.5 52 H42.5 C44.5 52 46 51 46 49 V29 Z" fill="#f3b154" stroke="#8a4b14" stroke-width="3.2" stroke-linejoin="round"/>
+        <rect x="27" y="36" width="10" height="16" rx="4" fill="#8a4b14"/>
+      </svg>`;
+  }
+  if (kind === 'video') {
+    return `
+      <svg class="stall-circle-svg" viewBox="0 0 64 64" aria-hidden="true">
+        <circle cx="32" cy="32" r="20" fill="#f3a638" stroke="#94520c" stroke-width="3.2"/>
+        <path d="M27 22 L44 32 L27 42 Z" fill="#fffaf0" stroke="#94520c" stroke-width="2.8" stroke-linejoin="round"/>
+      </svg>`;
+  }
+  if (kind === 'endless') {
+    return `
+      <svg class="stall-circle-svg" viewBox="0 0 64 64" aria-hidden="true">
+        <path d="M21 24 C14.5 24 11 28 11 32 C11 36 14.5 40 21 40 C27 40 31 32 32 32 C33 32 37 24 43 24 C49.5 24 53 28 53 32 C53 36 49.5 40 43 40 C37 40 33 32 32 32 C31 32 27 24 21 24 Z"
+              fill="none" stroke="#1888d6" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>`;
+  }
+  if (kind === 'back') {
+    return `
+      <svg class="stall-circle-svg" viewBox="0 0 64 64" aria-hidden="true">
+        <path d="M38 16 L20 32 L38 48" fill="none" stroke="#7d4818" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
+        <line x1="23" y1="32" x2="48" y2="32" stroke="#7d4818" stroke-width="7.5" stroke-linecap="round"/>
+      </svg>`;
+  }
+  return `
+    <svg class="stall-circle-svg" viewBox="0 0 64 64" aria-hidden="true">
+      <path d="M18 24 L23 13 L30 21 H34 L41 13 L46 24 C49 28 49 36 46 42 C43 47 38 50 32 50 C26 50 21 47 18 42 C15 36 15 28 18 24 Z" fill="#eb943c" stroke="#854512" stroke-width="3.2" stroke-linejoin="round"/>
+      <circle cx="26" cy="34" r="2.8" fill="#4f290c"/>
+      <circle cx="38" cy="34" r="2.8" fill="#4f290c"/>
+      <path d="M29 40 Q32 43 35 40" fill="none" stroke="#4f290c" stroke-width="2.6" stroke-linecap="round"/>
+    </svg>`;
+}
+
+/** 手机大拇指友好的超大纯图标木质圆钮（零文字，附完整 aria-label / title 辅助提示） */
+export function stallIconCircleButtonHtml(
+  qa: string,
+  kind: StallCircleIconKind,
+  ariaLabel: string,
+  extraClass = '',
+  disabledHidden = false,
+): string {
+  const cls = `stall-icon-circle-btn kind-${kind}${extraClass ? ` ${extraClass}` : ''}${disabledHidden ? ' hidden' : ''}`;
+  const extraAttrs = disabledHidden ? ' aria-hidden="true" disabled' : '';
+  return `<button type="button" class="${cls}" data-qa="${qa}" aria-label="${ariaLabel}" title="${ariaLabel}"${extraAttrs}>${stallCircleIconSvg(kind)}</button>`;
+}
+
 /** 第 10 关终章暖金波浪遮阳棚（给 16:9 温情结局视频木框使用） */
 export function stallAwningSvg(theme: StallModalTheme): string {
   const cMain = theme === 'gameover' ? '#43a98d' : theme === 'clear' ? '#4ca864' : '#e4962e';

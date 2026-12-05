@@ -1,0 +1,848 @@
+/* ═════════════════════════════════════════════════════════════════════════════
+ *  柚子集市 · 全套 HUD 卡片、四步引导、下关解锁、倒计时与全站 3D 立体图标样式
+ *  严格对齐「柚子集市-HUD卡片设计与切图」视觉规范与九宫格切图
+ * ═════════════════════════════════════════════════════════════════════════════ */
+
+/* ── 1. 全站通用 3D 软黏土手绘图标基础规则 ── */
+.hud-art-ico,
+.hud-art-arrow {
+  display: inline-block;
+  object-fit: contain;
+  vertical-align: middle;
+  flex: none;
+  pointer-events: none;
+  user-select: none;
+}
+
+.chip-ico {
+  height: 1.24em;
+  width: auto;
+  vertical-align: -0.2em;
+  filter: drop-shadow(0 1px 2px rgba(72, 42, 16, 0.22));
+}
+
+.mode3d-chip,
+.lv3d-chip,
+.wallet-pill,
+.shop-cat-badge,
+.ending-stats-row > span,
+.finale-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.ending-art-ico {
+  height: 36px;
+  width: auto;
+  filter: drop-shadow(0 2px 4px rgba(64, 34, 12, 0.24));
+}
+
+.rec-ico {
+  height: 20px;
+  width: auto;
+  margin-right: 3px;
+}
+
+.stall-art-record {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+/* 结算（过关/翻车）四块挂牌大号立体图标 */
+.stall-art-plaque .plaque-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.plaque-art-ico {
+  height: 44px;
+  width: auto;
+  max-width: 58px;
+  filter: drop-shadow(0 3px 4px rgba(82, 46, 16, 0.22));
+}
+
+.plaque-art-ico-basket {
+  height: 48px;
+  max-width: 60px;
+}
+
+.stall-subtitle-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.reason-ico {
+  height: 28px;
+  width: auto;
+  filter: drop-shadow(0 2px 3px rgba(68, 36, 14, 0.2));
+}
+
+/* ── 2. 暖木雕框奶油底板九宫格（01 行程统计 / 02 商贩追击 / 04-07 四步引导共用） ── */
+.cat-hud .hud-card {
+  position: absolute;
+  border: 18px solid transparent;
+  border-image-source: url('../assets/ui/hud/frames/card-rect.png');
+  border-image-slice: 34 36 34 36 fill;
+  border-image-width: 24px 26px 24px 26px;
+  border-image-repeat: stretch;
+  border-radius: 24px;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  filter: drop-shadow(0 8px 16px rgba(56, 34, 14, 0.24));
+  color: #523722;
+}
+
+/* ── 3. 左上「01 行程统计」卡片 ── */
+.cat-hud .hud-stats {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  padding: 2px 8px 0;
+  min-width: 452px;
+  max-width: 512px;
+}
+
+.hud-stats-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 2px 4px 6px;
+}
+
+.hud-stat-fish {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1.18;
+  min-width: 0;
+}
+
+.hud-fish-icon-wrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.hud-ico-fish-lg {
+  width: 72px;
+  height: auto;
+  filter: drop-shadow(0 3px 4px rgba(62, 40, 18, 0.22));
+}
+
+.hud-fish-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  min-width: 0;
+}
+
+.hud-col-title {
+  font-size: 18px;
+  font-weight: 800;
+  color: #6f5133;
+  line-height: 1.1;
+  letter-spacing: 0.4px;
+  white-space: nowrap;
+}
+
+.cat-hud .fish-stat-value {
+  font-family: 'Fredoka', 'ZCOOL KuaiLe', system-ui, sans-serif;
+  font-size: 46px;
+  font-weight: 700;
+  color: #a54d25;
+  line-height: 0.96;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-shadow: 0 1px 0 rgba(255, 250, 236, 0.9);
+}
+
+.hud-v-divider {
+  width: 1.5px;
+  height: 54px;
+  background: rgba(176, 142, 102, 0.42);
+  border-radius: 2px;
+  flex: none;
+}
+
+.hud-stat-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 4px;
+  flex: 0.92;
+  min-width: 0;
+}
+
+.hud-col-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.hud-ico-sm {
+  height: 23px;
+  width: auto;
+}
+
+.cat-hud .hud-stat-col .mini-val {
+  font-family: 'Fredoka', system-ui, sans-serif;
+  font-size: 33px;
+  font-weight: 700;
+  color: #244f50;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hud-unit {
+  font-size: 0.66em;
+  font-weight: 700;
+  margin-left: 1px;
+  opacity: 0.92;
+}
+
+.hud-h-divider {
+  height: 1.5px;
+  background: rgba(176, 142, 102, 0.36);
+  margin: 4px 2px 9px;
+}
+
+.hud-stats-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 2px 2px;
+}
+
+.cat-hud .hud-level-pill,
+.cat-hud .endless-hud-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 2px 14px;
+  border: 6px solid transparent;
+  border-image-source: url('../assets/ui/hud/parts/pill-mint.png');
+  border-image-slice: 10 22 10 22 fill;
+  border-image-width: 8px 16px 8px 16px;
+  border-image-repeat: stretch;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+  font-family: 'Fredoka', 'ZCOOL KuaiLe', system-ui, sans-serif;
+  font-size: 21px;
+  font-weight: 700;
+  color: #245c58;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.cat-hud .hud-level-pill.is-endless {
+  flex: 0.95;
+  color: #24645e;
+  font-size: 23px;
+}
+
+.cat-hud .fish-goal-dots.is-endless-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 2.1;
+  margin: 0;
+}
+
+.cat-hud .fish-goal-dots.is-endless-meta .endless-hud-chip {
+  flex: 1;
+}
+
+.cat-hud .endless-hud-chip.is-gold {
+  border-image-source: url('../assets/ui/hud/parts/pill-gold.png');
+  color: #805c27;
+}
+
+.cat-hud .endless-hud-chip.is-new {
+  color: #a54d25;
+  animation: hud-chip-glow 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes hud-chip-glow {
+  from { filter: brightness(1); }
+  to { filter: brightness(1.1); }
+}
+
+.pill-ico {
+  height: 21px;
+  width: auto;
+}
+
+/* 闯关模式鲜鱼收集点槽 */
+.cat-hud .fish-goal-dots.is-icons {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  justify-content: flex-end;
+  margin: 0;
+}
+
+.cat-hud .fish-dot {
+  display: inline-flex;
+  align-items: center;
+  opacity: 0.28;
+  filter: grayscale(0.55);
+  transform: scale(0.92);
+  transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 180ms ease, filter 180ms ease;
+}
+
+.cat-hud .fish-dot.is-filled {
+  opacity: 1;
+  filter: none;
+  transform: scale(1.06);
+}
+
+.fish-dot-ico {
+  height: 22px;
+  width: auto;
+}
+
+.cat-hud .fish-goal-dots.is-bar {
+  flex: 1;
+  margin: 0;
+}
+
+.cat-hud .fish-goal-bar {
+  height: 14px;
+  border-radius: 999px;
+  background: url('../assets/ui/hud/parts/bar-track.png') center / 100% 100% no-repeat;
+  overflow: hidden;
+}
+
+.cat-hud .fish-goal-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: url('../assets/ui/hud/parts/bar-escape.png') left center / 100% 100% no-repeat;
+  transition: width 220ms ease;
+}
+
+/* ── 4. 顶部中央「03 速度倍率 / 09 关卡倒计时」木框胶囊 ── */
+.cat-hud .hud-timer-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-width: 216px;
+  height: 76px;
+  padding: 0 28px;
+  border: 14px solid transparent;
+  border-image-source: url('../assets/ui/hud/frames/card-capsule.png');
+  border-image-slice: 24 52 24 52 fill;
+  border-image-width: 18px 38px 18px 38px;
+  border-image-repeat: stretch;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  filter: drop-shadow(0 8px 14px rgba(56, 34, 14, 0.25));
+}
+
+.hud-timer-icon-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.hud-ico-timer {
+  height: 40px;
+  width: auto;
+  filter: drop-shadow(0 2px 3px rgba(58, 34, 12, 0.2));
+}
+
+.hud-timer-urgent-rays {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 56px;
+  height: 46px;
+  transform: translate(-50%, -56%);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.cat-hud .hud-timer-pill.is-urgent .hud-timer-urgent-rays {
+  opacity: 1;
+  animation: hud-urgent-pulse 0.65s ease-in-out infinite alternate;
+}
+
+@keyframes hud-urgent-pulse {
+  from { transform: translate(-50%, -56%) scale(0.94); opacity: 0.68; }
+  to { transform: translate(-50%, -56%) scale(1.08); opacity: 1; }
+}
+
+.cat-hud .hud-timer-val {
+  font-family: 'Fredoka', system-ui, sans-serif;
+  font-size: 40px;
+  font-weight: 700;
+  color: #245753;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.5px;
+  text-shadow: 0 1px 0 rgba(255, 251, 238, 0.9);
+}
+
+.hud-timer-unit {
+  font-size: 0.8em;
+  margin-left: 1px;
+}
+
+.cat-hud .hud-timer-pill.is-endless-speed .hud-timer-val {
+  color: #245c58;
+}
+
+.cat-hud .hud-timer-pill.is-endless-speed.is-fast {
+  filter: drop-shadow(0 8px 18px rgba(214, 118, 28, 0.38));
+}
+
+.cat-hud .hud-timer-pill.is-urgent .hud-timer-val {
+  color: #aa4029;
+}
+
+/* ── 5. 右上「02 商贩追击」卡片 ── */
+.cat-hud .hud-aggro {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 2px 8px 2px;
+  min-width: 378px;
+  max-width: 420px;
+}
+
+.cat-hud .hud-aggro .aggro-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.aggro-head-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.hud-ico-md {
+  height: 30px;
+  width: auto;
+}
+
+.hud-aggro-title,
+.hud-escape-title {
+  font-size: 24px;
+  font-weight: 900;
+  color: #523722;
+  letter-spacing: 0.4px;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.hud-escape-title {
+  font-size: 22px;
+}
+
+.cat-hud .hud-aggro .aggro-num {
+  font-family: 'Fredoka', system-ui, sans-serif;
+  font-size: 35px;
+  font-weight: 700;
+  color: #b04b2f;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.hud-pct-unit {
+  font-size: 0.72em;
+  margin-left: 1px;
+}
+
+.cat-hud .hud-aggro .bar-track {
+  position: relative;
+  width: 100%;
+  height: 14px;
+  border-radius: 999px;
+  background: url('../assets/ui/hud/parts/bar-track.png') center / 100% 100% no-repeat;
+  box-shadow: none;
+  border: none;
+  overflow: hidden;
+}
+
+.cat-hud .hud-aggro .bar-fill.hate-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: url('../assets/ui/hud/parts/bar-heat.png') left center / 100% 100% no-repeat;
+  box-shadow: none;
+}
+
+.cat-hud .hud-aggro .bar-fill.escape-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: url('../assets/ui/hud/parts/bar-escape.png') left center / 100% 100% no-repeat;
+  box-shadow: none;
+}
+
+/* 叼鱼上墙暖米内凹提示槽 */
+.cat-hud .carry-pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 7px 14px;
+  margin: 2px 0 0;
+  border-radius: 15px;
+  background: rgba(242, 224, 189, 0.72);
+  border: 1.5px solid rgba(196, 160, 114, 0.56);
+  box-shadow: inset 0 2px 4px rgba(132, 92, 46, 0.12);
+  color: #5c3f24;
+  font-size: 20px;
+  font-weight: 800;
+}
+
+.cat-hud .carry-pill.is-golden {
+  background: rgba(255, 238, 182, 0.88);
+  border-color: rgba(214, 152, 46, 0.78);
+  color: #8a4b12;
+}
+
+.carry-ico {
+  height: 26px;
+  width: auto;
+}
+
+.carry-arrow {
+  height: 20px;
+  width: auto;
+}
+
+.carry-txt {
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.hud-dashed-divider {
+  border-top: 2px dashed rgba(176, 142, 102, 0.48);
+  margin: 2px 0 8px;
+}
+
+.cat-hud .chase-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 2px;
+  padding: 0;
+  border: none;
+  background: transparent;
+}
+
+.cat-hud .chase-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: 'Fredoka', system-ui, sans-serif;
+  font-weight: 700;
+  color: #b04b2f;
+}
+
+.chase-ico {
+  height: 28px;
+  width: auto;
+}
+
+.chase-arrow {
+  height: 15px;
+  width: auto;
+  margin: 0 2px;
+}
+
+.chase-count {
+  font-size: 20px;
+  font-weight: 800;
+  color: #b04b2f;
+}
+
+/* ── 6. 第一关「04-07 新手四步引导」暖木框卡片 ── */
+.live-guide-layer .guide-banner.guide-banner-iconic {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-width: 336px;
+  padding: 2px 14px 4px;
+  border: 18px solid transparent;
+  border-image-source: url('../assets/ui/hud/frames/card-rect.png');
+  border-image-slice: 34 36 34 36 fill;
+  border-image-width: 22px 24px 22px 24px;
+  border-image-repeat: stretch;
+  border-radius: 22px;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  filter: drop-shadow(0 10px 18px rgba(56, 34, 14, 0.28));
+}
+
+.live-guide-layer .guide-dots {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.guide-dot-svg {
+  height: 15px;
+  width: auto;
+  display: block;
+}
+
+.live-guide-layer .guide-icon-cue {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  min-height: 54px;
+}
+
+.gc-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gc-ico-cat { height: 56px; width: auto; }
+.gc-ico-fish { height: 38px; width: auto; }
+.gc-ico-broom { height: 48px; width: auto; }
+.gc-ico-anger { height: 32px; width: auto; }
+.gc-ico-wall { height: 42px; width: auto; }
+.gc-ico-bolt { height: 44px; width: auto; }
+
+.gc-key-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 44px;
+  padding: 0 14px;
+  border: 6px solid transparent;
+  border-image-slice: 10 22 10 22 fill;
+  border-image-width: 8px 16px 8px 16px;
+  border-image-repeat: stretch;
+  border-radius: 999px;
+  background: transparent;
+}
+
+.gc-key-pill.is-gold {
+  border-image-source: url('../assets/ui/hud/parts/pill-gold.png');
+}
+
+.gc-key-pill.is-mint {
+  border-image-source: url('../assets/ui/hud/parts/pill-mint.png');
+}
+
+.gc-key-pill.is-up {
+  min-width: 56px;
+  padding: 0 12px;
+}
+
+.gc-key-pill.is-swap {
+  gap: 10px;
+  padding: 0 16px;
+}
+
+.gc-up-arrow {
+  height: 28px;
+  width: auto;
+}
+
+.guide-sym-chevron {
+  height: 24px;
+  width: auto;
+  display: block;
+}
+
+.guide-sym-chevron.is-hot {
+  transform: scale(1.12);
+}
+
+.guide-sym-swap {
+  height: 24px;
+  width: auto;
+  display: block;
+}
+
+/* PC 引导键帽副标图标 */
+.guide-pc-keycap .keycap-sub {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.keycap-chev { height: 18px; width: auto; }
+.keycap-arrow { height: 18px; width: auto; }
+.keycap-ico { height: 22px; width: auto; }
+
+/* ── 7. 结算过关底部「08 下关解锁」暖木框胶囊 ── */
+.stall-external-dock .stall-next-ribbon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: nowrap;
+  gap: 12px;
+  min-height: 64px;
+  padding: 0 22px;
+  margin-top: 0;
+  border: 12px solid transparent;
+  border-image-source: url('../assets/ui/hud/frames/card-capsule.png');
+  border-image-slice: 24 52 24 52 fill;
+  border-image-width: 14px 32px 14px 32px;
+  border-image-repeat: stretch;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  filter: drop-shadow(0 6px 14px rgba(52, 32, 12, 0.24));
+}
+
+.snr-unlocked-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 12px;
+  border: 6px solid transparent;
+  border-image-source: url('../assets/ui/hud/parts/pill-mint.png');
+  border-image-slice: 10 22 10 22 fill;
+  border-image-width: 7px 14px 7px 14px;
+  border-image-repeat: stretch;
+  border-radius: 999px;
+  color: #245e58;
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.hud-unlock-spark {
+  width: 20px;
+  height: 19px;
+  flex: none;
+}
+
+.snr-lv {
+  font-family: 'Fredoka', system-ui, sans-serif;
+  font-size: 31px;
+  font-weight: 700;
+  color: #245753;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.snr-sep {
+  width: 1.5px;
+  height: 24px;
+  background: rgba(176, 142, 102, 0.5);
+  border-radius: 2px;
+  flex: none;
+}
+
+.snr-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: 'Fredoka', system-ui, sans-serif;
+  font-size: 23px;
+  font-weight: 700;
+  color: #2c524c;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.snr-ico {
+  height: 25px;
+  width: auto;
+}
+
+/* ── 8. 开局 3-2-1 目标条、末十秒图标、底部操作条、墙头连击标 ── */
+.start-countdown-goal {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.cd-ico { height: 28px; width: auto; }
+.cd-arrow { height: 22px; width: auto; }
+.cd-sep { opacity: 0.55; margin: 0 2px; }
+
+.final-ten-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.ft-ico { height: 34px; width: auto; }
+
+.hint-ico-pair {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-style: normal;
+  vertical-align: middle;
+}
+
+.hint-arrow { height: 18px; width: auto; }
+.hint-ico { height: 22px; width: auto; }
+
+.wall-combo-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.combo-ico { height: 22px; width: auto; }
+
+/* ── 9. 竖屏与移动端精调适配 ── */
+#ui-stage[data-orientation='portrait'] .cat-hud .hud-stats {
+  min-width: 0;
+  max-width: 560px;
+}
+
+#ui-stage[data-orientation='portrait'] .cat-hud .hud-aggro {
+  min-width: 340px;
+  max-width: 440px;
+}
+
+#ui-stage[data-orientation='portrait'] .hud-ico-fish-lg {
+  width: 58px;
+}
+
+#ui-stage[data-orientation='portrait'] .cat-hud .fish-stat-value {
+  font-size: 40px;
+}
+
+#ui-stage[data-orientation='portrait'] .cat-hud .hud-stat-col .mini-val {
+  font-size: 28px;
+}

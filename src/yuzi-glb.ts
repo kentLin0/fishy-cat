@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
-import yuziModelUrl from './assets/models/yuzi.glb?url';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import yuziModelUrl from './assets/models/cat-orange-new.glb?url';
+import {
+  createQuadrupedCatAutoRigPrototype,
+  instantiateQuadrupedCatAutoRig,
+  type QuadrupedCatAutoRigPrototype,
+} from './auto-rig';
 import { getCatDefinition } from './cats';
 import {
   GeometryTracker,
@@ -23,11 +28,6 @@ const LIGHTNING_GLOW_BLUE = new THREE.Color('#d2f4ff');
 const LIGHTNING_EMISSIVE_WHITE = new THREE.Color('#ffffff');
 const WHITE_COLOR = new THREE.Color('#ffffff');
 
-interface CachedYuziGltf {
-  scene: THREE.Group;
-  animations: THREE.AnimationClip[];
-}
-
 interface GlbLightningMatEntry {
   mat: THREE.MeshStandardMaterial;
   baseColor: THREE.Color;
@@ -36,39 +36,31 @@ interface GlbLightningMatEntry {
   emissiveScale: number;
 }
 
-let cachedTemplate: CachedYuziGltf | null = null;
+let cachedPrototype: QuadrupedCatAutoRigPrototype | null = null;
 let loadPromise: Promise<boolean> | null = null;
 
 /**
- * 预加载 01-柚子 Blender 立体五官 GLB 模型（全生命周期只加载并缓存一次；失败自动降级程序化模型，绝不阻塞启动）。
+ * 预加载高保真胖橘猫 GLB 并完成一次性 9 骨 GPU 自动蒙皮烘焙
+ * （全生命周期只解码缓存一次；加载失败则优雅回退程序化橘猫，绝不阻塞启动）。
  */
 export function preloadYuziGlb(maxAnisotropy = 4): Promise<boolean> {
-  if (cachedTemplate) return Promise.resolve(true);
+  if (cachedPrototype) return Promise.resolve(true);
   if (loadPromise) return loadPromise;
 
   const loader = new GLTFLoader();
+  const draco = new DRACOLoader();
+  loader.setDRACOLoader(draco);
+
   loadPromise = loader
     .loadAsync(yuziModelUrl)
     .then((gltf: GLTF) => {
-      const aniso = Math.max(1, Math.min(8, maxAnisotropy));
-      gltf.scene.traverse((obj) => {
-        if (!(obj instanceof THREE.Mesh)) return;
-        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-        for (const m of mats) {
-          if (m instanceof THREE.MeshStandardMaterial) {
-            if (m.map) m.map.anisotropy = aniso;
-            if (m.roughnessMap) m.roughnessMap.anisotropy = aniso;
-          }
-        }
-      });
-      cachedTemplate = {
-        scene: gltf.scene,
-        animations: gltf.animations ?? [],
-      };
+      cachedPrototype = createQuadrupedCatAutoRigPrototype(gltf.scene, maxAnisotropy);
+      draco.dispose();
       return true;
     })
     .catch((err) => {
-      console.warn('[YuziGLB] 加载主角橘猫 GLB 失败，自动回退程序化模型：', err);
+      console.warn('[YuziGLB] 加载新胖橘猫 GLB 失败，自动回退程序化模型：', err);
+      draco.dispose();
       loadPromise = null;
       return false;
     });
@@ -77,32 +69,33 @@ export function preloadYuziGlb(maxAnisotropy = 4): Promise<boolean> {
 }
 
 export function isYuziGlbReady(): boolean {
-  return cachedTemplate !== null;
+  return cachedPrototype !== null;
 }
 
 const YUZI_GLB_POSE: CatPoseMetrics = {
-  spineRestZ: [0.04],
-  spineRestY: [0.49],
-  headRestY: 0.86,
-  headRestZ: -0.44,
-  tailRestY: 0.56,
-  tailRestZ: 0.45,
+  spineRestZ: [0.0],
+  spineRestY: [0.46],
+  headRestY: 0.80,
+  headRestZ: -0.34,
+  tailRestY: 0.50,
+  tailRestZ: 0.44,
   legY: 0.34,
   frontLegZ: -0.28,
-  backLegZ: 0.36,
-  legX: 0.175,
-  stunOffsetY: 0.58,
+  backLegZ: 0.27,
+  legX: 0.155,
+  stunOffsetY: 0.62,
 };
 
 /**
- * 基于缓存的 `01-柚子-立体五官/柚子.glb` 克隆一个独立的 `CatRig` 实例：
- * - 完整保留立体五官、毛发 PBR 贴图、琥珀虹膜、角膜清漆高光与四爪粉肉垫；
- * - 驱动内置 `Idle` / `Trot` / `TailDown` 骨骼动画，并叠加世界空间抬头/回眸/吃鱼点头/耳朵后压；
- * - 嘴叼鲜鱼直接挂在内置 `MouthSocket` 骨骼上，随奔跑与啃鱼精准联动；
- * - 上白墙防盗网时各向同性收拢躯干与四肢/尾巴，保留真实立体猫头无缝衔接连续蛇身与「白色闪电」特效。
+ * 基于缓存的 9 骨自动蒙皮胖橘猫构建独立 `CatRig`：
+ * - 四肢真实奔跑迈步 + 空中前伸后蹬跃起姿态 + 脊柱弹性拱背；
+ * - 双节尾巴自然 S 形摇摆（待机悠闲晃尾、冲刺后扬平衡、眩晕/被抓夹尾微抖）；
+ * - 独立头部转动（偷鱼回眸、看摊歪头、吃鱼/喵叫可爱仰头咀嚼挤压）；
+ * - 嘴叼鲜鱼直接挂在 `Head` 骨骼嘴角位置精准随动；
+ * - 上白墙防盗网时各向同性收拢躯干/四肢/尾巴，保留圆滚滚大猫头无缝衔接白色闪电连续蛇身。
  */
 export function createYuziGlbCatRig(mats: MaterialLibrary): CatRig | null {
-  if (!cachedTemplate) return null;
+  if (!cachedPrototype) return null;
 
   const def = getCatDefinition('yuzi');
   const pal = def.palette;
@@ -116,110 +109,56 @@ export function createYuziGlbCatRig(mats: MaterialLibrary): CatRig | null {
 
   // ── 1. 柔焦脚底接触阴影 ──
   const shadowDisc = createContactShadowMesh(mats, geo, 1.38, 1.72);
-  shadowDisc.position.set(0, 0.025, 0.04);
+  shadowDisc.position.set(0, 0.025, 0.02);
   root.add(shadowDisc);
 
-  // ── 2. 上墙防盗网连续蛇身（与程序化橘猫共用同款虎斑蛇身与变白通道） ──
+  // ── 2. 上墙防盗网连续蛇身（与虎斑/白色闪电充能无缝联动） ──
   const snakeBody = new SnakeBody(geo);
   bodyGroup.add(snakeBody.mesh);
 
-  // ── 3. 独立克隆 GLB 骨骼场景与实例材质 ──
-  const clonedScene = SkeletonUtils.clone(cachedTemplate.scene) as THREE.Group;
-  const glbWrapper = new THREE.Group();
-  glbWrapper.add(clonedScene);
-  bodyGroup.add(glbWrapper);
+  // ── 3. 实例化 9 骨 GPU 蒙皮胖橘猫 ──
+  const rigged = instantiateQuadrupedCatAutoRig(cachedPrototype, true);
+  clonedMaterials.push(...rigged.clonedMaterials);
 
-  clonedScene.traverse((obj) => {
-    if (!(obj instanceof THREE.Mesh)) return;
-    // 骨骼网格动画与蛇形缩放时避免静姿包围球误裁切
-    obj.frustumCulled = false;
-
-    const name = obj.name || '';
-    const isCoat = name.includes('Coat');
-    const isCornea = name.includes('EyeCornea');
-    const isLid = name.includes('LidUpper') || name.includes('LidLower');
-    const isCatchlight = name.includes('Catchlight');
-    const isPupil = name.includes('EyePupil');
-    const isIris = name.includes('EyeIris');
-    const isGlobe = name.includes('EyeGlobe');
-    const isWhisker = name.includes('Whisker');
-
-    obj.castShadow = isCoat;
-    obj.receiveShadow = !isCornea && !isLid && !isCatchlight && !isWhisker;
-
-    if (isCornea) obj.renderOrder = 2;
-    else if (isLid) obj.renderOrder = 3;
-    else if (isCatchlight) obj.renderOrder = 4;
-
-    const cloneMat = (src: THREE.Material): THREE.Material => {
-      const m = src.clone();
-      clonedMaterials.push(m);
-      if (isCornea || isLid) {
-        m.depthWrite = false;
-      }
-      if (m instanceof THREE.MeshStandardMaterial) {
-        // 瞳孔、角膜、高光点与眼珠虹膜保持原汁原味不漂白；毛发、眼睑、鼻嘴胡须随白色闪电充能泛电光白
-        if (!isCornea && !isCatchlight && !isPupil && !isIris && !isGlobe) {
-          lightningMats.push({
-            mat: m,
-            baseColor: m.color.clone(),
-            baseEmissive: m.emissive.clone(),
-            baseEmissiveIntensity: m.emissiveIntensity,
-            emissiveScale: isCoat || isLid ? 1.0 : 0.65,
-          });
-        }
-      }
-      return m;
-    };
-
-    if (Array.isArray(obj.material)) {
-      obj.material = obj.material.map(cloneMat);
-    } else if (obj.material) {
-      obj.material = cloneMat(obj.material);
+  for (const m of rigged.clonedMaterials) {
+    if (m instanceof THREE.MeshStandardMaterial) {
+      lightningMats.push({
+        mat: m,
+        baseColor: m.color.clone(),
+        baseEmissive: m.emissive.clone(),
+        baseEmissiveIntensity: m.emissiveIntensity,
+        emissiveScale: 1.0,
+      });
     }
-  });
-
-  // ── 4. 关键骨骼节点查找（同时兼容原始点号名与 Three.js GLTFLoader 去点号规范化名） ──
-  const findBone = (name: string): THREE.Object3D | null =>
-    clonedScene.getObjectByName(name) ??
-    clonedScene.getObjectByName(THREE.PropertyBinding.sanitizeNodeName(name)) ??
-    null;
-  const pelvisBone = findBone('Pelvis');
-  const headBone = findBone('Head');
-  const earLBone = findBone('Ear.L');
-  const earRBone = findBone('Ear.R');
-  const mouthSocketBone = findBone('MouthSocket');
-  const legRootBones = [
-    findBone('ForeUpper.L'),
-    findBone('ForeUpper.R'),
-    findBone('HindUpper.L'),
-    findBone('HindUpper.R'),
-  ].filter((b): b is THREE.Object3D => b !== null);
-  const tailRootBone = findBone('Tail1');
-  const pelvisRestPos = pelvisBone ? pelvisBone.position.clone() : new THREE.Vector3();
-
-  // ── 5. 嘴叼金色大鱼直接挂在内置 MouthSocket 骨骼上 ──
-  const mouthAnchor = new THREE.Group();
-  if (mouthSocketBone) {
-    // MouthSocket 绑定朝向：本地 +Y 朝世界 -Z，本地 +Z 朝世界 +Y；绕 X 旋 +90° 对齐世界 (+X,+Y,+Z)
-    mouthAnchor.rotation.x = Math.PI / 2;
-    mouthSocketBone.add(mouthAnchor);
-  } else {
-    mouthAnchor.position.set(0, 0.74, -0.72);
-    glbWrapper.add(mouthAnchor);
   }
 
+  const glbWrapper = new THREE.Group();
+  glbWrapper.add(rigged.group);
+  bodyGroup.add(glbWrapper);
+
+  const { pelvis, spine, head, tailBase, tailTip, fl, fr, bl, br } = rigged.bones;
+  const legBones = [fl, fr, bl, br];
+
+  // ── 4. 嘴叼金色/蓝色鲜鱼直接挂在 Head 骨骼嘴角正前方 ──
+  const mouthAnchor = new THREE.Group();
+  mouthAnchor.position.copy(rigged.mouthLocal);
+  head.add(mouthAnchor);
+
   const mouthFish = createFishMesh(mats, geo, true);
-  mouthFish.scale.setScalar(1.26);
+  mouthFish.scale.setScalar(1.22);
   mouthFish.rotation.y = Math.PI / 2;
-  mouthFish.position.set(0, -0.02, -0.05);
+  mouthFish.position.set(0, -0.02, -0.04);
   mouthFish.visible = false;
   enableShadows(mouthFish, true, true);
   mouthAnchor.add(mouthFish);
 
-  // ── 6. 眩晕金星环、闪电光轨尾迹与 3D 锯齿电弧 ──
+  // ── 5. 眩晕金星环、闪电光轨尾迹与 3D 锯齿电弧 ──
   const stunGroup = new THREE.Group();
-  stunGroup.position.set(0, YUZI_GLB_POSE.headRestY + YUZI_GLB_POSE.stunOffsetY, YUZI_GLB_POSE.headRestZ + 0.04);
+  stunGroup.position.set(
+    0,
+    YUZI_GLB_POSE.headRestY + YUZI_GLB_POSE.stunOffsetY,
+    YUZI_GLB_POSE.headRestZ + 0.04,
+  );
   stunGroup.visible = false;
   const starGeo = geo.track(new THREE.OctahedronGeometry(0.13, 0));
   for (let i = 0; i < 3; i++) {
@@ -291,180 +230,144 @@ export function createYuziGlbCatRig(mats: MaterialLibrary): CatRig | null {
   enableShadows(boostTrail, false, false);
   enableShadows(lightningGroup, false, false);
 
-  // ── 7. 内置骨骼动画混合器（Idle / Trot / TailDown） ──
-  const mixer = new THREE.AnimationMixer(clonedScene);
-  const clipByName = (name: string): THREE.AnimationClip | undefined =>
-    cachedTemplate?.animations.find((c) => c.name === name);
+  // ── 6. 9 骨实时程序化骨骼动画控制器 ──
+  let runPhase = 0;
+  let idlePhase = 0;
+  let runBlend = 0;
+  let mouthOpenLevel = 0;
 
-  const idleClip = clipByName('Idle') ?? cachedTemplate.animations[0];
-  const trotClip = clipByName('Trot') ?? idleClip;
-  const tailDownClip = clipByName('TailDown') ?? idleClip;
-
-  const idleAction = idleClip ? mixer.clipAction(idleClip) : null;
-  const trotAction = trotClip ? mixer.clipAction(trotClip) : null;
-  const tailDownAction = tailDownClip ? mixer.clipAction(tailDownClip) : null;
-
-  let wIdle = 1;
-  let wTrot = 0;
-  let wTailDown = 0;
-
-  if (idleAction) {
-    idleAction.setEffectiveWeight(1);
-    idleAction.play();
-  }
-  if (trotAction && trotAction !== idleAction) {
-    trotAction.setEffectiveWeight(0);
-    trotAction.play();
-  }
-  if (tailDownAction && tailDownAction !== idleAction && tailDownAction !== trotAction) {
-    tailDownAction.setEffectiveWeight(0);
-    tailDownAction.play();
-  }
-  mixer.update(0);
-
-  // 预分配四元数/欧拉缓存（零每帧 GC）
-  const tmpEuler = new THREE.Euler(0, 0, 0, 'YXZ');
-  const tmpWorldDeltaQ = new THREE.Quaternion();
-  const tmpRelQ = new THREE.Quaternion();
-  const tmpInvRelQ = new THREE.Quaternion();
-  const tmpLocalDeltaQ = new THREE.Quaternion();
-
-  // 记录叠加前骨骼本地四元数，确保每帧 mixer.update 前干净复原，绝不跨帧累积漂移
-  const savedHeadQ = headBone ? headBone.quaternion.clone() : new THREE.Quaternion();
-  const savedEarLQ = earLBone ? earLBone.quaternion.clone() : new THREE.Quaternion();
-  const savedEarRQ = earRBone ? earRBone.quaternion.clone() : new THREE.Quaternion();
-  let hasSavedDeltas = false;
-
-  /**
-   * 仅通过父链纯单位四元数乘积计算骨骼相对角色模型根的朝向（完全不受 bodyGroup 非均匀挤压缩放影响），
-   * 再安全叠加模型空间偏航/俯仰/翻滚并强制归一化，杜绝四元数模长漂移。
-   */
-  const applyModelSpaceDeltaRotation = (
-    bone: THREE.Object3D | null,
-    pitch: number,
-    yaw: number,
-    roll: number,
-  ): void => {
-    if (!bone || (Math.abs(pitch) < 1e-4 && Math.abs(yaw) < 1e-4 && Math.abs(roll) < 1e-4)) return;
-    tmpEuler.set(pitch, yaw, roll, 'YXZ');
-    tmpWorldDeltaQ.setFromEuler(tmpEuler).normalize();
-
-    tmpRelQ.identity();
-    let cur: THREE.Object3D | null = bone;
-    while (cur && cur !== clonedScene) {
-      tmpRelQ.premultiply(cur.quaternion);
-      cur = cur.parent;
-    }
-    tmpRelQ.normalize();
-    tmpInvRelQ.copy(tmpRelQ).invert();
-
-    // Q_local' = normalize(Q_local * (Q_rel^-1 * Delta_model * Q_rel))
-    tmpLocalDeltaQ.copy(tmpInvRelQ).multiply(tmpWorldDeltaQ).multiply(tmpRelQ).normalize();
-    bone.quaternion.multiply(tmpLocalDeltaQ).normalize();
+  const setMouthOpen = (rawOpen: number): void => {
+    mouthOpenLevel = Math.max(0, Math.min(1, Number.isFinite(rawOpen) ? rawOpen : 0));
   };
 
   const updateGlbAnimation = (p: GlbCatAnimParams): void => {
+    if (p.mouthOpen !== undefined) {
+      setMouthOpen(p.mouthOpen);
+    }
     const dt = Math.min(0.05, Math.max(0, p.dt));
     const m = Math.max(0, Math.min(1, p.snakeMorph));
 
-    // 0. 复原上一帧叠加的局部旋转（防止无轨道或常值轨道骨骼跨帧累积）
-    if (hasSavedDeltas) {
-      if (headBone) headBone.quaternion.copy(savedHeadQ);
-      if (earLBone) earLBone.quaternion.copy(savedEarLQ);
-      if (earRBone) earRBone.quaternion.copy(savedEarRQ);
-      hasSavedDeltas = false;
-    }
-
-    // 1. 平滑切换内置骨骼动画权重
+    // 1. 推进动画时钟与模式过渡权重
     if (p.mode === 'inspect') {
-      wIdle = 1;
-      wTrot = 0;
-      wTailDown = 0;
-      if (idleAction) {
-        idleAction.time = 0;
-        idleAction.timeScale = 0;
-        idleAction.setEffectiveWeight(1);
+      runBlend = 0;
+      pelvis.position.set(0, rigged.pelvisRestY, 0);
+      pelvis.rotation.set(0, 0, 0);
+      spine.rotation.set(0, 0, 0);
+      head.rotation.set(0, 0, 0);
+      tailBase.rotation.set(-0.14, 0.14, 0);
+      tailTip.rotation.set(-0.08, 0.18, 0);
+      for (const leg of legBones) {
+        leg.rotation.set(0, 0, 0);
       }
-      if (trotAction && trotAction !== idleAction) trotAction.setEffectiveWeight(0);
-      if (tailDownAction && tailDownAction !== idleAction) tailDownAction.setEffectiveWeight(0);
-      mixer.update(0);
     } else {
-      const targetTailDown = p.mode === 'stunned' || p.mode === 'caught' ? 1 : 0;
-      // 蛇形高速穿网时让骨骼切回平稳 Idle，避免腿部挥舞干扰颈部衔接
-      const targetTrot = p.mode === 'run' && m < 0.35 ? 1 : 0;
-      const targetIdle = targetTailDown === 0 && targetTrot === 0 ? 1 : 0;
-      const blendRate = Math.min(1, dt * 11);
+      const animScale = p.reducedMotion ? 0.25 : 1;
+      idlePhase += dt * animScale;
+      const runRate = p.airborne
+        ? 4.2
+        : Math.max(8.5, Math.min(22, 7.6 + p.speed * 0.62));
+      runPhase += dt * runRate * animScale;
 
-      wIdle = THREE.MathUtils.lerp(wIdle, targetIdle, blendRate);
-      wTrot = THREE.MathUtils.lerp(wTrot, targetTrot, blendRate);
-      wTailDown = THREE.MathUtils.lerp(wTailDown, targetTailDown, blendRate);
-      const sum = wIdle + wTrot + wTailDown || 1;
+      const targetRun = p.mode === 'run' && m < 0.35 ? 1 : 0;
+      runBlend = THREE.MathUtils.lerp(runBlend, targetRun, Math.min(1, dt * 12));
 
-      if (idleAction) {
-        idleAction.timeScale = p.reducedMotion ? 0 : 1.0;
-        idleAction.setEffectiveWeight(wIdle / sum);
+      // 四肢奔跑迈步（前脚略错峰、前后反相模拟欢快猫咪小跑；起跳时前伸后蹬）
+      const strideFL = p.airborne ? 0.44 : Math.sin(runPhase) * 0.62;
+      const strideFR = p.airborne ? 0.34 : Math.sin(runPhase + 0.85) * 0.62;
+      const strideBL = p.airborne ? -0.48 : Math.sin(runPhase + Math.PI) * 0.60;
+      const strideBR = p.airborne ? -0.38 : Math.sin(runPhase + Math.PI + 0.85) * 0.60;
+
+      fl.rotation.x = strideFL * runBlend;
+      fr.rotation.x = strideFR * runBlend;
+      bl.rotation.x = strideBL * runBlend;
+      br.rotation.x = strideBR * runBlend;
+
+      // 躯干呼吸起伏与奔跑拱背弹性
+      const runBounce = p.airborne ? 0.03 : Math.abs(Math.sin(runPhase)) * 0.055;
+      const idleBreath = Math.sin(idlePhase * 3.1) * 0.015;
+      pelvis.position.set(
+        0,
+        rigged.pelvisRestY +
+          (1 - m) * THREE.MathUtils.lerp(idleBreath, runBounce, runBlend),
+        0,
+      );
+      pelvis.rotation.set(
+        THREE.MathUtils.lerp(0, p.airborne ? -0.10 : Math.cos(runPhase) * 0.06, runBlend) * (1 - m),
+        0,
+        THREE.MathUtils.lerp(0, Math.sin(runPhase) * 0.04, runBlend) * (1 - m),
+      );
+      spine.rotation.set(
+        THREE.MathUtils.lerp(Math.sin(idlePhase * 3.1) * 0.025, Math.cos(runPhase) * 0.09, runBlend) * (1 - m),
+        0,
+        0,
+      );
+
+      // 双节 S 形摇尾（眩晕/被抓时夹尾轻抖，平时悠闲 S 形摆尾，冲刺时高扬快摆）
+      const tailDown = p.mode === 'stunned' || p.mode === 'caught';
+      if (tailDown) {
+        tailBase.rotation.set(0.42, Math.sin(idlePhase * 14) * 0.12, 0);
+        tailTip.rotation.set(0.28, Math.sin(idlePhase * 14 - 0.8) * 0.16, 0);
+      } else {
+        const idleTY1 = Math.sin(idlePhase * 2.8) * 0.34;
+        const idleTY2 = Math.sin(idlePhase * 2.8 - 0.85) * 0.42;
+        const runTY1 = Math.sin(runPhase * 0.65) * 0.44;
+        const runTY2 = Math.sin(runPhase * 0.65 - 0.9) * 0.52;
+        const idleTX1 = -0.18 + Math.sin(idlePhase * 1.9) * 0.06;
+        const runTX1 = -0.24 + Math.sin(runPhase * 1.3) * 0.10;
+        tailBase.rotation.set(
+          THREE.MathUtils.lerp(idleTX1, runTX1, runBlend),
+          THREE.MathUtils.lerp(idleTY1, runTY1, runBlend),
+          0,
+        );
+        tailTip.rotation.set(
+          -0.08 + Math.sin(runPhase * 1.3 - 0.7) * 0.07 * runBlend,
+          THREE.MathUtils.lerp(idleTY2, runTY2, runBlend),
+          0,
+        );
       }
-      if (trotAction && trotAction !== idleAction) {
-        const runScale = p.airborne ? 0.55 : Math.max(0.9, Math.min(2.55, 0.85 + p.speed * 0.085));
-        trotAction.timeScale = p.reducedMotion ? 0 : runScale;
-        trotAction.setEffectiveWeight(wTrot / sum);
-      }
-      if (tailDownAction && tailDownAction !== idleAction) {
-        tailDownAction.timeScale = p.reducedMotion ? 0 : 1.0;
-        tailDownAction.setEffectiveWeight(wTailDown / sum);
-      }
-      mixer.update(dt);
+
+      // 头部转向 + 吃鱼/喵叫可爱仰头咀嚼动作
+      const meowNod = -mouthOpenLevel * 0.16;
+      const earTilt = (p.earBack + p.earFlop) * 0.08;
+      head.rotation.set(
+        p.headPitch + meowNod + earTilt,
+        p.headYaw,
+        p.headRoll,
+      );
     }
 
-    // 2. 上墙蛇形过渡（m ∈ [0, 1]）：各向同性彻底收拢四肢/尾巴/躯干隐藏进蛇身，保留零畸变立体猫头精准对接蛇颈前端
+    // 2. 上墙变身白色闪电连续蛇身：收拢四肢/尾巴/躯干藏入蛇颈，只留零畸变圆滚滚大猫头无缝对接
     const legKeep = Math.max(0.0005, 1 - THREE.MathUtils.smoothstep(m, 0.04, 0.36));
-    for (const leg of legRootBones) {
+    for (const leg of legBones) {
       leg.scale.setScalar(legKeep);
     }
-    if (tailRootBone) {
-      tailRootBone.scale.setScalar(legKeep);
-    }
+    tailBase.scale.setScalar(legKeep);
 
-    const torsoKeep = THREE.MathUtils.lerp(1, 0.28, m);
+    const torsoKeep = THREE.MathUtils.lerp(1, 0.24, m);
     const headVisualScale = THREE.MathUtils.lerp(1, 0.88, m);
-    if (pelvisBone) {
-      pelvisBone.scale.setScalar(torsoKeep);
-      pelvisBone.position.y = pelvisRestPos.y + THREE.MathUtils.lerp(0, 0.14, m);
-    }
-    if (headBone) {
-      // 各向同性反向补偿缩放，保证头部、眼球、胡须与牙尖绝对零剪切畸变
-      const headCompScale = headVisualScale / Math.max(0.1, torsoKeep);
-      headBone.scale.setScalar(headCompScale);
-      // 反向补偿 MouthSocket 上的鱼，保证嘴叼大鱼维持自然尺寸
-      mouthAnchor.scale.setScalar(1 / headCompScale);
-    }
+    pelvis.scale.setScalar(torsoKeep);
+
+    const headCompScale = headVisualScale / Math.max(0.1, torsoKeep);
+    // 喵叫/吃鱼时叠加轻微可爱脸颊弹性伸缩（仅地面生效，蛇形时保持严格各向同性零畸变）
+    const chewStretch = mouthOpenLevel * (1 - m);
+    head.scale.set(
+      headCompScale * (1 + chewStretch * 0.055),
+      headCompScale * (1 - chewStretch * 0.035),
+      headCompScale * (1 + chewStretch * 0.035),
+    );
+    // 反向补偿嘴叼鲜鱼的缩放，确保金鱼/蓝鱼保持饱满自然尺寸
+    mouthAnchor.scale.setScalar(1 / headCompScale);
 
     const headZ = THREE.MathUtils.lerp(YUZI_GLB_POSE.headRestZ, -0.92, m);
     const headX = m > 0.001 ? snakeWeaveX(p.catZ + headZ, p.weaveAmp) : 0;
     glbWrapper.position.set(
       headX,
-      THREE.MathUtils.lerp(0, -0.24, m),
-      THREE.MathUtils.lerp(0, -1.12, m),
+      THREE.MathUtils.lerp(0, -0.14, m),
+      THREE.MathUtils.lerp(0, -0.84, m),
     );
     glbWrapper.scale.setScalar(1);
-
-    // 3. 在骨骼动画之上叠加实时头部回眸/吃鱼点头/转弯歪头与双耳后压动态（先存原始四元数供下帧复原）
-    if (p.mode !== 'inspect') {
-      if (headBone) savedHeadQ.copy(headBone.quaternion.normalize());
-      if (earLBone) savedEarLQ.copy(earLBone.quaternion.normalize());
-      if (earRBone) savedEarRQ.copy(earRBone.quaternion.normalize());
-      hasSavedDeltas = true;
-
-      applyModelSpaceDeltaRotation(headBone, p.headPitch, p.headYaw, p.headRoll);
-      const earPitch = p.earBack + p.earFlop;
-      if (Math.abs(earPitch) > 1e-3) {
-        applyModelSpaceDeltaRotation(earLBone, earPitch, 0, -p.earBack * 0.25);
-        applyModelSpaceDeltaRotation(earRBone, earPitch, 0, p.earBack * 0.25);
-      }
-    }
   };
 
-  // ── 8. 白色闪电变白与自发光特效（同时驱动连续蛇身颜色） ──
+  // ── 7. 白色闪电变白与自发光特效（同时驱动连续蛇身毛色） ──
   const snakeBasePrimary = new THREE.Color(pal.primary);
   const snakeBaseSecondary = new THREE.Color(pal.secondary);
   const snakeBaseAccent = new THREE.Color(pal.accent);
@@ -493,7 +396,7 @@ export function createYuziGlbCatRig(mats: MaterialLibrary): CatRig | null {
     }
 
     for (const entry of lightningMats) {
-      entry.mat.color.copy(entry.baseColor).lerp(WHITE_COLOR, whiten * 0.22);
+      entry.mat.color.copy(entry.baseColor).lerp(WHITE_COLOR, whiten * 0.35);
       if (emitInt > 0.004) {
         entry.mat.emissive.copy(entry.baseEmissive).lerp(tmpEmissive, Math.min(1, lt * 1.15));
         entry.mat.emissiveIntensity = entry.baseEmissiveIntensity + emitInt * entry.emissiveScale;
@@ -504,7 +407,10 @@ export function createYuziGlbCatRig(mats: MaterialLibrary): CatRig | null {
     }
 
     snakeState.primary.copy(snakeBasePrimary).lerp(WHITE_COLOR, whiten);
-    snakeState.secondary.copy(snakeBaseSecondary).lerp(LIGHTNING_GLOW_BLUE, whiten * 0.65).lerp(WHITE_COLOR, whiten * 0.55);
+    snakeState.secondary
+      .copy(snakeBaseSecondary)
+      .lerp(LIGHTNING_GLOW_BLUE, whiten * 0.65)
+      .lerp(WHITE_COLOR, whiten * 0.55);
     snakeState.accent.copy(snakeBaseAccent).lerp(WHITE_COLOR, whiten);
     snakeState.tip.copy(snakeBaseTip).lerp(WHITE_COLOR, whiten);
     snakeState.emissive.copy(tmpEmissive);
@@ -512,7 +418,7 @@ export function createYuziGlbCatRig(mats: MaterialLibrary): CatRig | null {
     return snakeState;
   };
 
-  // 供旧接口兼容的空占位节点（确保通用逻辑无需判空即可安全访问）
+  // 供通用 CatRig 接口兼容的占位节点
   const dummyHead = new THREE.Group();
   const dummyTail = new THREE.Group();
   const dummyLegs = {
@@ -546,9 +452,8 @@ export function createYuziGlbCatRig(mats: MaterialLibrary): CatRig | null {
     pose: YUZI_GLB_POSE,
     applyLightning,
     updateGlbAnimation,
+    setMouthOpen,
     disposeCoat: () => {
-      mixer.stopAllAction();
-      mixer.uncacheRoot(clonedScene);
       geo.dispose();
       for (const m of clonedMaterials) m.dispose();
     },

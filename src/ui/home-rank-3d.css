@@ -8,6 +8,16 @@
   justify-content: space-between;
   gap: 6px;
   padding: 28px 32px 28px;
+  background: transparent;
+  isolation: isolate;
+}
+
+.title-stage::before {
+  content: '';
+  position: absolute;
+  inset: calc(-1 * var(--stage-bleed-y, 0px)) calc(-1 * var(--stage-bleed-x, 0px));
+  z-index: -1;
+  pointer-events: none;
   background: linear-gradient(
     180deg,
     rgba(251, 247, 232, 0.48) 0%,
@@ -170,7 +180,7 @@
   to { transform: translateY(5px); }
 }
 
-/* ── 2. 首页中部核心：裸眼 3D 破框关卡卡片横滑轮播 ── */
+/* ── 2. 首页中部核心：裸眼 3D 双模式选择卡 + 破框关卡卡片横滑轮播 ── */
 
 .home-carousel-mount {
   position: relative;
@@ -183,6 +193,294 @@
   align-items: center;
   justify-content: center;
   pointer-events: none;
+}
+
+.home-stage-wrap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+
+.home-stage-wrap.hidden {
+  display: none;
+}
+
+.lv-stage-footer-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  max-width: 96%;
+  pointer-events: auto;
+}
+
+.home-mode-back-btn {
+  flex: none;
+  pointer-events: auto;
+  padding: 10px 22px;
+  border-radius: 999px;
+  border: 2.5px solid #c08a48;
+  background: linear-gradient(180deg, #fffdf5, #f5e2ba);
+  box-shadow:
+    0 4px 0 #946228,
+    0 8px 16px rgba(68, 38, 10, 0.22);
+  font-family: var(--ui-font-art);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.15;
+  color: #6b3d12;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 130ms cubic-bezier(0.34, 1.56, 0.64, 1), filter 130ms ease;
+}
+
+.home-mode-back-btn:hover {
+  transform: translateY(-2px) scale(1.03);
+  filter: brightness(1.04);
+}
+
+.home-mode-back-btn:active {
+  transform: translateY(2px) scale(0.96);
+  box-shadow: 0 2px 0 #946228;
+}
+
+.home-mode-back-btn:focus-visible {
+  outline: 4px solid #fff8e2;
+  outline-offset: 4px;
+}
+
+/* ── 2A. 首页裸眼 3D 双模式选择舞台（闯关模式 / 无限模式） ── */
+
+.home-mode-root {
+  width: 100%;
+  max-width: 1280px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+}
+
+.home-mode-root.hidden {
+  display: none;
+}
+
+.mode3d-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0;
+  width: 100%;
+}
+
+/* 纯 2D 位移缩放 + 内缩 ::before 阴影，严禁在缩放舞台内的主图上加 3D 矩阵或 drop-shadow 滤镜 */
+.mode3d-slot {
+  position: relative;
+  width: 492px;
+  height: 656px;
+  padding: 0;
+  margin: 0 -16px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+  flex: none;
+  transform: translateY(4px) scale(0.98);
+  opacity: 0.96;
+  transition:
+    transform 240ms cubic-bezier(0.22, 1.32, 0.36, 1),
+    opacity 180ms ease;
+}
+
+.mode3d-slot.is-selected {
+  z-index: 3;
+  transform: translateY(-4px) scale(1.03);
+  opacity: 1;
+}
+
+.mode3d-slot:hover {
+  z-index: 4;
+  transform: translateY(-10px) scale(1.04);
+  opacity: 1;
+}
+
+.mode3d-slot:active {
+  transform: translateY(-2px) scale(0.98);
+}
+
+.mode3d-slot:focus-visible {
+  outline: none;
+}
+
+.mode3d-card {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.mode3d-card::before {
+  content: '';
+  position: absolute;
+  left: var(--mc-frame-left, 11.2%);
+  right: var(--mc-frame-right, 17.2%);
+  top: 14.8%;
+  bottom: 10.2%;
+  border-radius: 36px;
+  background: transparent;
+  box-shadow: 0 20px 28px rgba(62, 38, 12, 0.28);
+  pointer-events: none;
+  z-index: 0;
+  transition: box-shadow 220ms ease;
+}
+
+.mode3d-slot.is-stage.is-selected .mode3d-card::before,
+.mode3d-slot.is-stage:hover .mode3d-card::before {
+  box-shadow:
+    0 26px 36px rgba(24, 92, 62, 0.36),
+    0 0 0 5px rgba(132, 232, 188, 0.72),
+    0 0 28px rgba(120, 230, 182, 0.48);
+}
+
+.mode3d-slot.is-endless.is-selected .mode3d-card::before,
+.mode3d-slot.is-endless:hover .mode3d-card::before {
+  box-shadow:
+    0 26px 36px rgba(14, 82, 148, 0.38),
+    0 0 0 5px rgba(108, 206, 255, 0.78),
+    0 0 30px rgba(72, 192, 255, 0.56);
+}
+
+.mode3d-slot:focus-visible .mode3d-card::before {
+  box-shadow:
+    0 0 0 6px rgba(255, 234, 130, 0.96),
+    0 24px 36px rgba(62, 38, 12, 0.38);
+}
+
+.mode3d-art {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+}
+
+.mode3d-badge {
+  position: absolute;
+  top: 16.8%;
+  left: var(--mc-badge-left, 14%);
+  z-index: 4;
+  padding: 5px 15px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(255, 253, 245, 0.96), rgba(236, 249, 242, 0.95));
+  border: 2.5px solid var(--mc-accent, #258e69);
+  box-shadow:
+    0 3px 0 rgba(22, 86, 62, 0.28),
+    0 6px 12px rgba(32, 54, 42, 0.2);
+  font-family: var(--ui-font-art);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--mc-accent-deep, #165e44);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.mode3d-badge.is-endless {
+  background: linear-gradient(180deg, rgba(244, 252, 255, 0.97), rgba(214, 240, 255, 0.95));
+  border-color: #1488d8;
+  color: #0b538a;
+  box-shadow:
+    0 3px 0 rgba(12, 74, 128, 0.3),
+    0 6px 12px rgba(18, 72, 124, 0.24);
+}
+
+.mode3d-caption {
+  position: absolute;
+  left: var(--mc-frame-left, 11.2%);
+  right: var(--mc-frame-right, 17.2%);
+  top: 67.6%;
+  bottom: 11.8%;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 10px;
+  box-sizing: border-box;
+  text-align: center;
+  pointer-events: none;
+}
+
+.mode3d-name {
+  position: relative;
+  margin: 0;
+  font-family: var(--ui-font-art);
+  font-size: 44px;
+  font-weight: 700;
+  line-height: 1.08;
+  letter-spacing: 2.5px;
+  color: var(--mc-accent, #258e69);
+  white-space: nowrap;
+  z-index: 1;
+}
+
+.mode3d-name::before {
+  content: attr(data-text);
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  color: #fffef7;
+  -webkit-text-stroke: 9px #fffef7;
+  paint-order: stroke fill;
+  text-shadow:
+    0 3.5px 0 var(--mc-accent-deep, #165e44),
+    0 6px 12px rgba(42, 48, 42, 0.22);
+}
+
+html[data-lang='en'] .mode3d-name {
+  font-size: 36px;
+  letter-spacing: 0.4px;
+}
+
+html[data-lang='en'] .mode3d-name::before {
+  -webkit-text-stroke: 8px #fffef7;
+}
+
+.mode3d-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: nowrap;
+  gap: 7px;
+  max-width: 100%;
+}
+
+.mode3d-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: var(--mc-pill-bg, rgba(114, 210, 174, 0.25));
+  border: 1.5px solid var(--mc-pill-border, rgba(54, 168, 126, 0.54));
+  font-family: var(--ui-font-art);
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--mc-pill-text, #196449);
+  white-space: nowrap;
+}
+
+html[data-lang='en'] .mode3d-chip {
+  font-size: 16px;
+  padding: 3px 9px;
 }
 
 .home-carousel-root {
@@ -650,6 +948,8 @@ html[data-lang='en'] .lv3d-name::before {
 
 .home-wood-start-btn {
   position: relative;
+  /* 补偿木牌顶部两段麻绳挂环留白，使木牌主体中线与左右两枚圆形木按钮严丝合缝水平对齐 */
+  top: -7px;
   width: 356px;
   aspect-ratio: 510 / 160;
   padding: 0;
@@ -754,8 +1054,10 @@ html[data-lang='en'] .home-wood-start-label {
 /* ── 4. 3D 软黏土荣誉木牌排行榜（全面取代旧白底表单弹窗） ── */
 
 .rank-modal-wrap {
-  background: rgba(58, 42, 22, 0.44);
-  backdrop-filter: blur(5px);
+  --modal-scrim-bg: rgba(58, 42, 22, 0.44);
+  /* 蒙层只用纯色半透明，绝不加 backdrop-filter：模糊在视口裁切边缘会采样到画布外的透明像素，形成一圈暗边；
+     画布每帧重绘又让这圈暗边时深时浅地闪。 */
+  --modal-scrim-blur: none;
 }
 
 .modal-card.rank-card.rank-wood-shell {
@@ -867,12 +1169,12 @@ html[data-lang='en'] .rank-wood-shell .rank-title {
   letter-spacing: 0.4px;
 }
 
-/* 温润软木双页签切换条 */
+/* 温润软木三页签切换条（单关最快 / 10关速通 / 无限鱼数） */
 .rank-wood-shell .rank-tabs {
   flex: none;
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
   padding: 5px;
   border-radius: 999px;
   background: rgba(168, 122, 66, 0.18);
@@ -882,17 +1184,23 @@ html[data-lang='en'] .rank-wood-shell .rank-title {
 
 .rank-wood-shell .rank-tab {
   min-height: 46px;
-  padding: 6px 14px;
+  padding: 6px 8px;
   border: none;
   border-radius: 999px;
   background: transparent;
   font-family: var(--ui-font-art);
-  font-size: 23px;
+  font-size: 20px;
   font-weight: 700;
   color: #84592c;
   cursor: pointer;
+  white-space: nowrap;
   touch-action: manipulation;
   transition: transform 120ms ease, background 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+
+html[data-lang='en'] .rank-wood-shell .rank-tab {
+  font-size: 17px;
+  padding: 6px 6px;
 }
 
 .rank-wood-shell .rank-tab.is-active {
@@ -902,6 +1210,14 @@ html[data-lang='en'] .rank-wood-shell .rank-title {
     0 3px 0 #2e6440,
     0 5px 12px rgba(42, 92, 58, 0.28);
   text-shadow: 0 2px 0 rgba(24, 68, 40, 0.6);
+}
+
+.rank-wood-shell .rank-tab.is-endless-tab.is-active {
+  background: linear-gradient(180deg, #3fb4f7, #167ec9);
+  box-shadow:
+    0 3px 0 #0e5288,
+    0 5px 12px rgba(20, 108, 178, 0.3);
+  text-shadow: 0 2px 0 rgba(12, 62, 104, 0.62);
 }
 
 .rank-wood-shell .rank-tab:active {
@@ -1058,6 +1374,10 @@ html[data-lang='en'] .rank-wood-shell .rank-title {
   font-variant-numeric: tabular-nums;
 }
 
+.rank-wood-shell .rank-score.is-endless {
+  color: #0e6cb5;
+}
+
 /* 空态 / 离线 / 加载态 */
 .rank-wood-shell .rank-state-box {
   min-height: 100%;
@@ -1166,6 +1486,56 @@ html[data-lang='en'] .rank-wood-shell .rank-title {
 #ui-stage[data-orientation='portrait'] .title-logo-svg {
   width: 780px;
   max-width: 90%;
+}
+
+/* 竖屏巨幕裸眼 3D 双模式卡片舞台 */
+#ui-stage[data-orientation='portrait'] .mode3d-stage {
+  gap: 0;
+}
+
+#ui-stage[data-orientation='portrait'] .mode3d-slot {
+  width: 536px;
+  height: 715px;
+  margin: 0 -28px;
+}
+
+#ui-stage[data-orientation='portrait'] .mode3d-badge {
+  font-size: 23px;
+  padding: 5px 15px;
+}
+
+#ui-stage[data-orientation='portrait'] .mode3d-name {
+  font-size: 48px;
+  letter-spacing: 2px;
+}
+
+#ui-stage[data-orientation='portrait'] .mode3d-name::before {
+  -webkit-text-stroke: 10px #fffef7;
+}
+
+html[data-lang='en'] #ui-stage[data-orientation='portrait'] .mode3d-name {
+  font-size: 38px;
+  letter-spacing: 0.3px;
+}
+
+#ui-stage[data-orientation='portrait'] .mode3d-chip {
+  font-size: 20px;
+  padding: 4px 10px;
+}
+
+html[data-lang='en'] #ui-stage[data-orientation='portrait'] .mode3d-chip {
+  font-size: 17px;
+  padding: 3px 8px;
+}
+
+#ui-stage[data-orientation='portrait'] .lv-stage-footer-row {
+  flex-direction: column;
+  gap: 12px;
+}
+
+#ui-stage[data-orientation='portrait'] .home-mode-back-btn {
+  font-size: 26px;
+  padding: 11px 28px;
 }
 
 /* 竖屏巨幕裸眼 3D 卡片舞台 */
@@ -1286,7 +1656,11 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .rank-wood-shell .ra
 
 #ui-stage[data-orientation='portrait'] .rank-wood-shell .rank-tab {
   min-height: 64px;
-  font-size: 30px;
+  font-size: 26px;
+}
+
+html[data-lang='en'] #ui-stage[data-orientation='portrait'] .rank-wood-shell .rank-tab {
+  font-size: 22px;
 }
 
 #ui-stage[data-orientation='portrait'] .rank-wood-shell .rank-lv-chip {
@@ -1358,6 +1732,45 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .rank-wood-shell .ra
   max-width: 94%;
   margin-top: -6px;
   margin-bottom: -12px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .mode3d-slot {
+  width: 556px;
+  height: 741px;
+  margin: 0 -32px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .mode3d-badge {
+  font-size: 26px;
+  padding: 6px 16px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .mode3d-name {
+  font-size: 54px;
+}
+
+html[data-lang='en'] #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .mode3d-name {
+  font-size: 42px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .mode3d-meta-row {
+  gap: 6px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .mode3d-chip {
+  font-size: 21px;
+  padding: 5px 10px;
+}
+
+html[data-lang='en'] #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .mode3d-chip {
+  font-size: 18px;
+  padding: 4px 8px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .home-mode-back-btn {
+  min-height: max(108px, var(--touch-min-design-px, 124px));
+  font-size: 32px;
+  padding: 12px 34px;
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .lv3d-stage {
@@ -1470,6 +1883,36 @@ html[data-lang='en'] #game[data-platform='mobile'] #ui-stage[data-orientation='p
   max-width: 46%;
 }
 
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .mode3d-slot {
+  width: 500px;
+  height: 666px;
+  margin: 0 -14px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .mode3d-badge {
+  font-size: 22px;
+  padding: 5px 15px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .mode3d-name {
+  font-size: 46px;
+}
+
+html[data-lang='en'] #game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .mode3d-name {
+  font-size: 38px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .mode3d-chip {
+  font-size: 20px;
+  padding: 4px 11px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .home-mode-back-btn {
+  min-height: 54px;
+  font-size: 25px;
+  padding: 10px 24px;
+}
+
 #game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .home-carousel-root {
   max-width: 1780px;
   gap: 2px;
@@ -1577,7 +2020,11 @@ html[data-lang='en'] #game[data-platform='mobile'] #ui-stage[data-orientation='l
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .rank-wood-shell .rank-tab {
   min-height: 56px;
-  font-size: 27px;
+  font-size: 23px;
+}
+
+html[data-lang='en'] #game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .rank-wood-shell .rank-tab {
+  font-size: 19px;
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .rank-wood-shell .rank-lv-chip {

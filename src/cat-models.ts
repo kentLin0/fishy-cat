@@ -1332,20 +1332,27 @@ export function createDetailedCatModel(catId: CatId, mats: MaterialLibrary): Cat
 
   // ── 角色专属表情嘴巴 ──
   const mouthZ = spec.head.noseZ + 0.008;
+  let dynamicMouthGroup: THREE.Group | null = null;
   if (spec.head.mouthKind === 'happy-open') {
-    // 01 柚子：甜美弧形上唇 + 软糯元气张口露小粉舌
+    // 01 柚子：默认甜美闭合微笑上唇，仅在喵叫/吃鱼时动态展开口腔与小粉舌
     const smileLine = new THREE.Mesh(geo.track(createCatMouthCurve(0.115, 0.022, 0.012, 0.009)), lashMat);
     smileLine.position.set(0, spec.head.noseY - 0.048, mouthZ - 0.005);
     headGroup.add(smileLine);
 
+    dynamicMouthGroup = new THREE.Group();
+    dynamicMouthGroup.position.set(0, spec.head.noseY - 0.052, mouthZ);
+    dynamicMouthGroup.visible = false;
+    dynamicMouthGroup.scale.set(1, 0.02, 1);
+
     const cavity = new THREE.Mesh(geo.track(softVolume(0.14, 0.11, 0.075, 0.88, 14)), mouthDarkMat);
-    cavity.position.set(0, spec.head.noseY - 0.088, mouthZ + 0.014);
-    headGroup.add(cavity);
+    cavity.position.set(0, -0.036, 0.014);
+    dynamicMouthGroup.add(cavity);
 
     const tongue = new THREE.Mesh(geo.track(softVolume(0.095, 0.052, 0.068, 0.9, 12)), tongueMat);
-    tongue.position.set(0, spec.head.noseY - 0.112, mouthZ - 0.004);
+    tongue.position.set(0, -0.06, -0.004);
     tongue.rotation.x = 0.25;
-    headGroup.add(tongue);
+    dynamicMouthGroup.add(tongue);
+    headGroup.add(dynamicMouthGroup);
   } else if (spec.head.mouthKind === 'smirk-mole') {
     // 02 饭团：自信微翘纤细猫嘴 + 右嘴角小黑痣
     const smile = new THREE.Mesh(geo.track(createCatMouthCurve(0.115, 0.02, 0.022, 0.008)), lashMat);
@@ -1805,6 +1812,13 @@ export function createDetailedCatModel(catId: CatId, mats: MaterialLibrary): Cat
     shadowDisc,
     pose: spec.pose,
     applyLightning,
+    setMouthOpen: dynamicMouthGroup
+      ? (rawOpen: number) => {
+          const open = Math.max(0, Math.min(1, Number.isFinite(rawOpen) ? rawOpen : 0));
+          dynamicMouthGroup!.visible = open >= 0.05;
+          dynamicMouthGroup!.scale.set(0.86 + open * 0.14, Math.max(0.02, open), 0.7 + open * 0.3);
+        }
+      : undefined,
     disposeCoat() {
       snakeBody.dispose();
       textures.dispose();

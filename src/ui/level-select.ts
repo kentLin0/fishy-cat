@@ -3,6 +3,7 @@ import { ALL_LEVELS, TOTAL_LEVELS, type LevelConfig } from '../levels';
 import { formatClearTimeMs } from '../leaderboard-service';
 import type { PlayerProgressState } from '../progression';
 import { HOME_UI_ART, LEVEL_CARD_ART, LEVEL_CARD_THEMES } from './home-art';
+import { hudIconHtml } from './hud-art';
 
 export interface HomeLevelCarouselHandlers {
   /** 用户触发开始某已解锁关卡（直接点击居中卡片，或外部调用 startSelected） */
@@ -182,8 +183,8 @@ export class HomeLevelCarousel {
         <div class="lv3d-caption" data-role="lv-caption">
           <h3 class="lv3d-name" data-role="lv-name" data-text="${cfg.name}">${cfg.name}</h3>
           <div class="lv3d-meta-row" data-role="lv-meta-row">
-            <span class="lv3d-chip" data-role="lv-fish-chip">🐟 ${cfg.targetFish} 条</span>
-            <span class="lv3d-chip" data-role="lv-time-chip">${cfg.timeLimitSec > 0 ? `⏱ ${cfg.timeLimitSec}s` : '🐾 教学'}</span>
+            <span class="lv3d-chip" data-role="lv-fish-chip">${hudIconHtml('fish', 'chip-ico')} ${cfg.targetFish} 条</span>
+            <span class="lv3d-chip" data-role="lv-time-chip">${cfg.timeLimitSec > 0 ? `${hudIconHtml('clock', 'chip-ico')} ${cfg.timeLimitSec}s` : `${hudIconHtml('paw', 'chip-ico')} 教学`}</span>
             <span class="lv3d-chip is-best hidden" data-role="lv-best-chip"></span>
           </div>
         </div>
@@ -569,18 +570,18 @@ export class HomeLevelCarousel {
       refs.nameEl.textContent = lvCopy.name;
       refs.nameEl.setAttribute('data-text', lvCopy.name);
 
-      refs.fishChip.textContent = L(`🐟 ${cfg.targetFish} 条`, `🐟 ${cfg.targetFish}`);
-      refs.timeChip.textContent =
+      refs.fishChip.innerHTML = `${hudIconHtml('fish', 'chip-ico')} ${L(`${cfg.targetFish} 条`, `${cfg.targetFish}`)}`;
+      refs.timeChip.innerHTML =
         cfg.timeLimitSec > 0
-          ? L(`⏱ ${cfg.timeLimitSec}秒`, `⏱ ${cfg.timeLimitSec}s`)
-          : L('🐾 教学', '🐾 Guide');
+          ? `${hudIconHtml('clock', 'chip-ico')} ${L(`${cfg.timeLimitSec}秒`, `${cfg.timeLimitSec}s`)}`
+          : `${hudIconHtml('paw', 'chip-ico')} ${L('教学', 'Guide')}`;
 
       const bestMs = bestTimes[cfg.level] ?? 0;
       if (cleared && bestMs > 0) {
-        refs.bestChip.textContent = `⚡ ${formatClearTimeMs(bestMs)}`;
+        refs.bestChip.innerHTML = `${hudIconHtml('bolt', 'chip-ico')} ${formatClearTimeMs(bestMs)}`;
         refs.bestChip.classList.remove('hidden');
       } else {
-        refs.bestChip.textContent = '';
+        refs.bestChip.innerHTML = '';
         refs.bestChip.classList.add('hidden');
       }
 

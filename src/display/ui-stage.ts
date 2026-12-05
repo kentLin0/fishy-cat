@@ -28,9 +28,11 @@ function createUiStage(container: HTMLElement, options: { width: number; height:
   const root = document.createElement('div');
   const stage = document.createElement('div');
   Object.assign(root.style, { position: 'absolute', inset: '0', pointerEvents: 'none', overflow: 'hidden', zIndex: '10' });
+  // 现代浏览器优先用 clip 杜绝任何滚动定位偏移，同时允许 #ui-stage 内的全屏蒙层伪元素无缝外扩覆盖超长/超宽视口边缘
+  root.style.overflow = 'clip';
   Object.assign(stage.style, {
     position: 'absolute', left: '50%', top: '50%', width: `${options.width}px`, height: `${options.height}px`,
-    transform: 'translate(-50%, -50%)', transformOrigin: 'center center', pointerEvents: 'none',
+    transform: 'translate(-50%, -50%)', transformOrigin: 'center center', pointerEvents: 'none', overflow: 'visible',
   });
   root.append(stage);
   const layers = new Map<string, HTMLDivElement>();
@@ -138,6 +140,14 @@ export function initUiStage(container: HTMLElement, options?: ViewportOptions): 
       // 给「不在 stage 内」的元素（全屏视频层、canvas 内控件等）留一个换算入口：
       // 设计像素尺寸 × --ui-scale = 实际 CSS 像素。
       container.style.setProperty('--ui-scale', String(logical.scale));
+
+      // 计算极端超长竖屏（>20:9）或超方/超宽屏时 stage 四周到物理视口边缘的设计像素出血量，
+      // 让所有模态蒙层、封面渐变与氛围边光无缝铺满 100% 物理视口，彻底消灭上下/左右漏边。
+      const safeScale = Math.max(0.05, logical.scale);
+      const bleedX = Math.max(0, Math.ceil(logical.offsetX / safeScale) + 12);
+      const bleedY = Math.max(0, Math.ceil(logical.offsetY / safeScale) + 12);
+      stage.style.setProperty('--stage-bleed-x', `${bleedX}px`);
+      stage.style.setProperty('--stage-bleed-y', `${bleedY}px`);
     },
     applyFromContainer(): void {
       const w = container.clientWidth;

@@ -12,6 +12,8 @@ import lv07CardUrl from '../assets/ui/cards/lv07-card.webp';
 import lv08CardUrl from '../assets/ui/cards/lv08-card.webp';
 import lv09CardUrl from '../assets/ui/cards/lv09-card.webp';
 import lv10CardUrl from '../assets/ui/cards/lv10-card.webp';
+import modeStageCardUrl from '../assets/ui/cards/mode-stage-card.webp';
+import modeEndlessCardUrl from '../assets/ui/cards/mode-endless-card.webp';
 
 import hudFishBadgeUrl from '../assets/ui/home/hud-fish-badge.webp';
 import btnRankWoodUrl from '../assets/ui/home/btn-rank-wood.webp';
@@ -139,6 +141,11 @@ export const HOME_UI_ART = {
   badgeCleared: badgeClearedUrl,
 } as const;
 
+export const MODE_CARD_ART = {
+  stage: modeStageCardUrl,
+  endless: modeEndlessCardUrl,
+} as const;
+
 export const RANK_UI_ART = {
   frame: rankFrameUrl,
   medalGold: medalGoldUrl,
@@ -147,9 +154,10 @@ export const RANK_UI_ART = {
   btnCloseWood: btnCloseWoodUrl,
 } as const;
 
-/** 启动外层 Loading 必须全部下载并解码完毕的全量 UI 与十关卡片图片清单（去重） */
+/** 启动外层 Loading 必须全部下载并解码完毕的全量 UI、模式选择卡与十关卡片图片清单（去重） */
 export const ALL_UI_IMAGE_URLS: readonly string[] = Array.from(
   new Set<string>([
+    ...Object.values(MODE_CARD_ART),
     ...Object.values(LEVEL_CARD_ART),
     ...Object.values(HOME_UI_ART),
     ...Object.values(RANK_UI_ART),

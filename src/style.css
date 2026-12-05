@@ -127,13 +127,12 @@ html, body {
 
 .hud-card {
   position: absolute;
-  background: var(--ui-cream);
+  background: rgba(255, 253, 246, 0.94);
   border: 1.5px solid var(--ui-border);
   border-radius: 26px;
   box-shadow: var(--ui-shadow-card);
   padding: 14px 24px;
   box-sizing: border-box;
-  backdrop-filter: blur(8px);
 }
 
 .hud-stats {
@@ -280,17 +279,17 @@ html, body {
   bottom: 36px;
   top: auto;
   transform: none;
-  background: rgba(251, 247, 234, 0.92);
+  background: rgba(251, 247, 234, 0.94);
   border: 2px solid rgba(112, 86, 52, 0.28);
   border-radius: 22px;
   padding: 10px 14px;
   box-shadow: 0 8px 22px rgba(48, 34, 18, 0.18);
-  backdrop-filter: blur(6px);
   display: inline-flex;
   align-items: center;
   pointer-events: none;
   box-sizing: border-box;
   z-index: 18;
+  contain: layout style;
 }
 
 .wall-keys {
@@ -368,7 +367,7 @@ html, body {
   left: 32px;
   bottom: 36px;
   transform: none;
-  background: rgba(251, 247, 234, 0.88);
+  background: rgba(251, 247, 234, 0.94);
   border: 2px solid rgba(112, 86, 52, 0.24);
   border-radius: 22px;
   padding: 9px 14px;
@@ -380,7 +379,6 @@ html, body {
   color: var(--ui-text-dark);
   white-space: nowrap;
   box-shadow: 0 8px 20px rgba(45, 36, 26, 0.14);
-  backdrop-filter: blur(6px);
   pointer-events: none;
   z-index: 18;
 }
@@ -451,7 +449,7 @@ html, body {
   background: var(--ui-teal);
 }
 
-/* ── 标题、结算与异常恢复卡片（遮罩始终全屏铺满，不内缩） ── */
+/* ── 标题、结算与异常恢复卡片（遮罩始终通过 ::before 负外扩铺满 100% 物理视口，极端比例零漏边） ── */
 
 .modal-wrap {
   position: absolute;
@@ -461,7 +459,18 @@ html, body {
   justify-content: center;
   padding: 32px 28px;
   box-sizing: border-box;
-  background: rgba(84, 76, 56, 0.18);
+  background: transparent;
+  isolation: isolate;
+  pointer-events: auto;
+}
+
+.modal-wrap::before {
+  content: '';
+  position: absolute;
+  inset: calc(-1 * var(--stage-bleed-y, 0px)) calc(-1 * var(--stage-bleed-x, 0px));
+  z-index: -1;
+  background: var(--modal-scrim-bg, rgba(84, 76, 56, 0.18));
+  backdrop-filter: var(--modal-scrim-blur, none);
   pointer-events: auto;
 }
 
@@ -1174,10 +1183,16 @@ html, body {
   to { opacity: 1; transform: translateY(0); }
 }
 
-/* 得分弹跳 */
+/* 得分弹跳（双类名零回流重播，绝不触发布局重排） */
 .stat-value { display: inline-block; transform-origin: left 70%; }
 .stat-value.bump { animation: score-bump 460ms cubic-bezier(0.22, 1.6, 0.36, 1); }
+.stat-value.bump-alt { animation: score-bump-alt 460ms cubic-bezier(0.22, 1.6, 0.36, 1); }
 @keyframes score-bump {
+  0% { transform: scale(1); }
+  30% { transform: scale(1.5); color: var(--ui-apricot); }
+  100% { transform: scale(1); }
+}
+@keyframes score-bump-alt {
   0% { transform: scale(1); }
   30% { transform: scale(1.5); color: var(--ui-apricot); }
   100% { transform: scale(1); }
@@ -1185,38 +1200,50 @@ html, body {
 
 /* 飘字进出场 */
 .cat-toast.is-in { animation: toast-in 380ms cubic-bezier(0.22, 1.45, 0.36, 1) both; }
+.cat-toast.is-in-alt { animation: toast-in-alt 380ms cubic-bezier(0.22, 1.45, 0.36, 1) both; }
 .cat-toast.is-out { animation: toast-out 220ms ease-in both; }
 @keyframes toast-in {
   from { opacity: 0; transform: translate(-50%, -16px) scale(0.84); }
   to { opacity: 1; transform: translate(-50%, 0) scale(1); }
 }
+@keyframes toast-in-alt {
+  from { opacity: 0; transform: translate(-50%, -16px) scale(0.84); }
+  to { opacity: 1; transform: translate(-50%, 0) scale(1); }
+}
 @keyframes toast-out { to { opacity: 0; transform: translate(-50%, -12px) scale(0.96); } }
 
-/* 墙头节奏：左下角键帽弹出、该按的键呼吸、连击数字跳一下 */
+/* 墙头节奏：左下角键帽弹出、该按的键呼吸（纯 GPU transform）、连击数字零回流跳一下 */
 .wall-guide:not(.hidden) { animation: guide-in 260ms cubic-bezier(0.22, 1.35, 0.36, 1) both; }
 @keyframes guide-in {
   from { opacity: 0; transform: translateY(14px) scale(0.94); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
-.wall-key-pill.active { animation: key-pulse 0.55s ease-in-out infinite alternate; }
-@keyframes key-pulse {
-  from { transform: scale(1.04); }
-  to { transform: scale(1.11); box-shadow: 0 8px 22px rgba(107, 142, 70, 0.42); }
+.wall-key-pill.active {
+  will-change: transform;
+  animation: key-pulse 0.55s ease-in-out infinite alternate;
 }
-.wall-combo-badge { display: inline-block; }
-.wall-combo-badge.pop { animation: badge-pop 280ms cubic-bezier(0.22, 1.6, 0.36, 1); }
-@keyframes badge-pop { 40% { transform: scale(1.2); } }
+@keyframes key-pulse {
+  from { transform: scale(1.03); }
+  to { transform: scale(1.1); }
+}
+.wall-combo-badge { display: inline-block; will-change: transform; }
+.wall-combo-badge.pop { animation: badge-pop 240ms cubic-bezier(0.22, 1.6, 0.36, 1); }
+.wall-combo-badge.pop-alt { animation: badge-pop-alt 240ms cubic-bezier(0.22, 1.6, 0.36, 1); }
+@keyframes badge-pop { 40% { transform: scale(1.18); } }
+@keyframes badge-pop-alt { 40% { transform: scale(1.18); } }
 
-/* 氛围层：追兵逼近 / 被推向画面下缘时的红色暗角；白色闪电冲刺时的速度线（只动 opacity / transform） */
+/* 氛围层：追兵逼近 / 被推向画面下缘时的红色暗角；白色闪电冲刺时的轻量 GPU 速度光晕（零 mask-image 重光栅化） */
 .fx-danger,
 .fx-speed {
   position: absolute;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 200ms linear;
+  will-change: opacity;
+  contain: strict;
+  transition: opacity 150ms linear;
 }
 .fx-danger {
-  inset: 0;
+  inset: calc(-1 * var(--stage-bleed-y, 0px)) calc(-1 * var(--stage-bleed-x, 0px));
   background: radial-gradient(ellipse at 50% 55%, rgba(217, 72, 59, 0) 50%, rgba(217, 72, 59, 0.32) 80%, rgba(186, 48, 36, 0.55) 100%);
 }
 .fx-danger::after {
@@ -1228,35 +1255,34 @@ html, body {
 }
 .fx-danger.is-pulsing::after { animation: danger-pulse 0.6s ease-in-out infinite alternate; }
 @keyframes danger-pulse { to { opacity: 1; } }
-/* 速度线层本身不超出舞台（否则舞台多出可滚动区域，点击按钮时浏览器会把整层 UI 卷走），
-   放大旋转的条纹画在内部伪元素上并被本层裁切 */
+/* 轻量级边缘电光速度氛：纯径向边光 + 轻量左右冲刺边带，去掉超大 repeating-conic-gradient 与 mask-image 彻底消灭高速掉帧 */
 .fx-speed {
-  inset: 0;
+  inset: calc(-1 * var(--stage-bleed-y, 0px)) calc(-1 * var(--stage-bleed-x, 0px));
   overflow: hidden;
-  -webkit-mask-image: radial-gradient(ellipse at 50% 50%, transparent 0 36%, #000 78%);
-  mask-image: radial-gradient(ellipse at 50% 50%, transparent 0 36%, #000 78%);
+  background: radial-gradient(
+    ellipse at 50% 50%,
+    rgba(220, 246, 255, 0) 48%,
+    rgba(204, 240, 255, 0.24) 76%,
+    rgba(235, 250, 255, 0.58) 100%
+  );
 }
 .fx-speed::before {
   content: '';
   position: absolute;
-  inset: -12%;
-  background: repeating-conic-gradient(
-    from 0deg at 50% 50%,
-    rgba(255, 255, 255, 0) 0deg 4.2deg,
-    rgba(232, 248, 255, 0.9) 4.6deg 5.1deg,
-    rgba(255, 255, 255, 0) 5.5deg 9deg
-  );
+  inset: 0;
+  background:
+    linear-gradient(90deg, rgba(232, 249, 255, 0.44) 0%, rgba(232, 249, 255, 0) 14%, rgba(232, 249, 255, 0) 86%, rgba(232, 249, 255, 0.44) 100%);
+  will-change: transform, opacity;
 }
-.fx-speed.is-active::before { animation: speed-jitter 0.18s steps(2) infinite; }
+.fx-speed.is-active::before { animation: speed-jitter 0.24s ease-in-out infinite alternate; }
 
-/* 舞台只裁切不滚动：进场动画或装饰层临时越界时，浏览器的滚动定位也卷不动整层 UI
-   （不支持 clip 的旧内核会忽略此声明，沿用上方的 overflow: hidden） */
+/* 外层 #ui-root 负责全视口 clip 裁切与防滚动，#ui-stage 允许背景/蒙层伪元素负外扩覆盖超长/超宽物理视口边缘 */
 #ui-stage {
-  overflow: clip;
+  overflow: visible;
 }
 @keyframes speed-jitter {
-  from { transform: rotate(0deg) scale(1); }
-  to { transform: rotate(2.6deg) scale(1.03); }
+  from { opacity: 0.72; transform: scale(1); }
+  to { opacity: 1; transform: scale(1.02); }
 }
 
 /* ── 全屏 3D 活封面（无白框挡脸：上方手绘标题 Logo + 中间全透视哈基米街巷 + 底部操作栏） ── */
@@ -1270,14 +1296,8 @@ html, body {
   justify-content: space-between;
   padding: 28px 36px 38px;
   box-sizing: border-box;
-  background: linear-gradient(
-    180deg,
-    rgba(251, 247, 232, 0.54) 0%,
-    rgba(251, 247, 232, 0.14) 24%,
-    rgba(251, 247, 232, 0) 40%,
-    rgba(251, 247, 232, 0) 72%,
-    rgba(243, 239, 222, 0.6) 100%
-  );
+  background: transparent;
+  isolation: isolate;
   pointer-events: auto;
   transition: opacity 320ms ease;
 }
@@ -2207,6 +2227,12 @@ html, body {
   line-height: 1.2;
 }
 
+.hud-level-pill.is-endless {
+  background: linear-gradient(180deg, rgba(54, 178, 255, 0.2), rgba(24, 134, 214, 0.16));
+  border-color: rgba(24, 144, 226, 0.5);
+  color: #0e5a96;
+}
+
 .fish-stat-value {
   font-size: 40px;
   line-height: 1.08;
@@ -2215,6 +2241,40 @@ html, body {
 
 .fish-goal-dots {
   margin-top: 4px;
+}
+
+.fish-goal-dots.is-endless-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.endless-hud-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 16px;
+  font-weight: 900;
+  line-height: 1.25;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  background: rgba(34, 150, 232, 0.14);
+  border: 1.5px solid rgba(34, 150, 232, 0.36);
+  color: #0f568c;
+}
+
+.endless-hud-chip.is-best {
+  background: rgba(244, 184, 52, 0.22);
+  border-color: rgba(214, 142, 22, 0.44);
+  color: #8a4b0a;
+}
+
+.endless-hud-chip.is-new {
+  background: linear-gradient(180deg, #ffe27a, #f5b334);
+  border-color: #c26a0c;
+  color: #6b3204;
 }
 
 .fish-goal-dots.is-icons {
@@ -2265,7 +2325,6 @@ html, body {
   background: var(--ui-cream-solid);
   border: 2px solid rgba(116, 102, 78, 0.22);
   box-shadow: var(--ui-shadow-card);
-  backdrop-filter: blur(8px);
   font-size: 36px;
   font-weight: 900;
   color: var(--ui-text-dark);
@@ -2279,6 +2338,20 @@ html, body {
   color: #cf3529;
   box-shadow: 0 0 0 6px rgba(217, 72, 59, 0.22), 0 12px 26px rgba(207, 53, 41, 0.26);
   animation: timer-urgent-pulse 0.6s ease-in-out infinite alternate;
+}
+
+.hud-timer-pill.is-endless-speed {
+  background: linear-gradient(180deg, rgba(240, 250, 255, 0.96), rgba(216, 240, 255, 0.94));
+  border-color: rgba(24, 144, 226, 0.56);
+  color: #0e5a96;
+  box-shadow: 0 10px 24px rgba(18, 114, 188, 0.2);
+}
+
+.hud-timer-pill.is-endless-speed.is-fast {
+  background: linear-gradient(180deg, rgba(255, 248, 224, 0.98), rgba(255, 224, 148, 0.95));
+  border-color: rgba(226, 134, 20, 0.72);
+  color: #9e4306;
+  box-shadow: 0 0 0 5px rgba(246, 174, 48, 0.2), 0 12px 26px rgba(184, 96, 14, 0.24);
 }
 
 .carry-pill.is-golden {
@@ -2329,6 +2402,9 @@ html, body {
 .start-countdown-num.pop {
   animation: start-cd-pop 460ms cubic-bezier(0.22, 1.45, 0.36, 1) both;
 }
+.start-countdown-num.pop-alt {
+  animation: start-cd-pop-alt 460ms cubic-bezier(0.22, 1.45, 0.36, 1) both;
+}
 
 .start-countdown-goal {
   padding: 12px 30px;
@@ -2377,6 +2453,9 @@ html, body {
 
 .final-ten-num.tick {
   animation: final-ten-tick 420ms cubic-bezier(0.22, 1.4, 0.36, 1) both;
+}
+.final-ten-num.tick-alt {
+  animation: final-ten-tick-alt 420ms cubic-bezier(0.22, 1.4, 0.36, 1) both;
 }
 
 /* ── 第一关手把手交互式实操引导层（全层穿透 pointer-events: none，绝不挡操作） ── */
@@ -3590,7 +3669,19 @@ html, body {
   100% { opacity: 1; transform: scale(1); }
 }
 
+@keyframes start-cd-pop-alt {
+  0% { opacity: 0; transform: scale(1.55); }
+  65% { opacity: 1; transform: scale(0.95); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
 @keyframes final-ten-tick {
+  0% { opacity: 0; transform: scale(1.42); }
+  55% { opacity: 1; transform: scale(0.96); }
+  100% { opacity: 0.9; transform: scale(1); }
+}
+
+@keyframes final-ten-tick-alt {
   0% { opacity: 0; transform: scale(1.42); }
   55% { opacity: 1; transform: scale(0.96); }
   100% { opacity: 0.9; transform: scale(1); }
@@ -3802,11 +3893,11 @@ html, body {
 }
 
 .stall-modal-wrap {
-  background: rgba(54, 40, 22, 0.28);
+  --modal-scrim-bg: rgba(54, 40, 22, 0.28);
 }
 
 .stall-modal-wrap.ending-wrap {
-  background: rgba(46, 32, 16, 0.52);
+  --modal-scrim-bg: rgba(46, 32, 16, 0.52);
 }
 
 .stall-modal-card {
@@ -4775,6 +4866,8 @@ html, body {
   text-shadow: 0 3px 0 rgba(20, 74, 46, 0.72), 0 1px 6px rgba(18, 60, 38, 0.36);
 }
 
+/* 提高特异性覆盖通用 .sound-btn svg 的 54% 缩放规则，确保静音红斜杠完整斜穿整个圆形喇叭图标 */
+.sound-btn svg.stall-sound-mute-slash,
 .stall-sound-mute-slash {
   position: absolute;
   inset: 0;
@@ -5149,6 +5242,533 @@ html[data-lang='en'] .title-en-pill {
 }
 
 
+/* ==========================================================================
+ * 第一性原则大图标化 UI：手机大号纯图标木圆钮 + 动态指示箭头 + 极简 HUD 图标
+ * ========================================================================== */
+
+.hud-label-iconic:empty {
+  display: none;
+}
+
+.mini-icon {
+  font-size: 24px;
+  line-height: 1;
+}
+
+.plaque-icon {
+  font-size: 36px !important;
+  line-height: 1 !important;
+  letter-spacing: 0 !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-left: 6px;
+}
+
+#ui-stage[data-orientation='portrait'] .plaque-icon {
+  font-size: 40px !important;
+}
+
+.hud-cue-hop {
+  display: inline-block;
+  margin-left: 4px;
+  animation: gc-hop-up 720ms ease-in-out infinite;
+}
+
+/* 结算弹窗底部大号纯图标软黏土圆钮坞（彻底取代细扁小字条，手机拇指盲点超爽） */
+.stall-icon-dock {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 28px;
+  width: 100%;
+  padding-top: 8px;
+}
+
+.stall-icon-circle-btn {
+  position: relative;
+  width: 104px;
+  height: 104px;
+  padding: 0;
+  border-radius: 50%;
+  border: 5px solid #c68d4a;
+  background: radial-gradient(circle at 35% 28%, #fffef8 0%, #faebd0 65%, #eed4a8 100%);
+  box-shadow:
+    0 7px 0 #8f5c24,
+    0 14px 24px rgba(58, 34, 10, 0.3),
+    inset 0 4px 0 rgba(255, 255, 255, 0.9);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  flex: none;
+  pointer-events: auto;
+  transition: transform 130ms cubic-bezier(0.34, 1.56, 0.64, 1), filter 130ms ease, box-shadow 130ms ease;
+}
+
+.stall-icon-circle-btn.hidden {
+  display: none;
+}
+
+.stall-icon-circle-btn:hover {
+  transform: translateY(-4px) scale(1.06);
+  filter: brightness(1.04);
+}
+
+.stall-icon-circle-btn:active {
+  transform: translateY(3px) scale(0.94);
+  box-shadow:
+    0 3px 0 #8f5c24,
+    0 8px 14px rgba(58, 34, 10, 0.24),
+    inset 0 3px 0 rgba(255, 255, 255, 0.85);
+}
+
+.stall-icon-circle-btn:focus-visible {
+  outline: 5px solid #fff7d6;
+  outline-offset: 4px;
+}
+
+.stall-circle-svg {
+  width: 60%;
+  height: 60%;
+  display: block;
+  pointer-events: none;
+}
+
+.home-mode-back-circle {
+  width: 82px;
+  height: 82px;
+  border-width: 4px;
+}
+
+/* 竖屏 & 移动端：进一步放大纯图标圆钮尺寸（≥54 CSS px），确保单手拇指轻松盲点 */
+#ui-stage[data-orientation='portrait'] .stall-icon-dock {
+  gap: 36px;
+  padding-top: 12px;
+}
+
+#ui-stage[data-orientation='portrait'] .stall-icon-circle-btn {
+  width: 138px;
+  height: 138px;
+  border-width: 6px;
+  box-shadow:
+    0 9px 0 #8f5c24,
+    0 16px 28px rgba(58, 34, 10, 0.34),
+    inset 0 5px 0 rgba(255, 255, 255, 0.92);
+}
+
+#ui-stage[data-orientation='portrait'] .home-mode-back-circle {
+  width: 112px;
+  height: 112px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .stall-icon-dock {
+  gap: 38px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .stall-icon-circle-btn {
+  width: max(152px, var(--touch-min-design-px, 140px));
+  height: max(152px, var(--touch-min-design-px, 140px));
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .home-mode-back-circle {
+  width: max(126px, var(--touch-min-design-px, 124px));
+  height: max(126px, var(--touch-min-design-px, 124px));
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .stall-icon-circle-btn {
+  width: 120px;
+  height: 120px;
+}
+
+/* 第一关纯动态图标实操引导胶囊（零长句，靠方向滑动/跳动/交替箭头一秒看懂） */
+.guide-banner-iconic {
+  padding: 12px 28px 14px;
+  gap: 8px;
+  min-width: 0;
+  width: auto;
+}
+
+.guide-banner-iconic.is-pop-alt {
+  animation: guide-banner-pop-alt 280ms cubic-bezier(0.22, 1.45, 0.36, 1) both;
+}
+
+@keyframes guide-banner-pop-alt {
+  from { opacity: 0; transform: translateX(-50%) translateY(-10px) scale(0.94); }
+  to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+}
+
+.guide-icon-cue {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  font-size: 40px;
+  line-height: 1.05;
+  white-space: nowrap;
+}
+
+.guide-icon-cue .gc-icon {
+  display: inline-flex;
+  align-items: center;
+}
+
+.guide-icon-cue .gc-arrow {
+  display: inline-flex;
+  align-items: center;
+  font-weight: 900;
+  color: #e6761b;
+  text-shadow: 0 3px 0 rgba(124, 58, 12, 0.25);
+}
+
+.gc-slide-left {
+  animation: gc-slide-left 680ms ease-in-out infinite;
+}
+
+.gc-slide-right {
+  animation: gc-slide-right 680ms ease-in-out infinite;
+}
+
+.gc-hop-up {
+  animation: gc-hop-up 640ms ease-in-out infinite;
+}
+
+.gc-alt-pulse {
+  color: #168be0 !important;
+  animation: gc-alt-pulse 420ms ease-in-out infinite alternate;
+}
+
+@keyframes gc-slide-left {
+  0%, 100% { transform: translateX(6px); opacity: 0.72; }
+  50% { transform: translateX(-8px); opacity: 1; }
+}
+
+@keyframes gc-slide-right {
+  0%, 100% { transform: translateX(-6px); opacity: 0.72; }
+  50% { transform: translateX(8px); opacity: 1; }
+}
+
+@keyframes gc-hop-up {
+  0%, 100% { transform: translateY(5px); opacity: 0.8; }
+  50% { transform: translateY(-7px); opacity: 1; }
+}
+
+@keyframes gc-alt-pulse {
+  from { transform: scale(0.94); }
+  to { transform: scale(1.12); }
+}
+
+#ui-stage[data-orientation='portrait'] .guide-icon-cue {
+  font-size: 48px;
+  gap: 16px;
+}
+
+/* ── 第 10 关终章：暖白全屏转场幕布 + 100% 纯净无控件全屏结局视频 + 右上角跳过 + 双模式选择框 ── */
+.finale-white-veil {
+  position: absolute;
+  top: calc(-1 * var(--stage-bleed-y, 0px));
+  bottom: calc(-1 * var(--stage-bleed-y, 0px));
+  left: calc(-1 * var(--stage-bleed-x, 0px));
+  right: calc(-1 * var(--stage-bleed-x, 0px));
+  background: radial-gradient(circle at 50% 48%, #ffffff 0%, #fffdf5 62%, #fff7e2 100%);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 40;
+}
+
+.finale-white-veil.is-fading-out {
+  transition: opacity 780ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ending-cinema-wrap {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  z-index: 40;
+}
+
+.ending-cinema-stage {
+  position: absolute;
+  top: calc(-1 * var(--stage-bleed-y, 0px));
+  bottom: calc(-1 * var(--stage-bleed-y, 0px));
+  left: calc(-1 * var(--stage-bleed-x, 0px));
+  right: calc(-1 * var(--stage-bleed-x, 0px));
+  background: radial-gradient(circle at 50% 48%, #261b12 0%, #0d0906 82%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.ending-cinema-video {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  pointer-events: none;
+  user-select: none;
+  outline: none;
+  background: transparent;
+}
+
+#ui-stage[data-orientation='portrait'] .ending-cinema-video {
+  object-fit: contain;
+}
+
+/* 彻底隐藏各浏览器视频原生控件条/播放按钮/画中画按钮 */
+.ending-cinema-video::-webkit-media-controls,
+.ending-cinema-video::-webkit-media-controls-enclosure,
+.ending-cinema-video::-webkit-media-controls-panel,
+.ending-cinema-video::-webkit-media-controls-play-button,
+.ending-cinema-video::-webkit-media-controls-start-playback-button,
+.ending-cinema-video::-webkit-media-controls-overlay-play-button {
+  display: none !important;
+  opacity: 0 !important;
+  -webkit-appearance: none !important;
+}
+
+.ending-skip-btn {
+  position: absolute;
+  top: 28px;
+  right: 32px;
+  z-index: 15;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 14px 30px;
+  min-height: 70px;
+  min-width: 148px;
+  border-radius: 999px;
+  border: 3px solid rgba(255, 246, 224, 0.78);
+  background: rgba(26, 17, 9, 0.68);
+  color: #fffbf0;
+  font-size: 28px;
+  font-weight: 900;
+  letter-spacing: 0.6px;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.42);
+  transition: transform 120ms cubic-bezier(0.34, 1.56, 0.64, 1), background 120ms ease;
+}
+
+.ending-skip-btn:hover {
+  background: rgba(48, 32, 16, 0.84);
+  transform: translateY(-2px) scale(1.03);
+}
+
+.ending-skip-btn:active {
+  transform: translateY(2px) scale(0.96);
+}
+
+.ending-skip-ico {
+  font-size: 0.96em;
+  line-height: 1;
+}
+
+.ending-cinema-wrap .ending-play-overlay {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  inset: auto;
+  transform: translate(-50%, -50%);
+  width: 148px;
+  height: 148px;
+  border-radius: 50%;
+  border: 5px solid #fff8e6;
+  background: radial-gradient(circle at 38% 32%, #ffdf82, #e88e25);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  z-index: 14;
+  cursor: pointer;
+}
+
+.ending-cinema-wrap .ending-play-icon {
+  width: auto;
+  height: auto;
+  background: none;
+  box-shadow: none;
+  color: #fffef8;
+  font-size: 62px;
+  margin-left: 8px;
+  line-height: 1;
+}
+
+.ending-choice-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  pointer-events: auto;
+  isolation: isolate;
+}
+
+.ending-choice-backdrop::before {
+  content: '';
+  position: absolute;
+  top: calc(-1 * var(--stage-bleed-y, 0px));
+  bottom: calc(-1 * var(--stage-bleed-y, 0px));
+  left: calc(-1 * var(--stage-bleed-x, 0px));
+  right: calc(-1 * var(--stage-bleed-x, 0px));
+  background: radial-gradient(circle at 50% 42%, rgba(28, 19, 12, 0.56), rgba(10, 7, 4, 0.8));
+  pointer-events: none;
+  z-index: -1;
+}
+
+.ending-choice-card {
+  width: 920px;
+  max-width: 94%;
+  position: relative;
+  z-index: 2;
+  animation: modal-pop-in 260ms cubic-bezier(0.22, 1.18, 0.36, 1) both;
+}
+
+.ending-choice-board {
+  padding: 26px 32px 30px;
+  gap: 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.ending-choice-card .ending-title {
+  margin: 8px 0 0;
+  font-size: 46px;
+  font-weight: 900;
+  color: #6b3508;
+  text-shadow: 0 3px 0 rgba(255, 252, 236, 0.92);
+}
+
+.ending-choice-card .ending-stats-row {
+  font-size: 28px;
+  gap: 16px;
+  padding: 10px 24px;
+  border-radius: 999px;
+  background: rgba(255, 249, 232, 0.9);
+  border: 2px solid rgba(196, 142, 74, 0.42);
+}
+
+.ending-choice-actions {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px;
+  margin-top: 6px;
+}
+
+.ending-mode-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 98px;
+  padding: 18px 20px;
+  border-radius: 30px;
+  border: 4px solid #fff8e4;
+  color: #fffef9;
+  font-size: 30px;
+  font-weight: 900;
+  letter-spacing: 0.4px;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  text-shadow: 0 3px 0 rgba(0, 0, 0, 0.24);
+  transition: transform 130ms cubic-bezier(0.34, 1.56, 0.64, 1), filter 120ms ease;
+}
+
+.ending-mode-btn.is-stage {
+  background: linear-gradient(180deg, #5cc28c 0%, #349567 100%);
+  box-shadow: 0 9px 0 #1f6845, 0 14px 26px rgba(24, 78, 52, 0.34);
+}
+
+.ending-mode-btn.is-endless {
+  background: linear-gradient(180deg, #4db7ff 0%, #1d7ed8 100%);
+  box-shadow: 0 9px 0 #125296, 0 14px 26px rgba(18, 82, 150, 0.36);
+}
+
+.ending-mode-btn:hover {
+  transform: translateY(-3px) scale(1.02);
+  filter: brightness(1.05);
+}
+
+.ending-mode-btn:active {
+  transform: translateY(4px) scale(0.97);
+}
+
+.ending-mode-ico {
+  font-size: 1.18em;
+  line-height: 1;
+}
+
+.ending-choice-card .stall-icon-dock .stall-img-sound-btn {
+  width: 104px;
+  height: 104px;
+  flex: none;
+  border-radius: 50%;
+}
+
+#ui-stage[data-orientation='portrait'] .ending-skip-btn {
+  min-height: 84px;
+  min-width: 172px;
+  padding: 16px 36px;
+  font-size: 34px;
+}
+
+#ui-stage[data-orientation='portrait'] .ending-choice-card {
+  width: 960px;
+}
+
+#ui-stage[data-orientation='portrait'] .ending-choice-card .ending-title {
+  font-size: 52px;
+}
+
+#ui-stage[data-orientation='portrait'] .ending-choice-actions {
+  grid-template-columns: 1fr;
+  gap: 20px;
+}
+
+#ui-stage[data-orientation='portrait'] .ending-mode-btn {
+  min-height: 118px;
+  font-size: 38px;
+  border-radius: 34px;
+}
+
+#ui-stage[data-orientation='portrait'] .ending-choice-card .stall-icon-dock .stall-img-sound-btn {
+  width: 138px;
+  height: 138px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .ending-choice-card .stall-icon-dock .stall-img-sound-btn {
+  width: max(152px, var(--touch-min-design-px, 152px));
+  height: max(152px, var(--touch-min-design-px, 152px));
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .ending-choice-card {
+  width: 780px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .ending-choice-board {
+  padding: 18px 24px 20px;
+  gap: 12px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .ending-mode-btn {
+  min-height: 82px;
+  font-size: 28px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .ending-choice-card .stall-icon-dock .stall-img-sound-btn {
+  width: 120px;
+  height: 120px;
+}
+
 /* 系统开启「减少动态效果」时关闭装饰性动画 */
 @media (prefers-reduced-motion: reduce) {
   .fx-speed { display: none; }
@@ -5164,8 +5784,16 @@ html[data-lang='en'] .title-en-pill {
   .rank-spinner,
   .hud-timer-pill.is-urgent,
   .start-countdown-num.pop,
+  .start-countdown-num.pop-alt,
   .final-ten-num.tick,
+  .final-ten-num.tick-alt,
   .guide-banner.is-pop,
+  .guide-banner-iconic.is-pop-alt,
+  .hud-cue-hop,
+  .gc-slide-left,
+  .gc-slide-right,
+  .gc-hop-up,
+  .gc-alt-pulse,
   .guide-mobile-pointer .guide-hand-mover,
   .guide-mobile-pointer .guide-tap-ripple,
   .guide-pc-hand .guide-hand-mover,

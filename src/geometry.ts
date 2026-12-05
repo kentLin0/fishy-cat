@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { ProceduralTextureSet } from './textures';
 import type { StallKind } from './types';
+import type { HumanoidBoneSet } from './auto-rig';
 
 /** 街道与玩法共享几何尺寸（视觉与碰撞统一数据源） */
 export const WORLD_METRICS = {
@@ -484,6 +485,8 @@ export interface GlbCatAnimParams {
   lightningLevel: number;
   catZ: number;
   weaveAmp: number;
+  /** 动态嘴巴张合度：0 = 完全闭合，1 = 喵叫大张嘴 */
+  mouthOpen?: number;
 }
 
 export interface CatRig {
@@ -516,6 +519,8 @@ export interface CatRig {
   applyLightning: (lt: number) => SnakeCoatState;
   /** GLB 骨骼角色专属动画混合与上墙蛇形过渡驱动 */
   updateGlbAnimation?: (params: GlbCatAnimParams) => void;
+  /** 动态控制主角嘴巴张合度（0 = 闭合微笑，1 = 喵叫大张口） */
+  setMouthOpen?: (open: number) => void;
   disposeCoat: () => void;
 }
 
@@ -798,6 +803,31 @@ export interface VendorRig {
   alertMark: THREE.Group;
   /** 巡街路人肩上的扁担与两只鱼筐（随步伐上下颠、左右晃）；摊贩为 null */
   carry: THREE.Group | null;
+  /** 是否已升级为高保真 GLB 商贩模型 */
+  isGlbBacked?: boolean;
+  /** 当前使用的 GLB 角色标识 */
+  glbId?: string;
+  /** 手持武器是否已升级为 3D 扫把 GLB */
+  hasGlbBroom?: boolean;
+  /** 头顶「!」感叹号基准 Y 高度 */
+  alertBaseY?: number;
+  /** 巡街扁担基准 Y 高度 */
+  carryBaseY?: number;
+  /** 巡街挑担时右臂骨骼欧拉角（左臂取 Y/Z 镜像），双掌恰好托握在扁担上 */
+  /** 挑担时扶扁担那条手臂（leftArm，-X 侧）的大臂/肘过渡/小臂三骨姿态（脊柱本地空间） */
+  carryArmPose?: {
+    upper: THREE.Quaternion;
+    elbow: THREE.Quaternion;
+    elbowPos: THREE.Vector3;
+    elbowScale: THREE.Vector3;
+    fore: THREE.Quaternion;
+  };
+  /** 持扫把右手枢轴基准 Y 高度 */
+  armBaseY?: number;
+  /** 高面数 GLB 网格列表（用于按相机距离动态切换 castShadow，兼顾阴影观感与核显帧率） */
+  shadowMeshes?: THREE.Mesh[];
+  /** 程序化 GPU 蒙皮骨骼句柄（驱动真实双臂摆动、右手连臂高举扫把、双腿迈步与转头） */
+  bones?: HumanoidBoneSet;
 }
 
 /**
@@ -1175,9 +1205,9 @@ export function createFishStallModel(
   badge.rotation.y = inward * 0.18;
   root.add(badge);
 
-  // 桌旁小木筐装饰
+  // 桌旁小木筐装饰（移至桌尾靠墙角，完整腾出 +Z 侧给立体商贩站立零穿模）
   const crate = new THREE.Mesh(geo.track(new THREE.CylinderGeometry(0.32, 0.26, 0.44, 14)), mats.basinRim);
-  crate.position.set(-inward * 0.35, 0.22, 1.65);
+  crate.position.set(-inward * 0.52, 0.22, -1.62);
   root.add(crate);
 
   // 棚架立柱（偏围墙侧，给前排货盘让出俯视视野）
@@ -1308,7 +1338,7 @@ export function createFishStallModel(
   const baitRing = new THREE.Mesh(geo.track(new THREE.RingGeometry(0.68, 0.92, 26)), mats.baitRing);
   baitRing.rotation.x = -Math.PI / 2;
   baitRing.position.set(inward * 1.25, 0.03, 0);
-  baitRing.visible = kind === 'fish';
+  baitRing.visible = false;
   root.add(baitRing);
 
   // 双倍大金鱼专属亮金外环（第 5 关起刷出双倍大金鱼时点亮）
@@ -1746,4 +1776,208 @@ export function createStreetSegment(
   // 防盗网三组 InstancedMesh 保持实例化。每段从约 220 个网格降到约 30 个绘制批次。
   mergeStaticMeshes(g, geo);
   return g;
+}
+
+export interface FinaleCatDoorRig {
+  root: THREE.Group;
+  glowHalo: THREE.Mesh;
+  floorGlow: THREE.Mesh;
+  portalLight: THREE.PointLight;
+  haloMat: THREE.MeshBasicMaterial;
+  floorGlowMat: THREE.MeshBasicMaterial;
+  dispose: () => void;
+}
+
+function createSoftPortalGlowTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  const grad = ctx.createRadialGradient(size * 0.5, size * 0.5, size * 0.04, size * 0.5, size * 0.5, size * 0.5);
+  grad.addColorStop(0, 'rgba(255, 255, 255, 1.0)');
+  grad.addColorStop(0.28, 'rgba(255, 253, 244, 0.92)');
+  grad.addColorStop(0.58, 'rgba(255, 248, 224, 0.42)');
+  grad.addColorStop(1, 'rgba(255, 248, 224, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * 第 10 关终章「死胡同墙壁 + 散发柔和白光的圆拱猫洞」：
+ * 横贯整条街巷并与两侧白墙、防盗网无缝闭合，中央圆拱猫洞透出温暖纯净的白色亮光。
+ */
+export function createFinaleCatDoorModel(mats: MaterialLibrary, geo: GeometryTracker): FinaleCatDoorRig {
+  const root = new THREE.Group();
+  root.visible = false;
+
+  const wallW = WORLD_METRICS.WALL_CENTER_X * 2 + 2.4;
+  const wallH = 3.75;
+  const wallDepth = 0.92;
+  const doorHalfW = 0.86;
+  const doorStraightH = 1.08;
+  const doorArchR = doorHalfW;
+
+  // 带中央圆拱猫洞开口的死胡同实体白墙
+  const wallShape = new THREE.Shape();
+  wallShape.moveTo(-wallW * 0.5, 0);
+  wallShape.lineTo(-doorHalfW, 0);
+  wallShape.lineTo(-doorHalfW, doorStraightH);
+  wallShape.absarc(0, doorStraightH, doorArchR, Math.PI, 0, true);
+  wallShape.lineTo(doorHalfW, 0);
+  wallShape.lineTo(wallW * 0.5, 0);
+  wallShape.lineTo(wallW * 0.5, wallH);
+  wallShape.lineTo(-wallW * 0.5, wallH);
+  wallShape.closePath();
+
+  const wallGeo = geo.track(
+    new THREE.ExtrudeGeometry(wallShape, { depth: wallDepth, bevelEnabled: false, curveSegments: 24 }),
+  );
+  wallGeo.translate(0, 0, -wallDepth * 0.5);
+  const wallMesh = new THREE.Mesh(wallGeo, mats.whiteWall);
+  wallMesh.castShadow = true;
+  wallMesh.receiveShadow = true;
+  root.add(wallMesh);
+
+  // 墙顶柔青压顶瓦片 + 齐整防盗网栏杆（与左右街墙统一）
+  const coping = new THREE.Mesh(
+    geo.track(new THREE.BoxGeometry(wallW + 0.2, 0.2, wallDepth + 0.16)),
+    mats.wallTile,
+  );
+  coping.position.set(0, wallH + 0.08, 0);
+  coping.castShadow = true;
+  coping.receiveShadow = true;
+  root.add(coping);
+
+  const barH = 0.85;
+  const barGeo = geo.track(new THREE.CylinderGeometry(0.048, 0.052, barH, 8));
+  const capGeo = geo.track(new THREE.SphereGeometry(0.068, 8, 8));
+  for (let bx = -wallW * 0.45; bx <= wallW * 0.45 + 0.01; bx += 0.92) {
+    const bar = new THREE.Mesh(barGeo, mats.fenceRailDark);
+    bar.position.set(bx, wallH + 0.18 + barH * 0.5, 0);
+    const cap = new THREE.Mesh(capGeo, mats.fenceCapBright);
+    cap.position.set(bx, wallH + 0.18 + barH + 0.04, 0);
+    root.add(bar, cap);
+  }
+
+  // 猫洞外沿暖木圆润门框 + 顶部俏皮一对小猫耳门楣
+  const frameOuter = new THREE.Shape();
+  const framePad = 0.16;
+  frameOuter.moveTo(-(doorHalfW + framePad), 0);
+  frameOuter.lineTo(-(doorHalfW + framePad), doorStraightH);
+  frameOuter.absarc(0, doorStraightH, doorArchR + framePad, Math.PI, 0, true);
+  frameOuter.lineTo(doorHalfW + framePad, 0);
+  frameOuter.lineTo(doorHalfW, 0);
+  frameOuter.lineTo(doorHalfW, doorStraightH);
+  frameOuter.absarc(0, doorStraightH, doorArchR, 0, Math.PI, false);
+  frameOuter.lineTo(-doorHalfW, 0);
+  frameOuter.closePath();
+
+  const frameGeo = geo.track(
+    new THREE.ExtrudeGeometry(frameOuter, { depth: 0.14, bevelEnabled: false, curveSegments: 24 }),
+  );
+  const frameMesh = new THREE.Mesh(frameGeo, mats.wood);
+  frameMesh.position.set(0, 0, wallDepth * 0.5 - 0.02);
+  frameMesh.castShadow = true;
+  root.add(frameMesh);
+
+  // 猫洞顶左右一对暖木小猫耳装饰
+  const earGeo = geo.track(new THREE.ConeGeometry(0.24, 0.44, 12));
+  for (const s of [-1, 1] as const) {
+    const ear = new THREE.Mesh(earGeo, mats.wood);
+    ear.position.set(s * 0.62, doorStraightH + doorArchR + 0.06, wallDepth * 0.5 + 0.04);
+    ear.rotation.z = -s * 0.34;
+    ear.scale.set(1, 1, 0.42);
+    root.add(ear);
+  }
+
+  // 猫洞内部纯白高亮自发光通道（从洞口望进去是纯净耀眼的暖白色亮光！）
+  const coreShape = new THREE.Shape();
+  coreShape.moveTo(-doorHalfW - 0.04, 0);
+  coreShape.lineTo(-doorHalfW - 0.04, doorStraightH);
+  coreShape.absarc(0, doorStraightH, doorArchR + 0.04, Math.PI, 0, true);
+  coreShape.lineTo(doorHalfW + 0.04, 0);
+  coreShape.closePath();
+  const coreMat = new THREE.MeshBasicMaterial({ color: '#ffffff', side: THREE.DoubleSide });
+  const coreMesh = new THREE.Mesh(geo.track(new THREE.ShapeGeometry(coreShape, 24)), coreMat);
+  coreMesh.position.set(0, 0, -wallDepth * 0.35);
+  root.add(coreMesh);
+
+  // 猫洞内壁也铺纯白发光过渡衬里，防止侧面看到暗灰厚度
+  const innerLinerMat = new THREE.MeshBasicMaterial({ color: '#fffdf4', side: THREE.BackSide });
+  const innerLiner = new THREE.Mesh(
+    geo.track(new THREE.CylinderGeometry(doorArchR + 0.01, doorArchR + 0.01, wallDepth + 0.08, 24, 1, true, 0, Math.PI)),
+    innerLinerMat,
+  );
+  innerLiner.rotation.x = Math.PI * 0.5;
+  innerLiner.rotation.z = Math.PI * 0.5;
+  innerLiner.position.set(0, doorStraightH, 0);
+  root.add(innerLiner);
+
+  // 洞口溢出的柔和暖白光晕 + 地面白色柔光光毯
+  const glowTex = createSoftPortalGlowTexture();
+  const haloMat = new THREE.MeshBasicMaterial({
+    map: glowTex,
+    color: '#fffef8',
+    transparent: true,
+    opacity: 0.55,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+  // 光晕轻微内嵌在木质猫耳门框后方，既透出柔白圣光又完整保留可爱圆拱猫耳门框轮廓
+  const glowHalo = new THREE.Mesh(geo.track(new THREE.PlaneGeometry(3.3, 3.0)), haloMat);
+  glowHalo.position.set(0, 1.18, wallDepth * 0.5 - 0.08);
+  root.add(glowHalo);
+
+  const floorGlowMat = new THREE.MeshBasicMaterial({
+    map: glowTex,
+    color: '#fffdf2',
+    transparent: true,
+    opacity: 0.72,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+  const floorGlow = new THREE.Mesh(geo.track(new THREE.PlaneGeometry(4.6, 5.4)), floorGlowMat);
+  floorGlow.rotation.x = -Math.PI * 0.5;
+  floorGlow.position.set(0, 0.04, wallDepth * 0.5 + 2.2);
+  root.add(floorGlow);
+
+  // 洞口柔和暖白点光源，照亮缓步靠近猫洞的橘猫毛发
+  const portalLight = new THREE.PointLight('#fff8e6', 2.8, 13, 1.5);
+  portalLight.position.set(0, 1.35, wallDepth * 0.5 + 1.2);
+  root.add(portalLight);
+
+  // 墙根两侧装点暖阳灌木与小花，与两侧街景自然融合
+  for (const s of [-1, 1] as const) {
+    const bush = createBushCluster(mats, geo, s < 0 ? 11 : 14);
+    bush.position.set(s * 3.1, 0, wallDepth * 0.5 + 0.55);
+    enableShadows(bush, true, true);
+    root.add(bush);
+  }
+
+  // 墙后暖色草坡遮挡远方地平线，强化死胡同归宿感
+  const backdrop = new THREE.Mesh(geo.track(new THREE.BoxGeometry(wallW + 6, wallH + 0.5, 0.4)), mats.houseWall);
+  backdrop.position.set(0, (wallH + 0.5) * 0.5, -wallDepth * 0.5 - 0.35);
+  root.add(backdrop);
+
+  return {
+    root,
+    glowHalo,
+    floorGlow,
+    portalLight,
+    haloMat,
+    floorGlowMat,
+    dispose: () => {
+      coreMat.dispose();
+      innerLinerMat.dispose();
+      haloMat.dispose();
+      floorGlowMat.dispose();
+      glowTex.dispose();
+    },
+  };
 }

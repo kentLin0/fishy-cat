@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import gameConfig from '../configs/game.json';
 import './style.css';
 import './ui/home-rank-3d.css';
+import './ui/hud-v2.css';
 import { createPlatformBridge } from './platform-bridge';
 import { getLocale, initI18n, isOpenGameHosted, L, subscribeLocale } from './i18n';
 import { initUiStage } from './display/ui-stage';
@@ -14,6 +15,7 @@ import { PlayerProgression } from './progression';
 import { GameLeaderboardService } from './leaderboard-service';
 import { CatGoingOutGame } from './game';
 import { preloadYuziGlb } from './yuzi-glb';
+import { preloadCoreVendorGlbs, preloadRemainingVendorGlbs } from './vendor-glb';
 import { CAT_SHOP_ENABLED, GameUiController } from './ui';
 import { preloadGameVisualAssets } from './ui/asset-preloader';
 import { failLoadingScreen, finishLoadingScreen, getLoadingState, setLoadingStage } from './loading';
@@ -34,6 +36,10 @@ declare global {
   interface Window {
     __GAME_PROBE__?: {
       snapshot(): GameProbeSnapshot;
+      setDebugMouthOpen?(value: number | null): void;
+      triggerMeow?(): void;
+      triggerLevelClear?(level?: number): void;
+      stepFrame?(dtSec?: number): void;
     };
   }
 }
@@ -99,6 +105,8 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
 const yuziGlbPromise = preloadYuziGlb(maxAnisotropy);
+// 首屏同步预加载卖鱼大叔与木柄扫把（首页正前方摊位即见高清 3D 模型），其余 4 位商贩紧随后台并发热升级
+const coreVendorGlbPromise = preloadCoreVendorGlbs(maxAnisotropy);
 setLoadingStage(44, 'webgl-ready', L('正在摆好鱼摊和水果摊…', 'Setting up fish & fruit stalls…'));
 
 const scene = new THREE.Scene();
@@ -148,6 +156,9 @@ uiController = new GameUiController(container, uiStage, safeArea, platform, inpu
     }
     game?.startRun(level);
   },
+  onStartEndless: () => {
+    game?.startEndlessRun();
+  },
   onPreviewLevel: (level) => {
     game?.setSelectedLevel(level);
   },
@@ -195,8 +206,13 @@ game = new CatGoingOutGame(
   {
     onHudUpdate: (hud) => uiController?.update(hud),
     onToast: (toast) => uiController?.showToast(toast),
-    onFishEarned: (delta, runFishEaten) => {
+    onFishEarned: (delta, runFishEaten, mode) => {
       progression.recordFishEarned(delta, runFishEaten);
+      if (mode === 'endless') {
+        if (progression.recordEndlessFishProgress(runFishEaten)) {
+          void leaderboardService.reportEndlessBestFish(progression.getState().endlessBestFish);
+        }
+      }
     },
     onLevelCleared: (level, runFishEaten, clearTimeMs) => {
       const rec = progression.recordLevelCleared(level, runFishEaten, clearTimeMs);
@@ -215,6 +231,19 @@ game = new CatGoingOutGame(
       if (level >= 10 || latest.highestLevelCleared >= 10) {
         platformBridge.unlockAchievement?.('all_stages_clear');
       }
+      return rec;
+    },
+    onEndlessFinished: (runFishEaten, elapsedMs) => {
+      const rec = progression.recordEndlessRunFinished(runFishEaten, elapsedMs);
+      const latest = progression.getState();
+      if (latest.endlessBestFish > 0) {
+        void leaderboardService.reportEndlessBestFish(latest.endlessBestFish);
+      }
+      platformBridge.trackEvent?.('endless_finished', {
+        duration_ms: Math.floor(elapsedMs),
+        score: runFishEaten,
+        result: 'completed',
+      });
       return rec;
     },
     onRunFinished: (runFishEaten) => {
@@ -237,11 +266,14 @@ const unsubProgress = progression.subscribe((state) => {
   game?.syncProgressFromStore();
 });
 
-// 身份就绪后将已有各关最快通关耗时与全通总用时同步上报全服速通榜（失败不阻断游玩）
+// 身份就绪后将已有各关最快通关耗时、全通总用时及无限模式最高鱼数同步上报全服榜（失败不阻断游玩）
 const syncLeaderboardOnActive = (): void => {
   const s = progression.getState();
   if (s.highestLevelCleared > 0 || Object.keys(s.levelBestTimesMs).length > 0) {
     void leaderboardService.reportBestTimes(s.levelBestTimesMs, s.bestTotalClearMs);
+  }
+  if (s.endlessBestFish > 0) {
+    void leaderboardService.reportEndlessBestFish(s.endlessBestFish);
   }
 };
 void platformBridge.whenReady().then(() => {
@@ -364,6 +396,8 @@ window.__GAME_PROBE__ = {
       totalFishEarned: prog.totalFishEarned,
       currentLevel: prog.currentLevel,
       highestLevelCleared: prog.highestLevelCleared,
+      endlessBestFish: prog.endlessBestFish,
+      endlessBestTimeMs: prog.endlessBestTimeMs,
       unlockedCats: prog.unlockedCats,
       shopVisible: rosterUi?.shopVisible ?? false,
       shopListedCats: rosterUi?.shopListedCats ?? [],
@@ -371,6 +405,27 @@ window.__GAME_PROBE__ = {
       lastSyncSource: prog.lastSyncSource,
     };
     return snap;
+  },
+  setDebugMouthOpen(value: number | null): void {
+    game?.setDebugMouthOpen(value);
+    if (game) {
+      game.update(0.016);
+      renderer.render(scene, camera);
+    }
+  },
+  triggerMeow(): void {
+    game?.debugTriggerMeow();
+  },
+  triggerLevelClear(level?: number): void {
+    game?.debugTriggerLevelClear(level);
+  },
+  stepFrame(dtSec = 1 / 60): void {
+    if (!game) return;
+    input.sample();
+    game.update(dtSec);
+    input.endFrame();
+    renderer.render(scene, camera);
+    game.markFrameRendered();
   },
 };
 
@@ -400,11 +455,15 @@ function renderLoop(now: number): void {
 // 同步提交首帧并通知预览就绪（保留平台 markReady 时序，同时结束内联 Loading 揭幕）
 const searchParams = new URLSearchParams(window.location.search);
 const coverShotParam = searchParams.get('coverShot');
+const coverMode: 'wide' | 'square' | 'auntie' | 'auntieTop' =
+  coverShotParam === 'square' || coverShotParam === 'auntie' || coverShotParam === 'auntieTop'
+    ? coverShotParam
+    : 'wide';
 const catPreviewParam = searchParams.get('catPreview');
 const catAngleParam = searchParams.get('angle');
 const headlessShotMode = Boolean(coverShotParam || (catPreviewParam && isCatId(catPreviewParam)));
 if (coverShotParam) {
-  game.setupCoverShowcase(coverShotParam === 'square' ? 'square' : 'wide');
+  game.setupCoverShowcase(coverMode);
   const uiRoot = document.getElementById('ui-root');
   if (uiRoot) uiRoot.style.display = 'none';
   const loadEl = document.getElementById('app-loading');
@@ -424,7 +483,7 @@ const syncYuziGlbModel = (loaded: boolean): void => {
   if (!loaded || !game) return;
   if (game.upgradeYuziToGlbIfActive()) {
     if (coverShotParam) {
-      game.setupCoverShowcase(coverShotParam === 'square' ? 'square' : 'wide');
+      game.setupCoverShowcase(coverMode);
     } else if (catPreviewParam === 'yuzi') {
       const angle =
         catAngleParam === 'side' || catAngleParam === 'back' || catAngleParam === 'wall'
@@ -436,6 +495,18 @@ const syncYuziGlbModel = (loaded: boolean): void => {
   }
 };
 
+const syncVendorGlbModels = (): void => {
+  if (isDisposed || !game) return;
+  if (game.upgradeVendorsToGlb() > 0) {
+    if (coverShotParam) {
+      game.setupCoverShowcase(coverMode);
+    }
+    if (!isContextLost) {
+      renderer.render(scene, camera);
+    }
+  }
+};
+
 input.sample();
 game.update(0);
 input.endFrame();
@@ -443,17 +514,30 @@ renderer.render(scene, camera);
 game.markFrameRendered();
 preview.afterRender();
 
-// 后台先起渲染循环预热着色器与 DPR，同时外层 #app-loading 严格等待所有关卡卡片/UI图片/字体/3D橘猫全部解码后再揭幕
+// 后台先起渲染循环预热着色器与 DPR，同时外层 #app-loading 严格等待所有关卡卡片/UI图片/字体/3D橘猫与核心商贩解码后再揭幕
 rafId = requestAnimationFrame(renderLoop);
 
 let isDisposed = false;
+const startBackgroundVendorPreload = (): Promise<void> =>
+  preloadRemainingVendorGlbs(maxAnisotropy, () => {
+    syncVendorGlbModels();
+  });
+
 const assetPreload = headlessShotMode
   ? {
-      ready: yuziGlbPromise
-        .then((loaded) => {
-          if (!isDisposed) syncYuziGlbModel(loaded);
-        })
-        .catch(() => {}),
+      ready: Promise.all([
+        yuziGlbPromise
+          .then((loaded) => {
+            if (!isDisposed) syncYuziGlbModel(loaded);
+          })
+          .catch(() => {}),
+        coreVendorGlbPromise
+          .then(() => {
+            syncVendorGlbModels();
+          })
+          .catch(() => {}),
+        coverShotParam ? startBackgroundVendorPreload().catch(() => {}) : Promise.resolve(),
+      ]).then(() => undefined),
       dispose: () => {},
     }
   : preloadGameVisualAssets({
@@ -462,6 +546,11 @@ const assetPreload = headlessShotMode
       extraTasks: [
         yuziGlbPromise.then((loaded) => {
           if (!isDisposed) syncYuziGlbModel(loaded);
+        }),
+        coreVendorGlbPromise.then(() => {
+          syncVendorGlbModels();
+          // 其余 4 位商贩紧随其后异步后台解码，绝不阻塞首屏揭幕
+          void startBackgroundVendorPreload();
         }),
       ],
       timeoutMs: 15000,

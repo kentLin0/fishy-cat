@@ -121,6 +121,16 @@
       "keep": "best",
       "min": 500,
       "max": 600000
+    },
+    {
+      "key": "endless_most_fish",
+      "order": "desc",
+      "label": "Endless Mode Most Fish",
+      "scoreLabel": "Fish",
+      "format": "integer",
+      "keep": "best",
+      "min": 1,
+      "max": 99999
     }
   ],
   "achievements": [

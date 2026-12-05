@@ -92,6 +92,34 @@ function decodeAudio(ctx: BaseAudioContext, data: ArrayBuffer): Promise<AudioBuf
   });
 }
 
+function extractMeowEnvelope(buf: AudioBuffer, stepSec = 0.02): Float32Array {
+  const ch = buf.getChannelData(0);
+  const stepSamples = Math.max(1, Math.floor(buf.sampleRate * stepSec));
+  const count = Math.max(1, Math.ceil(ch.length / stepSamples));
+  const raw = new Float32Array(count);
+  let peak = 0;
+  for (let i = 0; i < count; i++) {
+    const start = i * stepSamples;
+    const end = Math.min(ch.length, start + stepSamples);
+    let sumSq = 0;
+    for (let j = start; j < end; j++) {
+      const s = ch[j];
+      sumSq += s * s;
+    }
+    const rms = Math.sqrt(sumSq / Math.max(1, end - start));
+    raw[i] = rms;
+    if (rms > peak) peak = rms;
+  }
+  const out = new Float32Array(count);
+  if (peak <= 1e-5) return out;
+  for (let i = 0; i < count; i++) {
+    // 去掉底噪，放大中段元音能量，让嘴巴随猫叫声浪明显张合
+    const norm = Math.max(0, (raw[i] / peak - 0.07) / 0.93);
+    out[i] = Math.min(1, Math.pow(norm, 0.72));
+  }
+  return out;
+}
+
 export class GameAudio {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
@@ -106,6 +134,13 @@ export class GameAudio {
   private readonly rawMeows: Promise<ArrayBuffer[]>;
   private buffers: { base: AudioBuffer; chase: AudioBuffer } | null = null;
   private meowBuffers: AudioBuffer[] | null = null;
+  private meowEnvelopes: Float32Array[] | null = null;
+  private activeMeowVis: {
+    env: Float32Array | null;
+    startPerfMs: number;
+    durationMs: number;
+    scale: number;
+  } | null = null;
   private decoding: Promise<void> | null = null;
   private meowsDecoding: Promise<void> | null = null;
   private voice: MusicVoice | null = null;
@@ -124,6 +159,7 @@ export class GameAudio {
   private hum: LightningHum | null = null;
   private humSent = 0;
   private lastSparkAt = -1;
+  private lastWallStepAt = -10;
   private readonly sfxCounts: Record<string, number> = {};
 
   constructor() {
@@ -418,6 +454,7 @@ export class GameAudio {
         const decoded = await Promise.all(rawList.map((raw) => decodeAudio(ctx, raw.slice(0))));
         if (this.ctx !== ctx) return;
         this.meowBuffers = decoded;
+        this.meowEnvelopes = decoded.map((buf) => extractMeowEnvelope(buf));
         const pending = this.pendingMeow;
         this.pendingMeow = null;
         if (pending && performance.now() - pending.atMs <= 450 && !this.isSilenced()) {
@@ -726,11 +763,14 @@ export class GameAudio {
     return { ctx, bus: this.sfxBus };
   }
 
-  /** 墙头左右交替：拨弦步点随连击升调，闪电时叠加电击 zap 与概率电火花 */
+  /** 墙头左右交替：拨弦步点随连击升调，闪电时叠加电击 zap 与概率电火花（含 45ms 节流防快按堆积卡顿） */
   playWallStep(combo: number, lightningLevel = 0): void {
     const o = this.sfxOut();
     if (!o) return;
-    synthWallStep(o.ctx, o.bus, o.ctx.currentTime + 0.002, combo, lightningLevel, Math.random());
+    const now = o.ctx.currentTime;
+    if (now - this.lastWallStepAt < 0.045) return;
+    this.lastWallStepAt = now;
+    synthWallStep(o.ctx, o.bus, now + 0.002, combo, lightningLevel, Math.random());
     this.countSfx(lightningLevel > 0.35 ? 'wall-zap' : 'wall-step');
   }
 
@@ -851,6 +891,33 @@ export class GameAudio {
     this.startTitleMusic();
   }
 
+  /**
+   * 采样当前猫叫对应的嘴部张合幅度 (0 = 闭嘴, 1 = 大张口喵叫)：
+   * 音频已解码播放时严格跟随真实猫叫声浪包络，未解锁/静音时也可由短包络平滑驱动。
+   */
+  getMeowMouthOpen(nowPerfMs = performance.now()): number {
+    const vis = this.activeMeowVis;
+    if (!vis) return 0;
+    const elapsed = nowPerfMs - vis.startPerfMs;
+    if (elapsed < 0) return 0;
+    if (elapsed >= vis.durationMs) {
+      this.activeMeowVis = null;
+      return 0;
+    }
+    const u = elapsed / Math.max(1, vis.durationMs);
+    if (vis.env && vis.env.length > 1) {
+      const f = u * (vis.env.length - 1);
+      const i0 = Math.floor(f);
+      const i1 = Math.min(vis.env.length - 1, i0 + 1);
+      const frac = f - i0;
+      const val = vis.env[i0] * (1 - frac) + vis.env[i1] * frac;
+      return Math.min(1, Math.max(0, val * vis.scale));
+    }
+    // 兜底平滑「喵～」双峰韵律包络（快速张嘴 → 饱满发声 → 自然合拢）
+    const env = Math.sin(Math.min(1, u) * Math.PI) * (0.78 + 0.22 * Math.sin(u * Math.PI * 2.5));
+    return Math.min(1, Math.max(0, env * vis.scale));
+  }
+
   /** 播放真实录屏大嗓门猫叫（带防连刷冷却与情绪音高微调，避免重叠吵耳） */
   playMeow(mood: MeowMood = 'start', delay = 0): void {
     const o = this.sfxOut();
@@ -858,12 +925,24 @@ export class GameAudio {
       if (!this.isSilenced()) {
         this.pendingMeow = { mood, atMs: performance.now() };
       }
+      this.activeMeowVis = {
+        env: null,
+        startPerfMs: performance.now() + Math.max(0, delay) * 1000,
+        durationMs: mood === 'caught' ? 540 : mood === 'wrong' ? 380 : 480,
+        scale: mood === 'caught' ? 1.0 : 0.88,
+      };
       return;
     }
     const buffers = this.meowBuffers;
     if (!buffers || buffers.length === 0) {
       this.pendingMeow = { mood, atMs: performance.now() };
       void this.ensureMeowsDecoded();
+      this.activeMeowVis = {
+        env: null,
+        startPerfMs: performance.now() + Math.max(0, delay) * 1000,
+        durationMs: mood === 'caught' ? 540 : 460,
+        scale: 0.86,
+      };
       return;
     }
     const now = o.ctx.currentTime;
@@ -896,8 +975,16 @@ export class GameAudio {
     }
 
     const buffer = buffers[idx] ?? buffers[0];
+    const env = this.meowEnvelopes?.[idx] ?? this.meowEnvelopes?.[0] ?? null;
     this.stopActiveMeow(0.06);
-    const startAt = now + Math.max(0.002, delay);
+    const actualDelay = Math.max(0.002, delay);
+    const startAt = now + actualDelay;
+    this.activeMeowVis = {
+      env,
+      startPerfMs: performance.now() + actualDelay * 1000,
+      durationMs: Math.max(220, (buffer.duration / rate) * 1000),
+      scale: mood === 'caught' ? 1.0 : 0.94,
+    };
     const src = o.ctx.createBufferSource();
     src.buffer = buffer;
     src.playbackRate.value = rate;
@@ -929,10 +1016,26 @@ export class GameAudio {
     this.stopActiveMeow(0.05);
     this.pendingMeow = null;
     const o = this.sfxOut();
-    if (!o) return;
+    if (!o) {
+      this.activeMeowVis = {
+        env: null,
+        startPerfMs: performance.now() + 20,
+        durationMs: 560,
+        scale: 1.0,
+      };
+      return;
+    }
     const buffers = this.meowBuffers;
-    const meowBuf = buffers && buffers.length > 0 ? (buffers[1] ?? buffers[0]) : null;
+    const meowIdx = buffers && buffers.length > 1 ? 1 : 0;
+    const meowBuf = buffers && buffers.length > 0 ? (buffers[meowIdx] ?? buffers[0]) : null;
+    const meowEnv = this.meowEnvelopes?.[meowIdx] ?? this.meowEnvelopes?.[0] ?? null;
     synthCaught(o.ctx, o.bus, o.ctx.currentTime + 0.005, kind, meowBuf);
+    this.activeMeowVis = {
+      env: meowEnv,
+      startPerfMs: performance.now() + 25,
+      durationMs: meowBuf ? Math.max(280, (meowBuf.duration / 0.96) * 1000) : 540,
+      scale: 1.0,
+    };
     this.countSfx(`caught-${kind}`);
     if (meowBuf) {
       this.lastMeowAt = o.ctx.currentTime + 0.8;

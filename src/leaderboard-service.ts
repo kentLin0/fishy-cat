@@ -7,18 +7,20 @@ import type {
 } from './platform-bridge/contracts';
 
 /**
- * 全局唯一的最快通关云端排行榜 boardKey 常量（asc 升序：耗时越短排名越前）：
- * - fastest_all_clear：全 10 关总速通榜（10 关最佳用时之和，毫秒）
- * - fastest_level_1..fastest_level_10：各单关最快通关榜（毫秒）
+ * 全局云端排行榜 boardKey 常量：
+ * - fastest_all_clear：全 10 关总速通榜（asc 升序：总耗时越短越靠前，毫秒）
+ * - fastest_level_1..fastest_level_10：各单关最快通关榜（asc 升序，毫秒）
+ * - endless_most_fish：无限模式单局偷鱼数榜（desc 降序：偷鱼越多越靠前，条数）
  */
 export const BOARD_KEY_FASTEST_ALL = 'fastest_all_clear';
+export const BOARD_KEY_ENDLESS_FISH = 'endless_most_fish';
 
 export function boardKeyForLevel(level: number): string {
   const lv = Math.max(1, Math.min(TOTAL_LEVELS, Math.floor(level || 1)));
   return `fastest_level_${lv}`;
 }
 
-export type LeaderboardTab = 'all' | 'level';
+export type LeaderboardTab = 'all' | 'level' | 'endless';
 
 export type LeaderboardFetchStatus =
   | 'ok'
@@ -45,20 +47,29 @@ export function formatClearTimeMs(ms: number): string {
   return formatDurationMs(ms);
 }
 
+/** 将无限模式偷鱼条数格式化为双语榜单分值 */
+export function formatEndlessFishScore(fish: number): string {
+  const safe = Math.max(0, Math.floor(Number.isFinite(fish) ? fish : 0));
+  return L(`🐟 ${safe} 条`, `🐟 ${safe}`);
+}
+
 export function boardKeyForQuery(tab: LeaderboardTab, level: number): string {
-  return tab === 'all' ? BOARD_KEY_FASTEST_ALL : boardKeyForLevel(level);
+  if (tab === 'all') return BOARD_KEY_FASTEST_ALL;
+  if (tab === 'endless') return BOARD_KEY_ENDLESS_FISH;
+  return boardKeyForLevel(level);
 }
 
 /**
- * 平台无关的速通排行榜客户端（按最快通关耗时升序排名）：
+ * 平台无关的排行榜客户端（涵盖闯关速通升序榜 + 无限模式偷鱼降序榜）：
  * - 不等待 whenReady 才触发游戏首帧 ready；
- * - Craft 环境下桥接全服云端速通榜；独立 Web / OpenGame 未接远端榜时自动进入本机纪录模式；
+ * - Craft / OpenGame 环境下桥接对应全服云端榜；独立离线打开时自动回退为本机纪录模式；
  * - 区分平台身份未就绪与已就绪查榜失败，面板打开期间订阅迟到 active 自动重查；绝不造假榜。
  */
 export class GameLeaderboardService {
   private readonly bridge: PlatformBridge;
   private readonly board: LeaderboardAdapter;
   private lastReportedAllMs = 0;
+  private lastReportedEndlessFish = 0;
   private readonly lastReportedLevelMs = new Map<number, number>();
 
   constructor(bridge: PlatformBridge) {
@@ -80,6 +91,13 @@ export class GameLeaderboardService {
         scoreRange: [500, 600000],
       });
     }
+    // 无限模式偷鱼数榜（降序，偷鱼越多越靠前，范围 1 ~ 99999 条）
+    this.board.configure({
+      boardKey: BOARD_KEY_ENDLESS_FISH,
+      sortOrder: 'desc',
+      updatePolicy: 'BEST',
+      scoreRange: [1, 99999],
+    });
   }
 
   getSelfPlayerId(): string {
@@ -142,12 +160,44 @@ export class GameLeaderboardService {
   }
 
   /**
+   * 无限模式偷鱼入账、翻车结算或身份就绪时上报无限模式最高鱼数（降序：仅当刷新更高条数时上报）。
+   */
+  async reportEndlessBestFish(bestFish: number): Promise<void> {
+    if (!this.board.supported) return;
+    const safeFish = Math.floor(bestFish);
+    if (!(safeFish >= 1) || safeFish <= this.lastReportedEndlessFish) return;
+    await this.bridge.whenReady();
+    if (!this.bridge.isReady()) return;
+    if (safeFish <= this.lastReportedEndlessFish) return;
+
+    const playerName = this.bridge.getPlayerName() || undefined;
+    try {
+      const res = await this.board.report(BOARD_KEY_ENDLESS_FISH, safeFish, playerName);
+      if (res.result === 'OK') {
+        this.lastReportedEndlessFish = safeFish;
+      }
+    } catch {
+      // 上报失败不阻断游玩
+    }
+  }
+
+  /**
    * 按规范拉取指定榜单（loading → whenReady → isReady → query），
    * 精确区分每一种结果码，不将所有错误混为「暂不可用」。
    */
   async fetchBoard(tab: LeaderboardTab, level = 1): Promise<LeaderboardViewData> {
     const safeLevel = Math.max(1, Math.min(TOTAL_LEVELS, Math.floor(level || 1)));
     const boardKey = boardKeyForQuery(tab, safeLevel);
+    const localOnlyMsg =
+      tab === 'endless'
+        ? L(
+            '当前为独立网页版，下方已保存你的无限模式最高偷鱼纪录',
+            'Standalone web build — your personal Endless Mode fish record is saved below.',
+          )
+        : L(
+            '当前为独立网页版，下方已保存你的本机最快通关纪录',
+            'Standalone web build — your personal best clear times are saved below.',
+          );
 
     if (!this.board.supported) {
       return {
@@ -159,10 +209,7 @@ export class GameLeaderboardService {
         self: null,
         selfPlayerId: '',
         total: 0,
-        message: L(
-          '当前为独立网页版，下方已保存你的本机最快通关纪录',
-          'Standalone web build — your personal best clear times are saved below.',
-        ),
+        message: localOnlyMsg,
       };
     }
 
@@ -178,10 +225,7 @@ export class GameLeaderboardService {
         self: null,
         selfPlayerId: '',
         total: 0,
-        message: L(
-          '当前为独立网页版，下方已保存你的本机最快通关纪录',
-          'Standalone web build — your personal best clear times are saved below.',
-        ),
+        message: localOnlyMsg,
       };
     }
 
@@ -212,15 +256,20 @@ export class GameLeaderboardService {
     ) {
       const items = Array.isArray(ranking.items) ? ranking.items : [];
       const emptyTip =
-        tab === 'all'
+        tab === 'endless'
           ? L(
-              '暂无玩家全通 10 关，快来抢占首个全通速通榜首！',
-              'No full-run clears yet — claim the #1 10-stage speedrun spot!',
+              '暂无无限模式偷鱼纪录，快来开启无限狂飙抢下第一名！',
+              'No Endless Mode records yet — start an endless rush and claim #1!',
             )
-          : L(
-              `第 ${safeLevel} 关暂无速通纪录，快来抢下最快通关！`,
-              `No Stage ${safeLevel} records yet — set the fastest clear time!`,
-            );
+          : tab === 'all'
+            ? L(
+                '暂无玩家全通 10 关，快来抢占首个全通速通榜首！',
+                'No full-run clears yet — claim the #1 10-stage speedrun spot!',
+              )
+            : L(
+                `第 ${safeLevel} 关暂无速通纪录，快来抢下最快通关！`,
+                `No Stage ${safeLevel} records yet — set the fastest clear time!`,
+              );
       return {
         tab,
         level: safeLevel,

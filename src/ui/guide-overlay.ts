@@ -2,6 +2,13 @@ import { L } from '../i18n';
 import type { ControlLogicalRect, GameInput } from '../input/input-layer';
 import type { InputPlatform } from '../input/input-platform';
 import type { GuidePromptState } from '../types';
+import {
+  guideChevronSvg,
+  guideStepDotSvg,
+  guideSwapSvg,
+  hudArrowHtml,
+  hudIconHtml,
+} from './hud-art';
 
 /**
  * 绘本风「伸出食指」的卡通小白手 SVG（暖焦糖描边 + 奶油白手套 + 橘色袖口，指尖位于约 (31, 10)）：
@@ -29,11 +36,33 @@ const HAND_POINTER_SVG = `
   </svg>
 `;
 
+/** 按最新设计图生成金色双箭头指引胶囊 */
+function renderDoubleKeyPill(dir: 'left' | 'right'): string {
+  const cls = dir === 'left' ? 'gc-key-pill is-gold gc-slide-left' : 'gc-key-pill is-gold gc-slide-right';
+  const leftColor = dir === 'left' ? '#a45227' : '#d47733';
+  const rightColor = dir === 'left' ? '#d47733' : '#a45227';
+  return `<span class="${cls}">${guideChevronSvg(dir, leftColor)}${guideChevronSvg(dir, rightColor)}</span>`;
+}
+
+/** 按最新设计图生成金色上跳指引胶囊 */
+function renderUpKeyPill(): string {
+  return `<span class="gc-key-pill is-gold is-up gc-hop-up">${hudArrowHtml('up', 'gc-up-arrow')}</span>`;
+}
+
+/** 按最新设计图生成青绿交替冲刺指引胶囊，按下一方向动态高亮对应三角 */
+function renderSwapKeyPill(hotDir: 'left' | 'right' | null): string {
+  const leftColor = hotDir === 'left' ? '#b7642e' : '#2b7774';
+  const rightColor = hotDir === 'right' ? '#b7642e' : '#2b7774';
+  const leftCls = hotDir === 'left' ? 'is-hot' : '';
+  const rightCls = hotDir === 'right' ? 'is-hot' : '';
+  return `<span class="gc-key-pill is-mint is-swap gc-alt-pulse">${guideChevronSvg('left', leftColor, leftCls)}${guideSwapSvg('#2b7774')}${guideChevronSvg('right', rightColor, rightCls)}</span>`;
+}
+
 /**
  * 第一关手把手交互式实操引导视觉层（全层 pointer-events: none，绝不阻挡真实按键/触控）：
- * - 顶部简洁行动口令胶囊（带 1~4 步圆点进度）；
- * - 移动端：精准读取真实虚拟摇杆/按钮在 #ui-stage 逻辑坐标中的位置，把伸出食指的小手直接指上去做点击或滑动示意；
- * - PC 端：在画面下方展示高对比度立体机械键帽（A / D / Space），当前要按的键强烈发光 + 卡通小手直接指在键帽上点击。
+ * - 顶部 1:1 复刻「柚子集市-HUD卡片设计与切图」04~07 四步暖木框引导卡（含柚子头像、3D 立体图标与矢量圆点进度）；
+ * - 移动端：精准读取真实虚拟摇杆/按钮位置并用卡通小手做点击或滑动示意；
+ * - PC 端：画面下方展示高对比度立体机械键帽（A / D / Space）+ 卡通小手点击提示。
  */
 export class GuideOverlay {
   readonly root: HTMLDivElement;
@@ -42,9 +71,8 @@ export class GuideOverlay {
   private readonly input: GameInput;
 
   private readonly banner: HTMLDivElement;
-  private readonly stepBadge: HTMLSpanElement;
-  private readonly bannerText: HTMLSpanElement;
-  private readonly stepDots: HTMLSpanElement[];
+  private readonly bannerText: HTMLDivElement;
+  private readonly dotsHost: HTMLDivElement;
 
   private readonly mobilePointer: HTMLDivElement;
   private readonly mobileSwipeTrack: HTMLDivElement;
@@ -66,6 +94,7 @@ export class GuideOverlay {
     highlightTarget: null,
   };
   private lastStepKey = '';
+  private lastDotStep = -1;
 
   constructor(parent: HTMLElement, platform: InputPlatform, input: GameInput) {
     this.platform = platform;
@@ -75,17 +104,9 @@ export class GuideOverlay {
     this.root.className = 'live-guide-layer hidden';
     this.root.setAttribute('aria-live', 'polite');
     this.root.innerHTML = `
-      <div class="guide-banner" data-role="guide-banner">
-        <div class="guide-banner-top">
-          <span class="guide-step-pill" data-role="guide-step-pill">新手实操 1/4</span>
-          <div class="guide-dots" aria-hidden="true">
-            <span class="guide-dot" data-idx="1"></span>
-            <span class="guide-dot" data-idx="2"></span>
-            <span class="guide-dot" data-idx="3"></span>
-            <span class="guide-dot" data-idx="4"></span>
-          </div>
-        </div>
-        <span class="guide-banner-text" data-role="guide-banner-text"></span>
+      <div class="guide-banner guide-banner-iconic" data-role="guide-banner">
+        <div class="guide-dots" data-role="guide-dots" aria-hidden="true"></div>
+        <div class="guide-icon-cue" data-role="guide-banner-text" aria-hidden="true"></div>
       </div>
 
       <!-- 移动端：精准贴合真实虚拟按钮 / 摇杆的伸指小手（不挡触点） -->
@@ -101,15 +122,15 @@ export class GuideOverlay {
       <div class="guide-pc-deck hidden" data-role="guide-pc-deck" aria-hidden="true">
         <div class="guide-pc-keycap" data-key="left">
           <span class="keycap-main">A</span>
-          <span class="keycap-sub" data-role="key-left-sub">← 向左</span>
+          <span class="keycap-sub" data-role="key-left-sub">${guideChevronSvg('left', '#a45227', 'keycap-chev')}</span>
         </div>
         <div class="guide-pc-keycap keycap-space hidden" data-key="space">
-          <span class="keycap-main" data-role="key-space-main">Space 空格</span>
-          <span class="keycap-sub" data-role="key-space-sub">或 W / ↑ 跳上白墙</span>
+          <span class="keycap-main" data-role="key-space-main">Space</span>
+          <span class="keycap-sub" data-role="key-space-sub">${hudArrowHtml('up', 'keycap-arrow')}${hudIconHtml('wall', 'keycap-ico')}</span>
         </div>
         <div class="guide-pc-keycap" data-key="right">
           <span class="keycap-main">D</span>
-          <span class="keycap-sub" data-role="key-right-sub">向右 →</span>
+          <span class="keycap-sub" data-role="key-right-sub">${guideChevronSvg('right', '#a45227', 'keycap-chev')}</span>
         </div>
         <div class="guide-pc-hand hidden" data-role="guide-pc-hand">
           <div class="guide-tap-ripple"></div>
@@ -120,9 +141,8 @@ export class GuideOverlay {
     parent.append(this.root);
 
     this.banner = this.root.querySelector<HTMLDivElement>('[data-role="guide-banner"]')!;
-    this.stepBadge = this.root.querySelector<HTMLSpanElement>('[data-role="guide-step-pill"]')!;
-    this.bannerText = this.root.querySelector<HTMLSpanElement>('[data-role="guide-banner-text"]')!;
-    this.stepDots = Array.from(this.root.querySelectorAll<HTMLSpanElement>('.guide-dot'));
+    this.dotsHost = this.root.querySelector<HTMLDivElement>('[data-role="guide-dots"]')!;
+    this.bannerText = this.root.querySelector<HTMLDivElement>('[data-role="guide-banner-text"]')!;
 
     this.mobilePointer = this.root.querySelector<HTMLDivElement>('[data-role="guide-mobile-pointer"]')!;
     this.mobileSwipeTrack = this.root.querySelector<HTMLDivElement>('[data-role="guide-swipe-track"]')!;
@@ -145,29 +165,37 @@ export class GuideOverlay {
       this.mobilePointer.classList.add('hidden');
       this.pcDeck.classList.add('hidden');
       this.lastStepKey = '';
+      this.lastDotStep = -1;
       return;
     }
 
     this.root.classList.remove('hidden');
-    this.stepBadge.textContent = L(
-      `新手实操 ${state.stepIndex}/${state.totalSteps}`,
-      `Tutorial ${state.stepIndex}/${state.totalSteps}`,
-    );
-    this.bannerText.textContent = this.formatPlatformMessage(state);
     this.banner.classList.toggle('is-slowmo', state.slowMo);
 
-    for (let i = 0; i < this.stepDots.length; i++) {
-      const idx = i + 1;
-      this.stepDots[i].classList.toggle('is-active', idx === state.stepIndex);
-      this.stepDots[i].classList.toggle('is-done', idx < state.stepIndex);
+    // 4 步进度指示按设计稿使用 done / now / later 矢量符号
+    const clampedStep = Math.max(1, Math.min(4, state.stepIndex || 1));
+    if (clampedStep !== this.lastDotStep) {
+      this.lastDotStep = clampedStep;
+      let dotsHtml = '';
+      for (let idx = 1; idx <= 4; idx++) {
+        const kind = idx < clampedStep ? 'done' : idx === clampedStep ? 'now' : 'later';
+        dotsHtml += guideStepDotSvg(kind);
+      }
+      this.dotsHost.innerHTML = dotsHtml;
     }
 
     const stepKey = `${state.step}|${state.steerDir ?? ''}|${state.highlightTarget ?? ''}`;
     if (stepKey !== this.lastStepKey) {
       this.lastStepKey = stepKey;
-      this.banner.classList.remove('is-pop');
-      void this.banner.offsetWidth;
-      this.banner.classList.add('is-pop');
+      this.bannerText.innerHTML = this.renderIconCue(state);
+      this.banner.setAttribute('aria-label', this.formatAriaLabel(state));
+      if (this.banner.classList.contains('is-pop')) {
+        this.banner.classList.remove('is-pop');
+        this.banner.classList.add('is-pop-alt');
+      } else {
+        this.banner.classList.remove('is-pop-alt');
+        this.banner.classList.add('is-pop');
+      }
     }
 
     if (this.platform === 'mobile') {
@@ -179,13 +207,14 @@ export class GuideOverlay {
     }
   }
 
-  /** 语言切换后立即刷新当前实操引导文案与键帽提示 */
+  /** 语言切换后刷新无障碍标签 */
   applyLocale(): void {
     const spaceMain = this.pcKeySpace.querySelector<HTMLSpanElement>('[data-role="key-space-main"]');
     const spaceSub = this.pcKeySpace.querySelector<HTMLSpanElement>('[data-role="key-space-sub"]');
-    if (spaceMain) spaceMain.textContent = L('Space 空格', 'Space');
-    if (spaceSub) spaceSub.textContent = L('或 W / ↑ 跳上白墙', 'or W / ↑ Hop onto wall');
+    if (spaceMain) spaceMain.textContent = 'Space';
+    if (spaceSub) spaceSub.innerHTML = `${hudArrowHtml('up', 'keycap-arrow')}${hudIconHtml('wall', 'keycap-ico')}`;
     if (this.lastState.active) {
+      this.lastStepKey = '';
       this.update(this.lastState);
     }
   }
@@ -200,70 +229,36 @@ export class GuideOverlay {
     }
   }
 
-  private formatPlatformMessage(state: GuidePromptState): string {
-    if (this.platform === 'mobile') {
-      if (state.step === 'steer_to_fish') {
-        return state.steerDir === 'right'
-          ? L('向右滑动左下摇杆，靠近金圈鱼摊偷鱼！', 'Drag stick RIGHT toward the gold-ring fish stall!')
-          : L('向左滑动左下摇杆，靠近金圈鱼摊偷鱼！', 'Drag stick LEFT toward the gold-ring fish stall!');
-      }
-      if (state.step === 'jump_wall') {
-        return L(
-          '商贩追来啦！点击高亮【跳墙】上白墙防盗网！',
-          'Vendor chasing! Tap [Wall] to leap onto the white wall!',
-        );
-      }
-      if (state.step === 'wall_left') {
-        return L(
-          '点击高亮【左摆】，开始防盗网蛇行加速！',
-          'Tap [Left] to start weaving along the wall bars!',
-        );
-      }
-      if (state.step === 'wall_right') {
-        return L(
-          '马上点击高亮【右摆】，左右交替加速！',
-          'Now tap [Right]! Alternate Left & Right to speed up!',
-        );
-      }
-      if (state.step === 'wall_sprint') {
-        return L(
-          '太棒了！快速左右交替点击，甩开商贩吃鱼过关！',
-          'Nice! Keep alternating Left / Right to go lightning & escape!',
-        );
-      }
-      return state.message;
-    }
-
+  /** 1:1 复刻「04~07 四步引导」最新视觉设计稿（纯立体图标 + 矢量胶囊，零冗长文字） */
+  private renderIconCue(state: GuidePromptState): string {
     if (state.step === 'steer_to_fish') {
       return state.steerDir === 'right'
-        ? L('按住【D】键向右靠拢，跳上金圈鱼摊偷鱼！', 'Hold [D] to steer RIGHT into the gold-ring fish stall!')
-        : L('按住【A】键向左靠拢，跳上金圈鱼摊偷鱼！', 'Hold [A] to steer LEFT into the gold-ring fish stall!');
+        ? `${hudIconHtml('cat', 'gc-ico-cat')}${renderDoubleKeyPill('right')}${hudIconHtml('fish', 'gc-ico-fish')}`
+        : `${hudIconHtml('fish', 'gc-ico-fish')}${renderDoubleKeyPill('left')}${hudIconHtml('cat', 'gc-ico-cat')}`;
     }
     if (state.step === 'jump_wall') {
-      return L(
-        '商贩追来啦！按【Space 空格】跃上白墙防盗网！',
-        'Vendor chasing! Press [Space] to leap onto the white wall!',
-      );
+      return `<span class="gc-pair">${hudIconHtml('broom', 'gc-ico-broom')}${hudIconHtml('anger', 'gc-ico-anger')}</span>${renderUpKeyPill()}${hudIconHtml('wall', 'gc-ico-wall')}`;
     }
     if (state.step === 'wall_left') {
-      return L(
-        '按【A】键左摆，开始防盗网蛇行加速！',
-        'Press [A] to weave left along the wall bars!',
-      );
+      return `${renderDoubleKeyPill('left')}${hudIconHtml('wall', 'gc-ico-wall')}${hudIconHtml('bolt', 'gc-ico-bolt')}`;
     }
-    if (state.step === 'wall_right') {
-      return L(
-        '马上按【D】键右摆，左右交替加速！',
-        'Now press [D]! Alternate A & D to build speed!',
-      );
+    const hotDir =
+      state.step === 'wall_right' || state.highlightTarget === 'wallRight'
+        ? 'right'
+        : state.highlightTarget === 'wallLeft'
+          ? 'left'
+          : 'right';
+    return `${renderSwapKeyPill(hotDir)}${hudIconHtml('bolt', 'gc-ico-bolt')}${hudIconHtml('fish', 'gc-ico-fish')}`;
+  }
+
+  private formatAriaLabel(state: GuidePromptState): string {
+    if (state.step === 'steer_to_fish') {
+      return state.steerDir === 'right' ? L('向右靠拢偷鱼', 'Steer right to fish') : L('向左靠拢偷鱼', 'Steer left to fish');
     }
-    if (state.step === 'wall_sprint') {
-      return L(
-        '太棒了！快速交替按【A / D】，变闪电甩掉商贩过关！',
-        'Awesome! Alternate [A / D] rapidly to go lightning & escape!',
-      );
-    }
-    return state.message;
+    if (state.step === 'jump_wall') return L('跳上白墙', 'Jump onto wall');
+    if (state.step === 'wall_left') return L('左摆加速', 'Weave left');
+    if (state.step === 'wall_right') return L('右摆加速', 'Weave right');
+    return L('左右交替冲刺', 'Alternate left and right');
   }
 
   private renderMobileHand(state: GuidePromptState): void {
@@ -303,8 +298,8 @@ export class GuideOverlay {
     const rightSub = this.pcKeyD.querySelector<HTMLSpanElement>('[data-role="key-right-sub"]')!;
     const spaceMain = this.pcKeySpace.querySelector<HTMLSpanElement>('[data-role="key-space-main"]');
     const spaceSub = this.pcKeySpace.querySelector<HTMLSpanElement>('[data-role="key-space-sub"]');
-    if (spaceMain) spaceMain.textContent = L('Space 空格', 'Space');
-    if (spaceSub) spaceSub.textContent = L('或 W / ↑ 跳上白墙', 'or W / ↑ Hop onto wall');
+    if (spaceMain) spaceMain.textContent = 'Space';
+    if (spaceSub) spaceSub.innerHTML = `${hudArrowHtml('up', 'keycap-arrow')}${hudIconHtml('wall', 'keycap-ico')}`;
 
     let activeKeyEl: HTMLDivElement | null = null;
 
@@ -323,8 +318,8 @@ export class GuideOverlay {
       this.pcKeyD.classList.remove('hidden');
 
       if (step === 'steer_to_fish') {
-        leftSub.textContent = L('← 向左靠拢', '← Steer Left');
-        rightSub.textContent = L('向右靠拢 →', 'Steer Right →');
+        leftSub.innerHTML = guideChevronSvg('left', '#a45227', 'keycap-chev');
+        rightSub.innerHTML = guideChevronSvg('right', '#a45227', 'keycap-chev');
         const hotLeft = state.steerDir !== 'right';
         this.pcKeyA.classList.toggle('is-key-hot', hotLeft);
         this.pcKeyA.classList.toggle('is-key-muted', !hotLeft);
@@ -332,8 +327,8 @@ export class GuideOverlay {
         this.pcKeyD.classList.toggle('is-key-muted', hotLeft);
         activeKeyEl = hotLeft ? this.pcKeyA : this.pcKeyD;
       } else {
-        leftSub.textContent = L('← 左摆加速', '← Weave Left');
-        rightSub.textContent = L('右摆加速 →', 'Weave Right →');
+        leftSub.innerHTML = `${guideChevronSvg('left', '#2b7774', 'keycap-chev')}${hudIconHtml('bolt', 'keycap-ico')}`;
+        rightSub.innerHTML = `${hudIconHtml('bolt', 'keycap-ico')}${guideChevronSvg('right', '#2b7774', 'keycap-chev')}`;
         const hotLeft = state.highlightTarget === 'wallLeft';
         const hotRight = state.highlightTarget === 'wallRight';
         this.pcKeyA.classList.toggle('is-key-hot', hotLeft);

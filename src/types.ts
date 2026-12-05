@@ -2,6 +2,8 @@ import type { CatId } from './cats';
 
 export type GamePhase = 'title' | 'playing' | 'levelclear' | 'gameover';
 
+export type GameMode = 'stage' | 'endless';
+
 export type WallSide = 'none' | 'left' | 'right';
 
 export type DirectionKey = 'left' | 'right';
@@ -59,13 +61,15 @@ export interface GameConfig {
 
 export interface HudSnapshot {
   phase: GamePhase;
-  /** 当前关卡编号（1..10） */
+  /** 当前游玩模式：stage=十关闯关模式，endless=无限加速偷鱼模式 */
+  mode: GameMode;
+  /** 当前关卡编号（闯关 1..10；无限模式为 0） */
   level: number;
   /** 当前关卡名称 */
   levelName: string;
-  /** 当前关卡通关所需吃掉的鱼数 */
+  /** 当前关卡通关所需吃掉的鱼数（无限模式为 0 表示无上限） */
   targetFish: number;
-  /** 本关已成功吃掉的鱼数（甩开商贩并吃完后入账） */
+  /** 本关 / 本局已成功吃掉的鱼数（甩开商贩并吃完后入账） */
   levelFishEaten: number;
   /** 本关限时（秒）；0 表示不限时 */
   timeLimitSec: number;
@@ -79,6 +83,16 @@ export interface HudSnapshot {
   bestLevelTimeMs: number;
   /** 本次过关是否刷新本关最快通关纪录 */
   isNewTimeRecord: boolean;
+  /** 无限模式当前地面速度倍率（1.00 起随时间持续攀升；闯关模式为 1） */
+  speedMultiplier: number;
+  /** 无限模式本局达到的最高地面速度倍率 */
+  peakSpeedMultiplier: number;
+  /** 无限模式历史单局最多偷鱼条数 */
+  endlessBestFish: number;
+  /** 无限模式历史单局最长坚持时间（毫秒） */
+  endlessBestTimeMs: number;
+  /** 本次无限模式结算是否刷新历史最高鱼数纪录 */
+  isNewEndlessRecord: boolean;
   /** 开局 3-2-1 倒计时展示值：3 / 2 / 1 / 0('开偷！') / -1(已结束) */
   startCountdown: number;
   /** 是否进入最后 10 秒倒计时预警 */
@@ -87,6 +101,10 @@ export interface HudSnapshot {
   waitingClearHate: boolean;
   /** 当前关卡是否为第 10 关终章结局视频关 */
   hasEndingVideo: boolean;
+  /** 第 10 关终章「走进白光猫洞」3D 过场动画是否正在演出 */
+  inFinaleCutscene: boolean;
+  /** 第 10 关走进白光猫洞过渡到全屏视频的纯白柔光透明度 (0..1) */
+  finaleWhiteFade: number;
   /** 本关是否为第一关实操引导关 */
   isTutorialLevel: boolean;
   /** 历史最高已通关关数 */
@@ -152,12 +170,16 @@ export interface GameProbeSnapshot {
   };
   game: {
     phase: GamePhase;
+    mode: GameMode;
     level: number;
     levelName: string;
     targetFish: number;
     levelFishEaten: number;
     timeLimitSec: number;
     timeRemaining: number;
+    elapsedMs: number;
+    speedMultiplier: number;
+    peakSpeedMultiplier: number;
     startCountdown: number;
     inFinalTenSeconds: boolean;
     waitingClearHate: boolean;
@@ -244,6 +266,8 @@ export interface GameProbeSnapshot {
     totalFishEarned: number;
     currentLevel: number;
     highestLevelCleared: number;
+    endlessBestFish: number;
+    endlessBestTimeMs: number;
     unlockedCats: CatId[];
     shopVisible: boolean;
     shopListedCats: CatId[];

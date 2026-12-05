@@ -1,4 +1,7 @@
 import { ALL_UI_IMAGE_URLS } from './home-art';
+import { HUD_PRELOAD_URLS } from './hud-art';
+
+const PRELOAD_IMAGE_URLS: readonly string[] = [...ALL_UI_IMAGE_URLS, ...HUD_PRELOAD_URLS];
 
 export interface AssetPreloadOptions {
   /** 常驻保活容器宿主（保持微小透明引用，避免浏览器在首页隐藏/切换时回收已解码卡片贴图） */
@@ -90,7 +93,7 @@ export function preloadGameVisualAssets(options: AssetPreloadOptions = {}): Asse
   (warmerHost ?? document.body).append(warmerEl);
 
   const pinnedImages: HTMLImageElement[] = [];
-  const total = ALL_UI_IMAGE_URLS.length + 1 + extraTasks.length;
+  const total = PRELOAD_IMAGE_URLS.length + 1 + extraTasks.length;
   let loaded = 0;
 
   const markOneDone = (): void => {
@@ -100,8 +103,8 @@ export function preloadGameVisualAssets(options: AssetPreloadOptions = {}): Asse
 
   onProgress?.(0, total);
 
-  // 1. 预加载并解码所有 28 张 UI 与关卡卡片贴图，同时挂在保活层防回收
-  const imagePromises = ALL_UI_IMAGE_URLS.map((url) => {
+  // 1. 预加载并解码全部 UI、HUD 切图与关卡卡片贴图，同时挂在保活层防回收
+  const imagePromises = PRELOAD_IMAGE_URLS.map((url) => {
     const img = document.createElement('img');
     img.alt = '';
     img.width = 1;
