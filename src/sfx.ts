@@ -35,6 +35,20 @@ export function wallPhrase(visit: number, tickSeconds: number): WallNote[] {
   });
 }
 
+// 游戏内箭头谱面与母带旋律分开：旋律保留原录音，箭头只在整拍上、且每个箭头之间
+// 隔开两拍（四个半拍格），两拍准备，给玩家看清与反应的余量。
+const WALL_CHART_FIRST_TICK = 4;
+const WALL_CHART_HOOKS = ['L...R...U...R...D', 'R...L...U...L...D', 'U...L...U...R...D', 'R...U...L...R...D'] as const;
+
+/** 墙头箭头谱面：两拍准备起步，每个箭头间隔两拍，节奏舒展、留足反应时间。 */
+export function wallChartPhrase(visit: number, tickSeconds: number): WallNote[] {
+  const hook = WALL_CHART_HOOKS[visit % WALL_CHART_HOOKS.length];
+  return Array.from(hook).flatMap((letter, i) => {
+    const tick = WALL_CHART_FIRST_TICK + i;
+    return letter === '.' ? [] : [{ key: WALL_KEYS[letter], tick, time: tick * tickSeconds }];
+  });
+}
+
 /** 四拍底鼓、反拍木击、切分低音和三音切片主旋律，均为现合成，不另取音源。 */
 export function synthWallDj(ctx: BaseAudioContext, out: AudioNode, at: number, tick: number, key?: WallKey): void {
   if (tick < WALL_FIRST_TICK) {

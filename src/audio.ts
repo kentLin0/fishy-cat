@@ -2,6 +2,8 @@ import musicLoopUrl from './assets/audio/cat-stroll-loop.mp3?url';
 import musicChaseUrl from './assets/audio/cat-stroll-chase.mp3?url';
 import meow1Url from './assets/audio/cat-meow-1.mp3?url';
 import meow2Url from './assets/audio/cat-meow-2.mp3?url';
+import voiceReadyUrl from './assets/audio/voice-ready.wav?url';
+import voiceGoUrl from './assets/audio/voice-go.wav?url';
 import {
   LightningHum,
   WALL_PHRASE_BEATS,
@@ -137,6 +139,9 @@ export class GameAudio {
   private hostMuted = false;
   private readonly rawMusic: Promise<ArrayBuffer[]>;
   private readonly rawMeows: Promise<ArrayBuffer[]>;
+  private readonly rawVoices: Promise<ArrayBuffer[]>;
+  private voiceBuffers: { ready: AudioBuffer; go: AudioBuffer } | null = null;
+  private voicesDecoding: Promise<void> | null = null;
   private buffers: { base: AudioBuffer; chase: AudioBuffer } | null = null;
   private meowBuffers: AudioBuffer[] | null = null;
   private meowEnvelopes: Float32Array[] | null = null;
@@ -180,6 +185,8 @@ export class GameAudio {
     });
     this.rawMeows = Promise.all([fetchAudio(meow1Url), fetchAudio(meow2Url)]);
     this.rawMeows.catch(() => undefined);
+    this.rawVoices = Promise.all([fetchAudio(voiceReadyUrl), fetchAudio(voiceGoUrl)]);
+    this.rawVoices.catch(() => undefined);
   }
 
   // ───────────────────────── 生命周期 ─────────────────────────
@@ -194,6 +201,7 @@ export class GameAudio {
     this.resumeContext();
     void this.ensureMusicDecoded();
     void this.ensureMeowsDecoded();
+    void this.ensureVoicesDecoded();
     this.tryStartWantedMusic();
   }
 
@@ -208,6 +216,7 @@ export class GameAudio {
     this.resumeContext();
     void this.ensureMusicDecoded();
     void this.ensureMeowsDecoded();
+    void this.ensureVoicesDecoded();
     this.tryStartWantedMusic();
   }
 
@@ -276,6 +285,7 @@ export class GameAudio {
     this.resumeContext();
     if (this.master) this.rampParam(this.master.gain, MASTER_LEVEL, 0.12);
     void this.ensureMeowsDecoded();
+    void this.ensureVoicesDecoded();
     void this.ensureMusicDecoded().then(() => {
       if (this.wanted !== 'off' && !this.voice && this.canPlayMusic()) this.startVoice(this.wanted, false);
     });
@@ -497,6 +507,23 @@ export class GameAudio {
         this.meowsDecoding = null;
       });
     return this.meowsDecoding;
+  }
+
+  private ensureVoicesDecoded(): Promise<void> {
+    if (this.voiceBuffers) return Promise.resolve();
+    if (this.voicesDecoding) return this.voicesDecoding;
+    const ctx = this.ctx;
+    if (!ctx) return Promise.resolve();
+    this.voicesDecoding = this.rawVoices
+      .then(async ([ready, go]) => {
+        const [readyBuf, goBuf] = await Promise.all([decodeAudio(ctx, ready.slice(0)), decodeAudio(ctx, go.slice(0))]);
+        if (this.ctx !== ctx) return;
+        this.voiceBuffers = { ready: readyBuf, go: goBuf };
+      })
+      .catch(() => {
+        this.voicesDecoding = null;
+      });
+    return this.voicesDecoding;
   }
 
   private stopActiveMeow(fade: number): void {
@@ -999,6 +1026,31 @@ export class GameAudio {
     this.playTone(990, 1180, 0.1, 'triangle', 0.075, 0.065);
   }
 
+  /** 墙头口令语音：偏尖的女声喊 Ready / GO（预生成 wav，静音时不出声）。 */
+  speakWallCue(word: 'Ready' | 'GO'): void {
+    if (this.isSilenced()) return;
+    if (!this.ensureContext()) return;
+    this.resumeContext();
+    const play = (): void => {
+      const o = this.sfxOut();
+      const buf = this.voiceBuffers?.[word === 'GO' ? 'go' : 'ready'];
+      if (!o || !buf) {
+        if (!this.voiceBuffers) void this.ensureVoicesDecoded().then(play);
+        return;
+      }
+      const src = o.ctx.createBufferSource();
+      src.buffer = buf;
+      const gain = o.ctx.createGain();
+      gain.gain.value = word === 'GO' ? 0.95 : 0.82;
+      src.connect(gain);
+      gain.connect(o.bus);
+      src.onended = () => { src.disconnect(); gain.disconnect(); };
+      src.start(o.ctx.currentTime + 0.005);
+      this.countSfx(word === 'GO' ? 'wall-voice-go' : 'wall-voice-ready');
+    };
+    play();
+  }
+
   /** 开局 3-2-1-GO 倒计时拍点音 */
   playCountdownTick(isGo: boolean): void {
     if (isGo) {
@@ -1086,6 +1138,7 @@ export class GameAudio {
     if (!buffers || buffers.length === 0) {
       this.pendingMeow = { mood, atMs: performance.now() };
       void this.ensureMeowsDecoded();
+    void this.ensureVoicesDecoded();
       this.activeMeowVis = {
         env: null,
         startPerfMs: performance.now() + Math.max(0, delay) * 1000,

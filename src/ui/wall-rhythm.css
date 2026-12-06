@@ -22,4 +22,9 @@
 .wr-carriage[data-key="up"] b { background: #ffdb76; }
 .wr-carriage button { background: #b9dafa; pointer-events: auto; touch-action: manipulation; cursor: pointer; }
 .wr-cue { position: absolute; bottom: calc(100% + 8px); width: 100%; text-align: center; color: #fff1ac; font-size: 56px; font-weight: 900; line-height: 1; text-shadow: -3px -3px 0 #563921, 3px -3px 0 #563921, -3px 3px 0 #563921, 3px 3px 0 #563921, 0 5px 0 #563921; }
+.wr-cue[data-state="ready"] { color: #ffe19a; }
+.wr-cue[data-state="go"] { color: #9ef1d2; font-size: 88px; text-shadow: -4px -4px 0 #1f4f3f, 4px -4px 0 #1f4f3f, -4px 4px 0 #1f4f3f, 4px 4px 0 #1f4f3f, 0 6px 0 #1f4f3f, 0 0 22px #9ef1d2; }
+.wr-cue.wr-cue-pop { animation: wr-cue-pop .26s cubic-bezier(.2, 1.6, .4, 1); }
+@keyframes wr-cue-pop { 0% { transform: scale(.4); opacity: .2; } 60% { transform: scale(1.16); opacity: 1; } 100% { transform: scale(1); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .wr-cue.wr-cue-pop { animation: none; } }
 #ui-stage[data-orientation="landscape"] .wall-rhythm-mobile { width: min(720px, 66%); }

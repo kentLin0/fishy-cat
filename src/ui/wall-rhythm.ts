@@ -63,9 +63,20 @@ export class WallRhythmHud {
   }
 
   draw(notes: readonly WallNote[], cursor: number, time: number, combo: number): void {
-    const text = time < this.responseUntil ? this.response : time < this.tickSeconds ? L('准备', 'READY')
-      : time < notes[0].time ? L('踩拍', 'GO!') : '';
-    if (this.cue.textContent !== text) this.cue.textContent = text;
+    // 固定英文口令（不随语言切换）：Ready（一拍）→ GO（第一箭前一拍）→ 命中提示；状态变化时弹一下。
+    const goAt = Math.max(0, notes[0].time - 2 * this.tickSeconds);
+    let text: string; let state: string;
+    if (time < this.responseUntil) { text = this.response; state = 'hit'; }
+    else if (time < goAt) { text = 'Ready'; state = 'ready'; }
+    else if (time < notes[0].time + WALL_WINDOW) { text = 'GO'; state = 'go'; }
+    else { text = ''; state = ''; }
+    if (this.cue.textContent !== text) {
+      this.cue.textContent = text;
+      this.cue.dataset.state = state;
+      this.cue.classList.remove('wr-cue-pop');
+      void this.cue.offsetWidth;
+      this.cue.classList.add('wr-cue-pop');
+    }
     const comboText = combo ? `×${combo}` : '';
     if (this.counter.textContent !== comboText) this.counter.textContent = comboText;
     const next = notes[cursor];

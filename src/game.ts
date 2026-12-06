@@ -29,7 +29,7 @@ import {
   type ParticleKind,
 } from './fx';
 import type { GameInput } from './input/input-layer';
-import { WALL_WINDOW, wallPhrase, wallTickSeconds, type WallKey, type WallNote } from './sfx';
+import { WALL_WINDOW, wallChartPhrase, wallTickSeconds, type WallKey, type WallNote } from './sfx';
 import { WallRhythmHud } from './ui/wall-rhythm';
 import { createProceduralTextures, type ProceduralTextureSet } from './textures';
 import { DEFAULT_CAT_ID, getCatDefinition, type CatId } from './cats';
@@ -291,7 +291,7 @@ export class CatGoingOutGame {
   private onWall = false;
   private wallSide: WallSide = 'none';
   private wallVisits = 0;
-  private wallRun: { hud: WallRhythmHud; notes: WallNote[]; tickSeconds: number; cursor: number; time: number; jumpAt: number } | null = null;
+  private wallRun: { hud: WallRhythmHud; notes: WallNote[]; tickSeconds: number; cursor: number; time: number; jumpAt: number; goAt: number; cueStage: number } | null = null;
   private wallCombo = 0;
   private wallBoost = false;
   private wallBoostTimer = 0;
@@ -1595,9 +1595,11 @@ export class CatGoingOutGame {
     this.speed = this.getDynamicSpeedProfile().groundTarget * 0.72;
     const tickSeconds = wallTickSeconds(this.currentLevelConfig.level);
     const visit = this.wallVisits++;
-    const notes = wallPhrase(visit, tickSeconds);
+    const notes = wallChartPhrase(visit, tickSeconds);
     const hud = new WallRhythmHud(this.input.platform === 'mobile', tickSeconds, stamp => this.input.queuePress('dropWall', stamp), !this.isEndlessMode());
-    this.wallRun = { hud, notes, tickSeconds, cursor: 0, time: 0, jumpAt: -10 };
+    // 前两拍先「准备」，第一箭前留一拍显示「开跳(GO)」，让玩家看清谱面再起跳。
+    const goAt = Math.max(0, notes[0].time - 2 * tickSeconds);
+    this.wallRun = { hud, notes, tickSeconds, cursor: 0, time: 0, jumpAt: -10, goAt, cueStage: 0 };
     hud.batch(notes);
     hud.draw(notes, 0, 0, 0);
     this.audio.startWallDj(tickSeconds, visit);
@@ -1766,6 +1768,17 @@ export class CatGoingOutGame {
       if (!this.onWall) return;
     }
     run.time = this.audio.wallTime();
+    // 上墙节拍口令音：入墙先「准备」软提示，第一箭前一拍敲响清亮的「开跳 GO」。
+    if (run.cueStage < 1) {
+      run.cueStage = 1;
+      this.audio.speakWallCue('Ready');
+    }
+    if (run.cueStage < 2 && run.time >= run.goAt) {
+      run.cueStage = 2;
+      this.audio.speakWallCue('GO');
+      this.audio.playCountdownTick(true);
+      this.kickSquash(-0.1, 3.2);
+    }
     this.audio.updateWallDj(run.notes, run.time);
     this.advanceWallChart(run.time);
     if (!this.onWall) return;
@@ -1777,7 +1790,9 @@ export class CatGoingOutGame {
     this.wallBoostTimer = Math.max(0, 0.69 - (time - this.lastWallTapTime));
     this.wallBoost = this.wallCombo > 0 && this.wallBoostTimer > 0;
     if (!this.wallBoost) this.wallTapRate = 0;
-    const target = this.wallRun && time < this.wallRun.tickSeconds ? groundTarget * 0.72 : this.wallBoost
+    // 准备阶段（尚未按中任何一拍）先保持慢速；按中后靠连击提速，节奏由按拍驱动。
+    const prepping = this.wallRun !== null && this.wallCombo === 0;
+    const target = prepping ? groundTarget * 0.72 : this.wallBoost
       ? THREE.MathUtils.lerp(groundTarget, maxWallCap, Math.min(1, 0.34 + this.wallCombo * 0.13))
       : groundTarget;
     this.speed = THREE.MathUtils.lerp(this.speed, target, 1 - Math.exp(-dt * 12));
@@ -3005,6 +3020,8 @@ export class CatGoingOutGame {
     const cfg = this.currentLevelConfig, { groundTarget, distanceSpeedBonus } = this.getDynamicSpeedProfile();
     // 首拍以同一音频时钟判定，给玩家完整的早按和晚按机会。离墙即恢复地面规则。
     const wallOpening = this.wallRun !== null && this.wallRun.time <= this.wallRun.notes[0].time + WALL_WINDOW;
+    // 准备阶段（上墙后还没按中第一拍）追兵原地保持距离，别趁读谱时贴上来；按中后再恢复追击。
+    const wallPrep = this.onWall && this.wallRun !== null && this.wallCombo === 0;
     const targetX = this.onWall ? (this.wallSide === 'left' ? -5.45 : 5.45) : this.catX;
     let closest = Infinity, tail = this.catZ;
     for (const c of this.chasers) if (c.mode !== 'settled' && c.mode !== 'alert') tail = Math.max(tail, c.z);
@@ -3048,14 +3065,29 @@ export class CatGoingOutGame {
         if (Math.abs(sideDelta) < 0.25 && c.modeTime >= 0.42 && this.isVendorOffScreen(c)) { c.mode = 'pursuit'; c.modeTime = 0; }
       } else if (c.mode === 'pursuit') {
         const previousZ = c.z;
-        c.x += dx * chaseStep; c.z += dz * chaseStep; c.yaw = bearing;
+        const previousGap = previousZ - this.catZ;
+        if (wallPrep) {
+          // 准备阶段：追兵保持原有尾随距离随猫同速前进，既不抢货、也不会被甩出画面。
+          const desiredZ = this.catZ + 4.2 + i * 1.1;
+          const maxStep = (Math.max(this.speed, groundTarget) + 6) * dt;
+          c.z += clamp(desiredZ - c.z, -maxStep, maxStep);
+          c.x += (targetX - c.x) * Math.min(1, dt * 3.5);
+          c.yaw = bearing;
+        } else {
+          c.x += dx * chaseStep; c.z += dz * chaseStep; c.yaw = bearing;
+          // 上墙追击别被甩出画面：近旁的追兵最多拉开到固定尾随距离，保持贴身压迫，而不是清空。
+          if (this.onWall && previousGap > 0 && previousGap <= 24 && c.z - this.catZ > 10) {
+            const maxStep = (Math.max(this.speed, groundTarget) + 6) * dt;
+            c.z += clamp((this.catZ + 10) - c.z, -maxStep, maxStep);
+          }
+        }
         const safe = c.age < (cfg.isTutorial ? 3.8 : 1.65) || (cfg.isTutorial && this.guideState.active);
-        if (safe) c.z = Math.max(c.z, this.catZ + 3.8);
-        else if (wallOpening) c.z = Math.max(c.z, Math.min(previousZ, this.catZ + 3.8));
+        if (safe && !wallPrep) c.z = Math.max(c.z, this.catZ + 3.8);
+        else if (wallOpening && !wallPrep) c.z = Math.max(c.z, Math.min(previousZ, this.catZ + 3.8));
         const zGap = Math.abs(c.z - this.catZ), xGap = Math.abs(c.x - this.catX);
         const radius = this.config.vendorCatchRadius;
         const hit = this.onWall ? zGap < radius * 0.95 && xGap < 2.25 : this.catY < 0.85 && xGap * xGap + zGap * zGap < radius * radius;
-        if (hit && !safe && !wallOpening && this.chaserHitGrace <= 0 && (!this.transitionActive || this.stunned)) {
+        if (hit && !safe && !wallOpening && !wallPrep && this.chaserHitGrace <= 0 && (!this.transitionActive || this.stunned)) {
           const item = this.takeChaserHit();
           if (!item) { this.chaserMarkers.hide(); return; }
           this.chaserHitGrace = 1.05;
