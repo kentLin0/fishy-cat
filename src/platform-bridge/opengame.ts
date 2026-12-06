@@ -24,7 +24,7 @@ declare global {
 /**
  * OpenGame / 独立 Web 平台适配器（基于官方 `@opengamehq/sdk`）：
  * - 在 OpenGame 线上环境与 `opengame dev` 本地沙盒中自动完成握手、首帧 `og.ready()`、
- *   宿主海报暂停/静音控制（`og.onPause` / `og.audio.onHostMute`）、全服速通排行榜、成就与事件上报；
+ *   宿主海报暂停/静音控制（`og.onPause` / `og.audio.onHostMute`）、全服速通与无限鱼数排行榜、成就与事件上报；
  * - 在普通独立浏览器打开时，`og.init()` 立即以离线模式返回，自动平滑回退为本机纪录模式，零报错畅玩。
  */
 export function createOpenGamePlatformBridge(): PlatformBridge {
@@ -140,7 +140,7 @@ export function createOpenGamePlatformBridge(): PlatformBridge {
         return saveDisposed;
       },
       setDebounceMs() {
-        // OpenGame / 独立 Web 模式进度写本机 localStorage，速通成绩走 og.leaderboard
+        // OpenGame / 独立 Web 模式进度写本机 localStorage，排行成绩走 og.leaderboard
       },
       async loadCloud(): Promise<CloudLoadResult> {
         return { result: 'LOCAL_ONLY', source: 'local' };

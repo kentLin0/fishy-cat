@@ -1,8 +1,8 @@
-import { getLocalizedLevelCopy, L } from '../i18n';
+import { formatDurationMs, getLocalizedLevelCopy, L } from '../i18n';
 import { ALL_LEVELS, TOTAL_LEVELS, type LevelConfig } from '../levels';
-import { formatClearTimeMs } from '../leaderboard-service';
 import type { PlayerProgressState } from '../progression';
-import { HOME_UI_ART, LEVEL_CARD_ART, LEVEL_CARD_THEMES } from './home-art';
+import { HOME_UI_ART, LEVEL_CARD_ART, LEVEL_CARD_THEMES, MODE_CARD_ART } from './home-art';
+import { waitImageDecoded } from './asset-preloader';
 import { hudIconHtml } from './hud-art';
 
 export interface HomeLevelCarouselHandlers {
@@ -21,6 +21,7 @@ export interface HomeLevelCarouselHandlers {
 interface CardSlotRefs {
   slot: HTMLDivElement;
   card: HTMLDivElement;
+  art: HTMLImageElement;
   numBadge: HTMLSpanElement;
   clearedStamp: HTMLImageElement;
   lockVeil: HTMLDivElement;
@@ -56,6 +57,11 @@ export class HomeLevelCarousel {
   private progress: PlayerProgressState | null = null;
   private activeIndex = 0; // 0 .. TOTAL_LEVELS - 1
   private lastAutoCurrentLevel = -1;
+  private readonly artTasks = new Map<number, Promise<void>>();
+  private readonly readyArt = new Set<number>();
+  private stageRequested = false;
+  private navigationId = 0;
+  private pendingIndex: number | null = null;
 
   // 拖拽手势状态
   private dragPointerId: number | null = null;
@@ -80,7 +86,7 @@ export class HomeLevelCarousel {
     this.root.innerHTML = `
       <div class="lv3d-stage" data-role="lv3d-stage">
         <button type="button" class="lv-round-wood-btn lv-nav-arrow lv-nav-prev" data-qa="level-prev" aria-label="上一关">
-          <img src="${HOME_UI_ART.btnArrowLeft}" alt="" draggable="false" />
+          <img data-stage-src="${HOME_UI_ART.btnArrowLeft}" alt="" draggable="false" />
         </button>
 
         <div class="lv3d-viewport" data-role="lv3d-viewport" role="region" aria-roledescription="carousel" aria-label="十关裸眼 3D 卡片直选">
@@ -88,7 +94,7 @@ export class HomeLevelCarousel {
         </div>
 
         <button type="button" class="lv-round-wood-btn lv-nav-arrow lv-nav-next" data-qa="level-next" aria-label="下一关">
-          <img src="${HOME_UI_ART.btnArrowLeft}" alt="" draggable="false" />
+          <img data-stage-src="${HOME_UI_ART.btnArrowLeft}" alt="" draggable="false" />
         </button>
       </div>
 
@@ -157,7 +163,6 @@ export class HomeLevelCarousel {
 
   private buildLevelCardSlot(cfg: LevelConfig): CardSlotRefs {
     const isFinale = cfg.hasEndingVideo;
-    const artUrl = LEVEL_CARD_ART[cfg.level] ?? LEVEL_CARD_ART[1];
     const theme = LEVEL_CARD_THEMES[cfg.level] ?? LEVEL_CARD_THEMES[1];
 
     const slot = document.createElement('div');
@@ -171,19 +176,19 @@ export class HomeLevelCarousel {
         data-role="lv3d-card"
         style="--lv-accent:${theme.accent};--lv-accent-deep:${theme.accentDeep};--lv-pill-bg:${theme.pillBg};--lv-pill-border:${theme.pillBorder};--lv-pill-text:${theme.pillText};"
       >
-        <img class="lv3d-art" src="${artUrl}" alt="" draggable="false" loading="eager" decoding="sync" fetchpriority="high" />
+        <img class="lv3d-art" alt="" draggable="false" decoding="async" />
         <span class="lv3d-badge-num${isFinale ? ' is-finale' : ''}" data-role="lv-num-badge">第 ${cfg.level} 关</span>
-        <img class="lv3d-cleared-stamp hidden" data-role="lv-cleared-stamp" src="${HOME_UI_ART.badgeCleared}" alt="已通关" draggable="false" />
+        <img class="lv3d-cleared-stamp hidden" data-role="lv-cleared-stamp" data-stage-src="${HOME_UI_ART.badgeCleared}" alt="已通关" draggable="false" />
 
         <div class="lv3d-lock-veil hidden" data-role="lv-lock-veil" aria-hidden="true">
-          <img class="lv3d-lock-img" data-role="lv-lock-img" src="${HOME_UI_ART.badgeLock}" alt="" draggable="false" />
+          <img class="lv3d-lock-img" data-role="lv-lock-img" data-stage-src="${HOME_UI_ART.badgeLock}" alt="" draggable="false" />
           <span class="lv3d-lock-hint" data-role="lv-lock-hint">通关第 ${Math.max(1, cfg.level - 1)} 关后解锁</span>
         </div>
 
         <div class="lv3d-caption" data-role="lv-caption">
           <h3 class="lv3d-name" data-role="lv-name" data-text="${cfg.name}">${cfg.name}</h3>
           <div class="lv3d-meta-row" data-role="lv-meta-row">
-            <span class="lv3d-chip" data-role="lv-fish-chip">${hudIconHtml('fish', 'chip-ico')} ${cfg.targetFish} 条</span>
+            <span class="lv3d-chip" data-role="lv-fish-chip">${hudIconHtml('fish', 'chip-ico')} 送回 ${cfg.targetFish} 条</span>
             <span class="lv3d-chip" data-role="lv-time-chip">${cfg.timeLimitSec > 0 ? `${hudIconHtml('clock', 'chip-ico')} ${cfg.timeLimitSec}s` : `${hudIconHtml('paw', 'chip-ico')} 教学`}</span>
             <span class="lv3d-chip is-best hidden" data-role="lv-best-chip"></span>
           </div>
@@ -234,6 +239,7 @@ export class HomeLevelCarousel {
     return {
       slot,
       card,
+      art: card.querySelector<HTMLImageElement>('.lv3d-art')!,
       numBadge,
       clearedStamp,
       lockVeil,
@@ -244,6 +250,56 @@ export class HomeLevelCarousel {
       timeChip,
       bestChip,
     };
+  }
+
+  private loadCard(level: number): Promise<void> {
+    const existing = this.artTasks.get(level);
+    if (existing) return existing;
+    const art = this.slots.get(level)!.art;
+    const source = new Image();
+    source.decoding = 'async';
+    source.src = LEVEL_CARD_ART[level];
+    const task = new Promise<void>(resolve => {
+      // 弱网超时仍能选关；原图继续下载，到达后才用它替换已缓存的模式封面。
+      const fallback = (): void => {
+        art.src = MODE_CARD_ART.stage;
+        // 正常已随首页解码；即便首屏资源也断网，超时不能再等第二个失败请求。
+        resolve();
+      };
+      const timer = window.setTimeout(fallback, 8000);
+      void waitImageDecoded(source).then(async () => {
+        clearTimeout(timer);
+        if (!source.naturalWidth) { fallback(); return; }
+        art.src = source.src;
+        await waitImageDecoded(art);
+        resolve();
+      });
+    }).then(() => { this.readyArt.add(level); });
+    this.artTasks.set(level, task);
+    return task;
+  }
+
+  private visibleWindow(index: number): number[] {
+    // 居中、左右邻卡以及拖动一格时将进入画面的下一张，最多五张。
+    return [0, -1, 1, -2, 2].map(d => index + d + 1).filter(lv => lv >= 1 && lv <= TOTAL_LEVELS);
+  }
+
+  isArtReady(index = this.activeIndex): boolean {
+    return this.visibleWindow(index).every(lv => this.readyArt.has(lv));
+  }
+
+  async prepareForDisplay(): Promise<void> {
+    if (!this.stageRequested) {
+      this.stageRequested = true;
+      for (const img of this.root.querySelectorAll<HTMLImageElement>('img[data-stage-src]')) {
+        img.src = img.dataset.stageSrc!;
+        delete img.dataset.stageSrc;
+      }
+    }
+    do {
+      await Promise.all(this.visibleWindow(this.activeIndex).map(lv => this.loadCard(lv)));
+      // 云存档可能在等待期间改变当前关卡。
+    } while (!this.isArtReady());
   }
 
   getActiveLevel(): number {
@@ -289,11 +345,21 @@ export class HomeLevelCarousel {
   }
 
   private stepBy(delta: number): void {
-    this.setActiveIndex(this.activeIndex + delta);
+    this.setActiveIndex((this.pendingIndex ?? this.activeIndex) + delta);
   }
 
   private setActiveIndex(rawIndex: number): void {
     const clamped = Math.max(0, Math.min(TOTAL_LEVELS - 1, Math.round(rawIndex)));
+    const request = ++this.navigationId;
+    this.pendingIndex = null;
+    if (this.stageRequested && !this.isArtReady(clamped)) {
+      this.pendingIndex = clamped;
+      this.updateCarouselTransforms(false);
+      void Promise.all(this.visibleWindow(clamped).map(lv => this.loadCard(lv))).then(() => {
+        if (request === this.navigationId) this.setActiveIndex(clamped);
+      });
+      return;
+    }
     const prevRefs = this.slots.get(this.activeIndex + 1);
     if (prevRefs && clamped !== this.activeIndex) {
       prevRefs.card.style.setProperty('--tilt-y', '0deg');
@@ -314,7 +380,8 @@ export class HomeLevelCarousel {
   private updateCarouselTransforms(isDragging: boolean): void {
     this.trackEl.classList.toggle('is-dragging', isDragging);
     const stepCss = this.getStepCssWidth();
-    const dragFraction = isDragging ? this.dragDeltaX / stepCss : 0;
+    // 跟手预览最多一格（邻卡的邻卡已解码）；释放时仍按原拖距跳至目标，直到目标就绪才换画面。
+    const dragFraction = isDragging ? Math.max(-1, Math.min(1, this.dragDeltaX / stepCss)) : 0;
     const nearestIndex = Math.max(
       0,
       Math.min(TOTAL_LEVELS - 1, Math.round(this.activeIndex - dragFraction)),
@@ -530,8 +597,7 @@ export class HomeLevelCarousel {
     const desired = Math.max(1, Math.min(TOTAL_LEVELS, state.currentLevel));
     if (desired !== this.lastAutoCurrentLevel) {
       this.lastAutoCurrentLevel = desired;
-      this.activeIndex = desired - 1;
-      this.updateCarouselTransforms(false);
+      this.setActiveIndex(desired - 1);
     }
     this.renderState();
     this.notifyActiveLevel();
@@ -570,7 +636,7 @@ export class HomeLevelCarousel {
       refs.nameEl.textContent = lvCopy.name;
       refs.nameEl.setAttribute('data-text', lvCopy.name);
 
-      refs.fishChip.innerHTML = `${hudIconHtml('fish', 'chip-ico')} ${L(`${cfg.targetFish} 条`, `${cfg.targetFish}`)}`;
+      refs.fishChip.innerHTML = `${hudIconHtml('fish', 'chip-ico')} ${L(`送回 ${cfg.targetFish} 条`, `Bank ${cfg.targetFish}`)}`;
       refs.timeChip.innerHTML =
         cfg.timeLimitSec > 0
           ? `${hudIconHtml('clock', 'chip-ico')} ${L(`${cfg.timeLimitSec}秒`, `${cfg.timeLimitSec}s`)}`
@@ -578,7 +644,7 @@ export class HomeLevelCarousel {
 
       const bestMs = bestTimes[cfg.level] ?? 0;
       if (cleared && bestMs > 0) {
-        refs.bestChip.innerHTML = `${hudIconHtml('bolt', 'chip-ico')} ${formatClearTimeMs(bestMs)}`;
+        refs.bestChip.innerHTML = `${hudIconHtml('bolt', 'chip-ico')} ${formatDurationMs(bestMs)}`;
         refs.bestChip.classList.remove('hidden');
       } else {
         refs.bestChip.innerHTML = '';
@@ -612,6 +678,7 @@ export class HomeLevelCarousel {
   }
 
   dispose(): void {
+    this.navigationId++;
     this.viewportEl.removeEventListener('pointerdown', this.onPointerDown);
     window.removeEventListener('pointermove', this.onPointerMove);
     window.removeEventListener('pointerup', this.onPointerUp);

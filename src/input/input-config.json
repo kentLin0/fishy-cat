@@ -50,7 +50,7 @@
         "type": "button",
         "label": "下墙",
         "x": -192,
-        "y": -512,
+        "y": -172,
         "radius": 100,
         "hidden": true
       }
@@ -62,10 +62,10 @@
       ],
       "mobile": {
         "type": "button",
-        "label": "左摆",
-        "x": 212,
-        "y": -236,
-        "radius": 124,
+        "label": "←",
+        "x": 132,
+        "y": -154,
+        "radius": 82,
         "hidden": true
       }
     },
@@ -76,10 +76,21 @@
       ],
       "mobile": {
         "type": "button",
-        "label": "右摆",
-        "x": -212,
-        "y": -236,
-        "radius": 124,
+        "label": "→",
+        "x": 375,
+        "y": -154,
+        "radius": 82,
+        "hidden": true
+      }
+    },
+    "wallUp": {
+      "pc": ["KeyW", "ArrowUp", "Space"],
+      "mobile": {
+        "type": "button",
+        "label": "↑",
+        "x": 254,
+        "y": -332,
+        "radius": 82,
         "hidden": true
       }
     }

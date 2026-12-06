@@ -8,6 +8,55 @@
 
 export type CaughtKind = 'vendor' | 'pushed';
 
+/** 原创墙头 DJ 的乐谱。一个小格是半拍；同一个音符驱动主旋律、判定线和横栏。 */
+export type WallKey = 'left' | 'right' | 'up' | 'down';
+export interface WallNote { key: WallKey; tick: number; time: number }
+export const WALL_WINDOW = 0.16;
+const WALL_FIRST_TICK = 2;
+
+/** 一个小格是半拍。首关与无限模式 120 BPM，闯关每关增加 5 BPM。 */
+export function wallTickSeconds(level: number): number {
+  return 30 / (120 + 5 * Math.max(0, level - 1));
+}
+
+// 句点为休止。最后一次起跳与下墙相隔至少六格，最快关也能落稳再按末拍。
+const WALL_HOOKS = ['LRU..R..D', 'RLU.L.R.D', 'LUR.L.U..R..D', 'RUL.R.L.D'] as const;
+// 四句在同一档速度的音轨中各占三小节，渲染母带和游戏选段共用此布局。
+export const WALL_PHRASE_COUNT = WALL_HOOKS.length;
+export const WALL_PHRASE_BEATS = 12;
+const WALL_KEYS: Record<string, WallKey> = { L: 'left', R: 'right', U: 'up', D: 'down' };
+const WALL_PITCH: Record<WallKey, number> = { left: 349.23, right: 440, up: 523.25, down: 261.63 };
+
+export function wallPhrase(visit: number, tickSeconds: number): WallNote[] {
+  const hook = WALL_HOOKS[visit % WALL_HOOKS.length];
+  return Array.from(hook).flatMap((letter, i) => {
+    const tick = WALL_FIRST_TICK + i;
+    return letter === '.' ? [] : [{ key: WALL_KEYS[letter], tick, time: tick * tickSeconds }];
+  });
+}
+
+/** 四拍底鼓、反拍木击、切分低音和三音切片主旋律，均为现合成，不另取音源。 */
+export function synthWallDj(ctx: BaseAudioContext, out: AudioNode, at: number, tick: number, key?: WallKey): void {
+  if (tick < WALL_FIRST_TICK) {
+    voice(ctx, out, { type: 'triangle', at, dur: 0.10, freq: tick ? 698.46 : 349.23, gain: 0.14 });
+    return;
+  }
+  if (tick % 2 === 0) {
+    voice(ctx, out, { type: 'sine', at, dur: 0.21, freq: 147, freqTo: 48, glide: 0.085, gain: 0.29, attack: 0.002 });
+    if (tick % 4 === 2) voice(ctx, out, { type: 'triangle', at, dur: 0.09, freq: 220, freqTo: 135, gain: 0.10, fm: { ratio: 3.41, depth: 810, depthTo: 0 } });
+  } else {
+    const bass = [87.31, 87.31, 110, 130.81][(tick >> 1) % 4];
+    voice(ctx, out, { type: 'sawtooth', at, dur: 0.16, freq: bass, gain: 0.075, filter: { type: 'lowpass', freq: 750, freqTo: 170 } });
+    voice(ctx, out, { type: 'triangle', at, dur: 0.035, freq: 1800, freqTo: 960, gain: 0.035, fm: { ratio: 2.73, depth: 760, depthTo: 0 } });
+  }
+  if (key) voice(ctx, out, { type: 'triangle', at, dur: 0.22, freq: WALL_PITCH[key], gain: 0.15, fm: { ratio: 2, depth: 150, depthTo: 18 }, pan: key === 'up' ? 0 : key === 'left' ? -0.22 : 0.22 });
+}
+
+export function synthWallTap(ctx: BaseAudioContext, out: AudioNode, at: number, key: WallKey): void {
+  const pitch = WALL_PITCH[key] * 2;
+  voice(ctx, out, { type: 'sine', at, dur: 0.10, freq: pitch, freqTo: pitch * 1.045, gain: 0.15, attack: 0.002, fm: { ratio: 1.5, depth: 220, depthTo: 0 } });
+}
+
 export interface VoiceOptions {
   type: OscillatorType;
   /** 绝对开始时间（上下文时间轴，秒） */
@@ -382,39 +431,6 @@ export function synthLightningEnd(ctx: BaseAudioContext, out: AudioNode, at: num
   voice(ctx, out, { type: 'sine', at, dur: 0.3, freq: 1300, freqTo: 170, gain: 0.085, attack: 0.004, fm: { ratio: 1.5, depth: 400, depthTo: 0 } });
   voice(ctx, out, { type: 'triangle', at: at + 0.02, dur: 0.22, freq: 640, freqTo: 120, gain: 0.055 });
   spark(ctx, out, at, 0.05, 0.8, 2);
-}
-
-/**
- * 墙头每次左右交替：拨弦步点随连击升调；闪电程度超过 0.35 时叠加「啾」的电击 zap，
- * 并按闪电程度概率附带电火花。rnd ∈ [0,1) 给每一下微小的音高差，避免机关枪感。
- */
-export function synthWallStep(
-  ctx: BaseAudioContext,
-  out: AudioNode,
-  at: number,
-  combo: number,
-  lightningLevel: number,
-  rnd: number,
-): void {
-  const level = clamp01(lightningLevel);
-  const pitch = Math.min(1180, 420 + combo * 32 + level * 260) * (0.98 + rnd * 0.04);
-  voice(ctx, out, { type: 'triangle', at, dur: 0.08, freq: pitch, freqTo: pitch * 1.22, gain: 0.1, attack: 0.003 });
-  if (level > 0.35) {
-    const zap = 2300 + level * 1300 + rnd * 500;
-    voice(ctx, out, {
-      type: 'square',
-      at,
-      dur: 0.075,
-      freq: zap,
-      freqTo: 260,
-      glide: 0.06,
-      gain: 0.03 + level * 0.035,
-      attack: 0.001,
-      filter: { type: 'highpass', freq: 700 },
-      fm: { ratio: 2.73, depth: 900 + level * 900, depthTo: 0 },
-    });
-    if (rnd < level * 0.7) spark(ctx, out, at + 0.01, 0.035 + level * 0.04, 0.9 + rnd * 0.4);
-  }
 }
 
 /**

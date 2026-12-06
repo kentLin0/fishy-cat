@@ -1,4 +1,5 @@
 import type { CatId } from './cats';
+import { STAGE_TIME_LIMIT_SEC } from './levels';
 import type { StallKind } from './types';
 
 export type Locale = 'zh' | 'en';
@@ -200,52 +201,52 @@ export interface LocalizedLevelCopy {
 const LEVEL_EN_COPY: Record<number, LocalizedLevelCopy> = {
   1: {
     name: 'First Heist',
-    subtitle: 'Follow the hand guide, snatch 1 fish, and shake the vendor to clear!',
-    featureTag: 'Interactive Guide · No Timer',
+    subtitle: 'Snatch another fish or take the wall. Hit the final ↓ to send your catch home.',
+    featureTag: `Chain Heist · ${STAGE_TIME_LIMIT_SEC} seconds`,
   },
   2: {
     name: 'Alley Warmup',
-    subtitle: 'First timed run! Aim for gold-ring fish stalls and avoid fruit decoys.',
-    featureTag: '60s Timer · Decoy Stalls',
+    subtitle: 'Chain the diamond-marked stalls. Use a rolling orange to buy time for a wall run.',
+    featureTag: 'Rolling Oranges · Bread Shields',
   },
   3: {
     name: 'Morning Rush',
-    subtitle: 'All 4 stall types are open—hop on the wall to shake chasers fast!',
+    subtitle: 'Pick out the fish stalls and take your catch up the wall.',
     featureTag: '4 Stall Types Mixed',
   },
   4: {
     name: 'Vendor Fury',
-    subtitle: 'Faster vendors & narrow twin crowds—go white lightning to escape!',
+    subtitle: 'Dodge paired patrols and bank smaller catches before the vendors close in.',
     featureTag: 'Fast Chasers · Twin Crowds',
   },
   5: {
     name: 'Wall Hazards',
-    subtitle: 'Drop off before wall blockers! Grab 2x Golden Fish to surge ahead.',
+    subtitle: 'Hit ↑ to clear a barrier, then ↓ on the last beat to bank your fish. Gold counts double.',
     featureTag: 'Wall Blocks · 2x Golden Fish',
   },
   6: {
     name: 'Tight Alley',
-    subtitle: 'Tighter stall spacing—hop on and off the wall with crisp timing.',
+    subtitle: 'The stalls are closer now. Look for your next catch as you land.',
     featureTag: 'Dense Stalls · Quick Drops',
   },
   7: {
     name: 'Market Dash',
-    subtitle: 'Smaller gold rings test your eyes—spot 2x Golden Fish for big gains.',
-    featureTag: 'Sharp Aim · Narrow Rings',
+    subtitle: 'Watch for golden fish. Carry more in one trip if you can hold off the vendors.',
+    featureTag: 'Closely Spaced Stalls',
   },
   8: {
     name: 'Bolt Weave',
-    subtitle: 'Full-street sprint! Master wall dashes and lightning lane switches.',
+    subtitle: 'The street and wall beats are faster. Clear each barrier before the final ↓.',
     featureTag: 'High Speed · Frequent Blocks',
   },
   9: {
     name: 'Full Pursuit',
-    subtitle: 'Penultimate sprint! Dodge decoy stalls and snatch all 11 fish!',
+    subtitle: 'Use fruit and leaves to slow pursuers, then bank the fish you kept.',
     featureTag: 'Dense Decoys · Clutch Heist',
   },
   10: {
     name: 'Dinner Time',
-    subtitle: 'Final dash! Gather 12 juicy fish and escape to unlock the true ending.',
+    subtitle: 'Bank the last catch and drop from the wall to follow the cat home for dinner.',
     featureTag: 'Finale · Heartwarming Ending',
   },
 };

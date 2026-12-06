@@ -4,12 +4,17 @@ import meow1Url from './assets/audio/cat-meow-1.mp3?url';
 import meow2Url from './assets/audio/cat-meow-2.mp3?url';
 import {
   LightningHum,
+  WALL_PHRASE_BEATS,
+  WALL_PHRASE_COUNT,
   spark,
   synthCaught,
   synthLightningCharge,
   synthLightningEnd,
   synthLightningTransform,
-  synthWallStep,
+  synthWallDj,
+  synthWallTap,
+  type WallKey,
+  type WallNote,
   type CaughtKind,
 } from './sfx';
 
@@ -159,7 +164,12 @@ export class GameAudio {
   private hum: LightningHum | null = null;
   private humSent = 0;
   private lastSparkAt = -1;
-  private lastWallStepAt = -10;
+  private wallTrack: { bpm: number; buffer: AudioBuffer | null } | null = null;
+  private wallDj: {
+    elapsed: number; perf: number; audio: number | null; paused: boolean;
+    tickSeconds: number; visit: number; nextTick: number;
+    bus: GainNode | null; source: AudioBufferSourceNode | null;
+  } | null = null;
   private readonly sfxCounts: Record<string, number> = {};
 
   constructor() {
@@ -202,6 +212,17 @@ export class GameAudio {
   }
 
   suspendForBackground(): void {
+    const w = this.wallDj;
+    if (w && !w.paused) {
+      w.elapsed = this.wallTime();
+      w.paused = true;
+      w.audio = null;
+      this.closeWallBus();
+    }
+    this.suspendContext();
+  }
+
+  private suspendContext(): void {
     const ctx = this.ctx;
     if (!ctx) return;
     try {
@@ -212,6 +233,12 @@ export class GameAudio {
   }
 
   resumeFromBackground(): void {
+    const w = this.wallDj;
+    if (w?.paused) {
+      w.perf = performance.now();
+      w.nextTick = Math.ceil(w.elapsed / w.tickSeconds);
+      w.paused = false;
+    }
     if (this.isSilenced()) return;
     this.resumeContext();
   }
@@ -231,6 +258,7 @@ export class GameAudio {
       this.suspendTimer = null;
     }
     if (this.isSilenced()) {
+      this.closeWallBus();
       this.stopLightningHum();
       this.stopActiveMeow(0.05);
       this.pendingMeow = null;
@@ -238,12 +266,13 @@ export class GameAudio {
         this.rampParam(this.master.gain, 0, 0.08);
         this.suspendTimer = window.setTimeout(() => {
           this.suspendTimer = null;
-          if (this.isSilenced()) this.suspendForBackground();
+          if (this.isSilenced()) this.suspendContext();
         }, 140);
       }
       return;
     }
     if (!this.ensureContext()) return;
+    if (this.wallDj) this.prepareWallTrack(this.wallDj.tickSeconds);
     this.resumeContext();
     if (this.master) this.rampParam(this.master.gain, MASTER_LEVEL, 0.12);
     void this.ensureMeowsDecoded();
@@ -266,6 +295,7 @@ export class GameAudio {
   }
 
   dispose(): void {
+    this.stopWallDj();
     this.clearHomeTimer();
     if (this.suspendTimer !== null) window.clearTimeout(this.suspendTimer);
     this.suspendTimer = null;
@@ -279,6 +309,7 @@ export class GameAudio {
       this.ctx = null;
     }
     this.buffers = null;
+    this.wallTrack = null;
     this.meowBuffers = null;
     this.decoding = null;
     this.meowsDecoding = null;
@@ -307,12 +338,13 @@ export class GameAudio {
   // ───────────────────────── 背景音乐 ─────────────────────────
 
   /** 出门开跑：无论封面音乐播到第几小节，均重置到第 1 小节起播并低通由闷到亮扫开 */
-  startRunMusic(): void {
+  startRunMusic(tickSeconds: number): void {
     this.clearHomeTimer();
     this.wanted = 'outdoor';
     this.pendingRunReset = true;
     if (this.isSilenced()) return;
     if (!this.ensureContext()) return;
+    this.prepareWallTrack(tickSeconds);
     this.resumeContext();
     if (!this.canPlayMusic()) {
       void this.ensureMusicDecoded();
@@ -553,7 +585,7 @@ export class GameAudio {
     const ctx = this.ctx;
     if (!ctx || !this.musicBus || !this.musicFilter) return;
     this.mood = mood;
-    this.rampParam(this.musicBus.gain, MUSIC_LEVEL[mood], mood === 'outdoor' ? 0.45 : 0.8);
+    this.rampParam(this.musicBus.gain, this.wallDj ? 0 : MUSIC_LEVEL[mood], mood === 'outdoor' ? 0.45 : 0.8);
     const f = this.musicFilter.frequency;
     const now = ctx.currentTime;
     f.cancelScheduledValues(now);
@@ -628,9 +660,14 @@ export class GameAudio {
       this.musicFilter = musicFilter;
       this.musicDuck = musicDuck;
       ctx.onstatechange = () => {
-        if (this.ctx === ctx && ctx.state === 'running') {
+        if (this.ctx !== ctx) return;
+        if (ctx.state === 'running') {
           this.tryStartWantedMusic();
           this.flushPendingMeow();
+        } else if (this.wallDj) {
+          // 系统中断音频时游戏可能仍在前台；恢复后从当前箭头续播。
+          this.wallDj.audio = null;
+          this.closeWallBus();
         }
       };
       return ctx;
@@ -763,15 +800,127 @@ export class GameAudio {
     return { ctx, bus: this.sfxBus };
   }
 
-  /** 墙头左右交替：拨弦步点随连击升调，闪电时叠加电击 zap 与概率电火花（含 45ms 节流防快按堆积卡顿） */
-  playWallStep(combo: number, lightningLevel = 0): void {
+  /** 每次只预取本关速度，切关后丢弃旧解码结果。下载期间仍能用轻量合成拍点玩。 */
+  private prepareWallTrack(tickSeconds: number): void {
+    const ctx = this.ctx;
+    const bpm = Math.round(30 / tickSeconds);
+    if (!ctx || this.isSilenced() || this.wallTrack?.bpm === bpm) return;
+    const track: NonNullable<typeof this.wallTrack> = { bpm, buffer: null };
+    this.wallTrack = track;
+    const url = new URL(`./assets/audio/wall-dj-${bpm}.flac`, import.meta.url);
+    void fetchAudio(url.href)
+      .then(data => this.wallTrack === track ? decodeAudio(ctx, data) : null)
+      .then(buffer => {
+        if (this.wallTrack === track && this.ctx === ctx) track.buffer = buffer;
+      })
+      .catch((err: unknown) => {
+        if (this.wallTrack !== track) return;
+        this.wallTrack = null; // 下次上墙可重试，本轮合成节拍照常运行。
+        console.warn(`墙头配乐 ${bpm} BPM 加载失败`, describeError(err));
+      });
+  }
+
+  startWallDj(tickSeconds: number, visit: number): void {
+    this.stopWallDj();
+    this.prepareWallTrack(tickSeconds);
+    const perf = performance.now();
+    const audio = this.wallOutputTime(perf);
+    // 第一声木击从采样 0 起播。显示和判定等同一声到达设备输出时才从 0 起算。
+    const elapsed = audio === null || !this.ctx ? 0 : -Math.max(0, this.ctx.currentTime + 0.005 - audio);
+    this.wallDj = { elapsed, perf, audio, paused: false, tickSeconds, visit, nextTick: 0, bus: null, source: null };
+    if (this.musicBus) this.rampParam(this.musicBus.gain, 0, 0.12);
+  }
+
+  /** 把按下时的 DOM 时间戳映射到扬声器正在播放的拍点；无声时退回前台单调时钟。 */
+  wallTime(eventTime?: number): number {
+    const w = this.wallDj;
+    if (!w) return 0;
+    if (w.paused) return w.elapsed;
+    const now = performance.now();
+    const output = this.wallOutputTime(now);
+    const delta = (now - w.perf) * 0.001;
+    const elapsed = w.elapsed + (w.audio !== null && output !== null ? output - w.audio : delta);
+    w.perf = now;
+    w.elapsed = Math.max(w.elapsed, elapsed);
+    w.audio = output;
+    return w.elapsed + (eventTime === undefined ? 0 : (eventTime - now) * 0.001);
+  }
+
+  private wallOutputTime(now: number): number | null {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== 'running' || this.isSilenced()) return null;
+    const ts = ctx.getOutputTimestamp?.();
+    if (ts?.performanceTime && ts.contextTime !== undefined && Math.abs(now - ts.performanceTime) < 500) {
+      return ts.contextTime + (now - ts.performanceTime) * 0.001;
+    }
+    return ctx.currentTime - (ctx.outputLatency || ctx.baseLatency || 0);
+  }
+
+  updateWallDj(notes: readonly WallNote[], time: number): void {
+    const w = this.wallDj;
+    const o = this.sfxOut();
+    if (!w || w.paused || w.source || !o || !this.master) return;
+    const output = this.wallOutputTime(performance.now()) ?? o.ctx.currentTime;
+    const latency = Math.max(0, o.ctx.currentTime - output);
+    const buffer = this.wallTrack?.buffer;
+    if (buffer) {
+      const slot = WALL_PHRASE_BEATS * 2 * w.tickSeconds;
+      const when = Math.max(o.ctx.currentTime + 0.002, output - time);
+      const offset = Math.max(0, time + when - output);
+      if (offset >= slot) return;
+      this.closeWallBus(); // 可在加载完成的当帧接替合成拍点，保持当前拍位。
+      const bus = o.ctx.createGain();
+      bus.gain.value = 0.64;
+      bus.connect(this.master);
+      const source = o.ctx.createBufferSource();
+      source.buffer = buffer;
+      source.connect(bus);
+      source.onended = () => { source.disconnect(); bus.disconnect(); };
+      source.start(when, (w.visit % WALL_PHRASE_COUNT) * slot + offset, slot - offset);
+      w.bus = bus;
+      w.source = source;
+      this.countSfx('wall-dj-phrase');
+      return;
+    }
+    if (!w.bus) {
+      w.bus = o.ctx.createGain();
+      w.bus.gain.value = 0.84;
+      w.bus.connect(this.master);
+    }
+    w.nextTick = Math.max(w.nextTick, Math.ceil((time - 0.045) / w.tickSeconds));
+    while (w.nextTick * w.tickSeconds <= time + 0.2 + latency) {
+      const tick = w.nextTick++;
+      const at = Math.max(o.ctx.currentTime + 0.002, output + tick * w.tickSeconds - time);
+      synthWallDj(o.ctx, w.bus, at, tick, notes.find(n => n.tick === tick)?.key);
+      this.countSfx('wall-dj-tick');
+    }
+  }
+
+  private closeWallBus(hold = 0): void {
+    const w = this.wallDj;
+    const bus = w?.bus;
+    if (!w || !bus || !this.ctx) return;
+    const release = this.ctx.currentTime + hold;
+    if (this.ctx.state !== 'running') bus.disconnect();
+    bus.gain.setTargetAtTime(0, release, 0.008);
+    if (w.source) w.source.stop(release + 0.06);
+    else window.setTimeout(() => bus.disconnect(), (hold + 0.08) * 1000);
+    w.source = null;
+    w.bus = null;
+  }
+
+  stopWallDj(hold = 0): void {
+    if (!this.wallDj) return;
+    this.closeWallBus(hold);
+    this.wallDj = null;
+    if (this.musicBus) this.rampParam(this.musicBus.gain, MUSIC_LEVEL[this.mood], 0.25);
+  }
+
+  playWallTap(key: WallKey): void {
     const o = this.sfxOut();
     if (!o) return;
-    const now = o.ctx.currentTime;
-    if (now - this.lastWallStepAt < 0.045) return;
-    this.lastWallStepAt = now;
-    synthWallStep(o.ctx, o.bus, now + 0.002, combo, lightningLevel, Math.random());
-    this.countSfx(lightningLevel > 0.35 ? 'wall-zap' : 'wall-step');
+    synthWallTap(o.ctx, o.bus, o.ctx.currentTime + 0.002, key);
+    this.countSfx(`wall-tap-${key}`);
   }
 
   /** 进入「闪电加速」档 */

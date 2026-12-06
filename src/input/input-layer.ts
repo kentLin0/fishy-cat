@@ -77,6 +77,9 @@ export interface GameInput {
   endFrame(): void;
   isDown(action: string): boolean;
   wasPressed(action: string): boolean;
+  /** 保留同一帧内的先后顺序、重复敲击，以及原始输入时间，不以帧末时间判拍。 */
+  presses(): readonly { action: string; time: number }[];
+  queuePress(action: string, eventTime: number): void;
   wasReleased(action: string): boolean;
   setToggle(action: string, on: boolean): void;
   horizontal(axis?: string): number;
@@ -91,7 +94,7 @@ export interface GameInput {
   setAxisControlVisible(axis: string, visible: boolean): void;
   setAxisGuideHighlight(axis: string, dir: 'left' | 'right' | null): void;
   getControlLogicalRect(
-    target: 'move' | 'jumpWall' | 'wallLeft' | 'wallRight' | 'dropWall',
+    target: 'move' | 'jumpWall' | 'wallLeft' | 'wallUp' | 'wallRight' | 'dropWall',
   ): ControlLogicalRect | null;
   setControlsVisible(visible: boolean): void;
   resetInputs(): void;
@@ -142,6 +145,11 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
   const buttons: Record<string, () => boolean> = {};
   const buttonPulses: Record<string, () => boolean> = {};
   const pendingButtonPulses = new Set<string>();
+  const presses: Array<{ action: string; time: number }> = [];
+  const recordPress = (action: string, stamp: number): void => {
+    const time = stamp > 1e12 ? stamp - performance.timeOrigin : stamp;
+    presses.push({ action, time: Number.isFinite(time) && time > 0 ? time : performance.now() });
+  };
   const heldPointers = new Map<string, Set<number>>();
   const pcMouse = new Map<string, number[]>();
   const latched = new Map<string, boolean>();
@@ -181,6 +189,12 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
           blurTarget: window,
           visibilityTarget: document,
           preventDefault: collectPreventDefault(config),
+          onPress: (code, time) => {
+            for (const [action, codes] of Object.entries(pcActions)) {
+              if (codes.includes(code)) recordPress(action, time);
+            }
+          },
+          onClear: () => { presses.length = 0; },
         })
       : null;
 
@@ -222,6 +236,7 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
   let controls: HTMLElement | null = null;
 
   const clearMobileTouchStates = (): void => {
+    presses.length = 0;
     pendingButtonPulses.clear();
     for (const pad of lookPads.values()) pad.reset();
     for (const reset of dragResets) reset();
@@ -269,17 +284,18 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
           ? logical.logicH + mobile.y - safeBottomLogic
           : mobile.y;
 
-      // 当按钮放大时保证同一侧按钮之间不互压（如 dropWall 在 wallRight 上方）
-      if (handle.element.dataset.action === 'dropWall') {
-        const rightRef = mobileButtons.get('wallRight');
-        if (rightRef) {
-          const rightRadius = Math.max(rightRef.mobile.radius, minDesignRadius);
-          const rightCenterY = logical.logicH + rightRef.mobile.y - safeBottomLogic;
-          const minGap = 44;
-          const maxDropCenterY = rightCenterY - rightRadius - radius - minGap;
-          if (centerY > maxDropCenterY) {
-            centerY = maxDropCenterY;
-          }
+      // 节奏键独占左手区：左、右为底边，跳跃在中间上方。小屏放大热区时一起撑开三角形。
+      const slot = el.dataset.action;
+      if (slot === 'wallLeft' || slot === 'wallRight' || slot === 'wallUp') {
+        const left = mobileButtons.get('wallLeft')?.mobile;
+        const right = mobileButtons.get('wallRight')?.mobile;
+        const up = mobileButtons.get('wallUp')?.mobile;
+        if (left && right && up) {
+          const gap = Math.max(14, Math.ceil(4 / scale));
+          const halfSpan = Math.max((right.x - left.x) / 2, radius + gap / 2);
+          centerX = Math.max(left.x, radius + 24) + safeLeftLogic + (slot === 'wallLeft' ? 0 : slot === 'wallRight' ? 2 : 1) * halfSpan;
+          centerY = logical.logicH - safeBottomLogic - Math.max(-left.y, radius + 24);
+          if (slot === 'wallUp') centerY -= Math.max(left.y - up.y, 1.76 * radius + gap);
         }
       }
 
@@ -314,7 +330,7 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
       el.style.top = `${centerY - radius}px`;
       el.style.right = '';
       el.style.bottom = '';
-      el.style.fontSize = `${Math.max(28, Math.round(radius * 0.42))}px`;
+      el.style.fontSize = `${Math.max(28, Math.round(radius * (slot?.startsWith('wall') ? 0.93 : 0.42)))}px`;
     }
   };
 
@@ -556,6 +572,7 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
         }
         pointers.add(event.pointerId);
         pendingButtonPulses.add(action);
+        recordPress(action, event.timeStamp);
         drag?.begin(event);
         sync();
         event.preventDefault();
@@ -641,7 +658,10 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
         latchVisuals.get(action)?.(next);
       }
     },
+    queuePress: recordPress,
+    presses: () => presses,
     endFrame() {
+      presses.length = 0;
       pendingButtonPulses.clear();
       keyboard?.endFrame();
     },

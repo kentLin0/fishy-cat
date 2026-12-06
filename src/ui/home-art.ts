@@ -154,13 +154,12 @@ export const RANK_UI_ART = {
   btnCloseWood: btnCloseWoodUrl,
 } as const;
 
-/** 启动外层 Loading 必须全部下载并解码完毕的全量 UI、模式选择卡与十关卡片图片清单（去重） */
-export const ALL_UI_IMAGE_URLS: readonly string[] = Array.from(
-  new Set<string>([
-    ...Object.values(MODE_CARD_ART),
-    ...Object.values(LEVEL_CARD_ART),
-    ...Object.values(HOME_UI_ART),
-    ...Object.values(RANK_UI_ART),
-    ...Object.values(STALL_ART),
-  ]),
-);
+/** 首次揭幕只等待首页实际能看到的高清素材；选关和弹窗各自在需要时加载。 */
+export const HOME_BOOT_IMAGES: readonly string[] = [
+  ...Object.values(MODE_CARD_ART),
+  HOME_UI_ART.fishBadge,
+  HOME_UI_ART.btnRankWood,
+  HOME_UI_ART.btnLangWood,
+  HOME_UI_ART.btnGreenWood,
+  HOME_UI_ART.btnSoundWood,
+];

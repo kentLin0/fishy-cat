@@ -1,0 +1,25 @@
+.wall-rhythm {
+  position: absolute; z-index: 4; left: 50%; bottom: 68px; transform: translateX(-50%);
+  width: min(720px, 80%); pointer-events: none; user-select: none;
+  font-family: var(--ui-font-family, system-ui, sans-serif); color: #fff3cb;
+}
+.wall-rhythm-mobile { bottom: 435px; }
+#ui-stage[data-orientation="portrait"] .wall-rhythm-mobile { bottom: 435px; width: min(720px, 88%); }
+.wr-board { border: 6px solid #785038; border-radius: 28px; padding: 9px 14px 12px; background: #392e31; box-shadow: 0 6px 0 #482f26, inset 0 3px 0 #a2734e; }
+.wr-head { height: 38px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 9px; font-size: 23px; line-height: 1; }
+.wr-head b { display: inline-flex; align-items: center; gap: 4px; color: #ffe19a; }
+.wr-head img { width: 34px; height: 34px; object-fit: contain; }
+.wr-head span { color: #f2d5af; font-size: 20px; text-align: center; }
+.wr-head strong { min-width: 42px; text-align: right; color: #9ef1d2; }
+.wr-rail { position: relative; height: 66px; overflow: hidden; border-radius: 14px; border: 2px solid #805c4f; background: repeating-linear-gradient(90deg, transparent 0 calc(10% - 2px), #5b4944 calc(10% - 2px) 10%), #30282b; }
+.wr-line { position: absolute; left: 12%; top: 0; bottom: 0; width: 5px; transform: translateX(-50%); background: #fff1af; box-shadow: 0 0 0 2px #886442, 0 0 9px #ffcb73; }
+.wr-line::before, .wr-line::after { content: ''; position: absolute; left: -6px; border: 8px solid transparent; border-top-color: #fff1af; }
+.wr-line::after { bottom: 0; transform: rotate(180deg); }
+.wr-in-window .wr-rail { border-color: #ffe19a; }
+.wr-carriage { position: absolute; inset: 0; will-change: transform; }
+.wr-carriage :is(b, button) { padding: 0; display: grid; place-items: center; position: absolute; top: 50%; left: 0; transform: translate(-50%,-50%); width: 54px; height: 48px; box-sizing: border-box; border-radius: 18px; border: 4px solid #fff1cb; background: #8edcbd; box-shadow: inset 0 -6px 0 #0002; color: #262b2c; font: 900 40px/.9 system-ui,sans-serif; }
+.wr-carriage[data-key="right"] b { background: #ffb688; }
+.wr-carriage[data-key="up"] b { background: #ffdb76; }
+.wr-carriage button { background: #b9dafa; pointer-events: auto; touch-action: manipulation; cursor: pointer; }
+.wr-cue { position: absolute; bottom: calc(100% + 8px); width: 100%; text-align: center; color: #fff1ac; font-size: 56px; font-weight: 900; line-height: 1; text-shadow: -3px -3px 0 #563921, 3px -3px 0 #563921, -3px 3px 0 #563921, 3px 3px 0 #563921, 0 5px 0 #563921; }
+#ui-stage[data-orientation="landscape"] .wall-rhythm-mobile { width: min(720px, 66%); }

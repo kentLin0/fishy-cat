@@ -7,11 +7,12 @@ import {
   type QuadrupedCatAutoRigPrototype,
 } from './auto-rig';
 import { getCatDefinition } from './cats';
+import { CatPawRig } from './cat-gait';
 import {
   GeometryTracker,
   SnakeBody,
   createContactShadowMesh,
-  createFishMesh,
+  createMouthItems,
   createLightningBoltMesh,
   enableShadows,
   snakeWeaveX,
@@ -86,7 +87,7 @@ const YUZI_GLB_POSE: CatPoseMetrics = {
  * - 四肢真实奔跑迈步 + 空中前伸后蹬跃起姿态 + 脊柱弹性拱背；
  * - 双节尾巴自然 S 形摇摆（待机悠闲晃尾、冲刺后扬平衡、眩晕/被抓夹尾微抖）；
  * - 独立头部转动（偷鱼回眸、看摊歪头、吃鱼/喵叫可爱仰头咀嚼挤压）；
- * - 嘴叼鲜鱼直接挂在 `Head` 骨骼嘴角位置精准随动；
+ * - 嘴叼的鱼和面包共用 `Head` 骨骼上的嘴角挂点；
  * - 上白墙防盗网时各向同性收拢躯干/四肢/尾巴，保留圆滚滚大猫头无缝衔接白色闪电连续蛇身。
  */
 export function createYuziGlbCatRig(mats: MaterialLibrary): CatRig | null {
@@ -134,18 +135,12 @@ export function createYuziGlbCatRig(mats: MaterialLibrary): CatRig | null {
   const { pelvis, spine, head, tailBase, tailTip, fl, fr, bl, br } = rigged.bones;
   const legBones = [fl, fr, bl, br];
 
-  // ── 4. 嘴叼金色/蓝色鲜鱼直接挂在 Head 骨骼嘴角正前方 ──
+  // ── 4. 头骨驱动的嘴角挂点（蓝鱼、金鱼、面包） ──
   const mouthAnchor = new THREE.Group();
   mouthAnchor.position.copy(rigged.mouthLocal);
   head.add(mouthAnchor);
 
-  const mouthFish = createFishMesh(mats, geo, true);
-  mouthFish.scale.setScalar(1.22);
-  mouthFish.rotation.y = Math.PI / 2;
-  mouthFish.position.set(0, -0.02, -0.04);
-  mouthFish.visible = false;
-  enableShadows(mouthFish, true, true);
-  mouthAnchor.add(mouthFish);
+  const mouthItems = createMouthItems(mats, mouthAnchor, [0, -0.02, -0.04], 1.22);
 
   // ── 5. 眩晕金星环、闪电光轨尾迹与 3D 锯齿电弧 ──
   const stunGroup = new THREE.Group();
@@ -257,27 +252,16 @@ export function createYuziGlbCatRig(mats: MaterialLibrary): CatRig | null {
     } else {
       const animScale = p.reducedMotion ? 0.25 : 1;
       idlePhase += dt * animScale;
-      const runRate = p.airborne
-        ? 4.2
-        : Math.max(8.5, Math.min(22, 7.6 + p.speed * 0.62));
-      runPhase += dt * runRate * animScale;
+      runPhase = p.gait?.phase ?? runPhase;
+      const air = p.gait?.air ?? 0;
+      const targetRun = p.mode === 'run' ? 1 - THREE.MathUtils.smoothstep(m, 0.05, 0.4) : 0;
+      runBlend = THREE.MathUtils.damp(runBlend, targetRun, 12, dt);
 
-      const targetRun = p.mode === 'run' && m < 0.35 ? 1 : 0;
-      runBlend = THREE.MathUtils.lerp(runBlend, targetRun, Math.min(1, dt * 12));
-
-      // 四肢奔跑迈步（前脚略错峰、前后反相模拟欢快猫咪小跑；起跳时前伸后蹬）
-      const strideFL = p.airborne ? 0.44 : Math.sin(runPhase) * 0.62;
-      const strideFR = p.airborne ? 0.34 : Math.sin(runPhase + 0.85) * 0.62;
-      const strideBL = p.airborne ? -0.48 : Math.sin(runPhase + Math.PI) * 0.60;
-      const strideBR = p.airborne ? -0.38 : Math.sin(runPhase + Math.PI + 0.85) * 0.60;
-
-      fl.rotation.x = strideFL * runBlend;
-      fr.rotation.x = strideFR * runBlend;
-      bl.rotation.x = strideBL * runBlend;
-      br.rotation.x = strideBR * runBlend;
-
-      // 躯干呼吸起伏与奔跑拱背弹性
-      const runBounce = p.airborne ? 0.03 : Math.abs(Math.sin(runPhase)) * 0.055;
+      // 减少动态效果只降低附加起伏，四肢与身体始终共用实际位移的步相。
+      const strideWeight = runBlend * (1 - m) * (1 - air) * (p.reducedMotion ? 0.5 : 1);
+      const stridePitch = Math.cos(runPhase) * 0.025 * strideWeight;
+      const strideRoll = Math.sin(runPhase) * 0.017 * strideWeight;
+      const runBounce = THREE.MathUtils.lerp(0.005 * (1 - Math.cos(2 * runPhase)), 0.012, air) * (p.reducedMotion ? 0.5 : 1);
       const idleBreath = Math.sin(idlePhase * 3.1) * 0.015;
       pelvis.position.set(
         0,
@@ -285,16 +269,9 @@ export function createYuziGlbCatRig(mats: MaterialLibrary): CatRig | null {
           (1 - m) * THREE.MathUtils.lerp(idleBreath, runBounce, runBlend),
         0,
       );
-      pelvis.rotation.set(
-        THREE.MathUtils.lerp(0, p.airborne ? -0.10 : Math.cos(runPhase) * 0.06, runBlend) * (1 - m),
-        0,
-        THREE.MathUtils.lerp(0, Math.sin(runPhase) * 0.04, runBlend) * (1 - m),
-      );
-      spine.rotation.set(
-        THREE.MathUtils.lerp(Math.sin(idlePhase * 3.1) * 0.025, Math.cos(runPhase) * 0.09, runBlend) * (1 - m),
-        0,
-        0,
-      );
+      pelvis.rotation.set(stridePitch - 0.10 * air * runBlend * (1 - m), 0, strideRoll);
+      // 胸背随髋部反向伸展，头颈吸收落脚的余振；转向、跃起和咀嚼仍由各自姿态驱动。
+      spine.rotation.set(Math.sin(idlePhase * 3.1) * 0.025 * (1 - runBlend) * (1 - m) - stridePitch * 0.65, 0, 0);
 
       // 双节 S 形摇尾（眩晕/被抓时夹尾轻抖，平时悠闲 S 形摆尾，冲刺时高扬快摆）
       const tailDown = p.mode === 'stunned' || p.mode === 'caught';
@@ -324,9 +301,9 @@ export function createYuziGlbCatRig(mats: MaterialLibrary): CatRig | null {
       const meowNod = -mouthOpenLevel * 0.16;
       const earTilt = (p.earBack + p.earFlop) * 0.08;
       head.rotation.set(
-        p.headPitch + meowNod + earTilt,
+        p.headPitch + meowNod + earTilt - stridePitch * 0.35,
         p.headYaw,
-        p.headRoll,
+        p.headRoll - strideRoll * 0.8,
       );
     }
 
@@ -349,7 +326,7 @@ export function createYuziGlbCatRig(mats: MaterialLibrary): CatRig | null {
       headCompScale * (1 - chewStretch * 0.035),
       headCompScale * (1 + chewStretch * 0.035),
     );
-    // 反向补偿嘴叼鲜鱼的缩放，确保金鱼/蓝鱼保持饱满自然尺寸
+    // 口部道具沿用同一挂点，抵消头骨局部放大。
     mouthAnchor.scale.setScalar(1 / headCompScale);
 
     const headZ = THREE.MathUtils.lerp(YUZI_GLB_POSE.headRestZ, -0.92, m);
@@ -437,7 +414,14 @@ export function createYuziGlbCatRig(mats: MaterialLibrary): CatRig | null {
     tailRestRotX: [],
     snakeBody,
     legs: dummyLegs,
-    mouthFish,
+    // 生产网格归一化后，四块肉垫底面顶点的中心。
+    paws: new CatPawRig(bodyGroup, { fl, fr, bl, br }, {
+      fl: new THREE.Vector3(-0.170093, 0, -0.349649),
+      fr: new THREE.Vector3(0.175952, 0.000382, -0.346009),
+      bl: new THREE.Vector3(-0.185544, 0.002387, 0.300542),
+      br: new THREE.Vector3(0.171247, 0.002482, 0.304858),
+    }),
+    ...mouthItems,
     stunGroup,
     boostTrail,
     boostTrailMat,

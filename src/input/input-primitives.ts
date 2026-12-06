@@ -21,6 +21,8 @@ export interface KeyboardOptions {
   preventDefault?: readonly string[];
   /** 焦点在输入框 / 按钮上时忽略按键，默认 true */
   ignoreEditable?: boolean;
+  onPress?: (code: string, timeStamp: number) => void;
+  onClear?: () => void;
 }
 
 const EDITABLE_TAG = /^(INPUT|TEXTAREA|SELECT|BUTTON)$/;
@@ -35,13 +37,17 @@ export function createKeyboard(target: EventTarget, options: KeyboardOptions = {
     for (const code of held) released.add(code);
     held.clear();
     pressed.clear();
+    options.onClear?.();
   };
   const onDown = (event: Event): void => {
     const { code } = event as KeyboardEvent;
     const node = event.target as HTMLElement | null;
     if (ignoreEditable && (node?.isContentEditable || EDITABLE_TAG.test(node?.tagName ?? ''))) return;
     if (blocked.has(code)) event.preventDefault();
-    if (!held.has(code)) pressed.add(code);
+    if (!held.has(code) && !(event as KeyboardEvent).repeat) {
+      pressed.add(code);
+      options.onPress?.(code, event.timeStamp);
+    }
     held.add(code);
   };
   const onUp = (event: Event): void => {

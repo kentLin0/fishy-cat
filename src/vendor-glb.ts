@@ -15,7 +15,6 @@ import {
 import {
   GeometryTracker,
   createContactShadowMesh,
-  createFishMesh,
   enableShadows,
   type MaterialLibrary,
   type VendorRig,
@@ -393,20 +392,17 @@ export function preloadCoreVendorGlbs(maxAnisotropy = 4): Promise<boolean> {
   );
 }
 
-/**
- * 后台并发预加载其余 4 位商贩/街坊模型，每完成一个即触发一次回调，支持场景内逐个无缝热替换。
- */
-export function preloadRemainingVendorGlbs(
+/** 后备模型逐个下载、解码与烘焙骨架，不让四个昂贵回调挤在同一批帧内。 */
+export async function preloadRemainingVendorGlbs(
   maxAnisotropy = 4,
   onAnyReady?: (id: VendorGlbId) => void,
+  cancelled?: () => boolean,
 ): Promise<void> {
-  const rest: VendorGlbId[] = ['fruit', 'veggie', 'bakery', 'auntie'];
-  const tasks = rest.map((id) =>
-    loadVendorOne(id, maxAnisotropy).then((ok) => {
-      if (ok) onAnyReady?.(id);
-    }),
-  );
-  return Promise.all(tasks).then(() => undefined);
+  for (const id of ALL_VENDOR_IDS) {
+    if (cancelled?.()) return;
+    if (id === 'fish') continue;
+    if (await loadVendorOne(id, maxAnisotropy)) onAnyReady?.(id);
+  }
 }
 
 export function isVendorGlbReady(id: VendorGlbId): boolean {
@@ -543,7 +539,7 @@ export function createGlbVendorRig(
       rope.position.set(s * 1.14, -0.29, 0);
       const basket = new THREE.Mesh(geo.track(new THREE.CylinderGeometry(0.32, 0.24, 0.36, 14)), mats.basinRim);
       basket.position.set(s * 1.14, -0.68, 0);
-      const fish = createFishMesh(mats, geo, s > 0);
+      const fish = mats.marketProps.create(s > 0 ? 'gold' : 'fish', 0.76);
       fish.scale.setScalar(0.75);
       fish.position.set(s * 1.14, -0.49, 0);
       fish.rotation.y = s * 0.7;

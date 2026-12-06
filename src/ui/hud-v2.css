@@ -1,6 +1,6 @@
 /* ═════════════════════════════════════════════════════════════════════════════
  *  柚子集市 · 全套 HUD 卡片、四步引导、下关解锁、倒计时与全站 3D 立体图标样式
- *  严格对齐「柚子集市-HUD卡片设计与切图」视觉规范与九宫格切图
+ *  严格对齐「柚子集市-HUD卡片设计与切图」视觉规范与原画切图
  * ═════════════════════════════════════════════════════════════════════════════ */
 
 /* ── 1. 全站通用 3D 软黏土手绘图标基础规则 ── */
@@ -83,20 +83,30 @@
   filter: drop-shadow(0 2px 3px rgba(68, 36, 14, 0.2));
 }
 
-/* ── 2. 暖木雕框奶油底板九宫格（01 行程统计 / 02 商贩追击 / 04-07 四步引导共用） ── */
+/* ── 2. 暖木雕框奶油底板（01 行程统计 / 02 商贩追击 / 04-07 四步引导共用） ── */
 .cat-hud .hud-card {
   position: absolute;
   border: 18px solid transparent;
-  border-image-source: url('../assets/ui/hud/frames/card-rect.png');
-  border-image-slice: 34 36 34 36 fill;
-  border-image-width: 24px 26px 24px 26px;
-  border-image-repeat: stretch;
   border-radius: 24px;
-  background: transparent;
+  background: url('../assets/ui/hud/frames/card-rect.png') center / 100% 100% no-repeat border-box;
   box-shadow: none;
   backdrop-filter: none;
   filter: drop-shadow(0 8px 16px rgba(56, 34, 14, 0.24));
   color: #523722;
+}
+
+/* 猫开始走向洞口时，留出读完最后一次入篮数字的时间。 */
+.cat-hud.is-finale {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 100ms ease-out 200ms, visibility 0s 300ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cat-hud.is-finale {
+    opacity: 1;
+    transition: visibility 0s 200ms;
+  }
 }
 
 /* ── 3. 左上「01 行程统计」卡片 ── */
@@ -111,41 +121,11 @@
 }
 
 .hud-stats-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 2px 4px 6px;
-}
-
-.hud-stat-fish {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex: 1.18;
-  min-width: 0;
-}
-
-.hud-fish-icon-wrap {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: none;
-}
-
-.hud-ico-fish-lg {
-  width: 72px;
-  height: auto;
-  filter: drop-shadow(0 3px 4px rgba(62, 40, 18, 0.22));
-}
-
-.hud-fish-meta {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 2px;
-  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(max-content, 1.18fr) repeat(2, minmax(max-content, 1fr));
+  align-items: start;
+  gap: 12px;
+  padding: 2px 4px 12px;
 }
 
 .hud-col-title {
@@ -157,36 +137,17 @@
   white-space: nowrap;
 }
 
-.cat-hud .fish-stat-value {
-  font-family: 'Fredoka', 'ZCOOL KuaiLe', system-ui, sans-serif;
-  font-size: 46px;
-  font-weight: 700;
-  color: #a54d25;
-  line-height: 0.96;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  text-shadow: 0 1px 0 rgba(255, 250, 236, 0.9);
-}
-
-.hud-v-divider {
-  width: 1.5px;
-  height: 54px;
-  background: rgba(176, 142, 102, 0.42);
-  border-radius: 2px;
-  flex: none;
-}
-
 .hud-stat-col {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
   justify-content: center;
   gap: 4px;
-  flex: 0.92;
   min-width: 0;
 }
 
 .hud-col-head {
+  height: 24px;
   display: flex;
   align-items: center;
   gap: 5px;
@@ -197,9 +158,9 @@
   width: auto;
 }
 
-.cat-hud .hud-stat-col .mini-val {
+.cat-hud .hud-stat-number {
   font-family: 'Fredoka', system-ui, sans-serif;
-  font-size: 33px;
+  font-size: 34px;
   font-weight: 700;
   color: #244f50;
   line-height: 1;
@@ -207,17 +168,31 @@
   white-space: nowrap;
 }
 
+.cat-hud .fish-stat-value { color: #a54d25; }
+
+.hud-carried-fish {
+  color: #62472d;
+  font: 700 20px/1.15 'Fredoka', system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.bank-flight-fish {
+  position: absolute;
+  width: 70px;
+  height: 48px;
+  margin: -24px 0 0 -35px;
+  object-fit: contain;
+  pointer-events: none;
+  filter: drop-shadow(0 3px 2px #67401870);
+  will-change: transform, opacity;
+}
+
 .hud-unit {
   font-size: 0.66em;
   font-weight: 700;
   margin-left: 1px;
   opacity: 0.92;
-}
-
-.hud-h-divider {
-  height: 1.5px;
-  background: rgba(176, 142, 102, 0.36);
-  margin: 4px 2px 9px;
 }
 
 .hud-stats-bottom {
@@ -237,12 +212,8 @@
   min-height: 34px;
   padding: 2px 14px;
   border: 6px solid transparent;
-  border-image-source: url('../assets/ui/hud/parts/pill-mint.png');
-  border-image-slice: 10 22 10 22 fill;
-  border-image-width: 8px 16px 8px 16px;
-  border-image-repeat: stretch;
   border-radius: 999px;
-  background: transparent;
+  background: url('../assets/ui/hud/parts/pill-mint.png') center / 100% 100% no-repeat border-box;
   box-shadow: none;
   font-family: 'Fredoka', 'ZCOOL KuaiLe', system-ui, sans-serif;
   font-size: 21px;
@@ -271,7 +242,7 @@
 }
 
 .cat-hud .endless-hud-chip.is-gold {
-  border-image-source: url('../assets/ui/hud/parts/pill-gold.png');
+  background-image: url('../assets/ui/hud/parts/pill-gold.png');
   color: #805c27;
 }
 
@@ -349,12 +320,8 @@
   height: 76px;
   padding: 0 28px;
   border: 14px solid transparent;
-  border-image-source: url('../assets/ui/hud/frames/card-capsule.png');
-  border-image-slice: 24 52 24 52 fill;
-  border-image-width: 18px 38px 18px 38px;
-  border-image-repeat: stretch;
   border-radius: 999px;
-  background: transparent;
+  background: url('../assets/ui/hud/frames/card-capsule.png') center / 100% 100% no-repeat border-box;
   box-shadow: none;
   backdrop-filter: none;
   filter: drop-shadow(0 8px 14px rgba(56, 34, 14, 0.25));
@@ -593,12 +560,8 @@
   min-width: 336px;
   padding: 2px 14px 4px;
   border: 18px solid transparent;
-  border-image-source: url('../assets/ui/hud/frames/card-rect.png');
-  border-image-slice: 34 36 34 36 fill;
-  border-image-width: 22px 24px 22px 24px;
-  border-image-repeat: stretch;
   border-radius: 22px;
-  background: transparent;
+  background: url('../assets/ui/hud/frames/card-rect.png') center / 100% 100% no-repeat border-box;
   box-shadow: none;
   backdrop-filter: none;
   filter: drop-shadow(0 10px 18px rgba(56, 34, 14, 0.28));
@@ -625,6 +588,22 @@
   min-height: 54px;
 }
 
+.guide-choice-label {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  gap: 6px;
+  font-weight: 800;
+  font-size: 22px;
+  color: #62391e;
+}
+.guide-choice-label b {
+  border-radius: 7px;
+  padding: 3px 8px;
+  background: #ffe2a0;
+  border-bottom: 3px solid #ca9558;
+}
+
 .gc-pair {
   display: inline-flex;
   align-items: center;
@@ -646,19 +625,16 @@
   height: 44px;
   padding: 0 14px;
   border: 6px solid transparent;
-  border-image-slice: 10 22 10 22 fill;
-  border-image-width: 8px 16px 8px 16px;
-  border-image-repeat: stretch;
   border-radius: 999px;
-  background: transparent;
+  background: center / 100% 100% no-repeat border-box;
 }
 
 .gc-key-pill.is-gold {
-  border-image-source: url('../assets/ui/hud/parts/pill-gold.png');
+  background-image: url('../assets/ui/hud/parts/pill-gold.png');
 }
 
 .gc-key-pill.is-mint {
-  border-image-source: url('../assets/ui/hud/parts/pill-mint.png');
+  background-image: url('../assets/ui/hud/parts/pill-mint.png');
 }
 
 .gc-key-pill.is-up {
@@ -715,27 +691,20 @@
   padding: 0 22px;
   margin-top: 0;
   border: 12px solid transparent;
-  border-image-source: url('../assets/ui/hud/frames/card-capsule.png');
-  border-image-slice: 24 52 24 52 fill;
-  border-image-width: 14px 32px 14px 32px;
-  border-image-repeat: stretch;
   border-radius: 999px;
-  background: transparent;
+  background: url('../assets/ui/hud/frames/card-capsule.png') center / 100% 100% no-repeat border-box;
   box-shadow: none;
   backdrop-filter: none;
   filter: drop-shadow(0 6px 14px rgba(52, 32, 12, 0.24));
 }
 
 .snr-unlocked-pill {
+  background: url('../assets/ui/hud/parts/pill-mint.png') center / 100% 100% no-repeat border-box;
   display: inline-flex;
   align-items: center;
   gap: 5px;
   padding: 2px 12px;
   border: 6px solid transparent;
-  border-image-source: url('../assets/ui/hud/parts/pill-mint.png');
-  border-image-slice: 10 22 10 22 fill;
-  border-image-width: 7px 14px 7px 14px;
-  border-image-repeat: stretch;
   border-radius: 999px;
   color: #245e58;
   font-size: 18px;
@@ -757,14 +726,6 @@
   color: #245753;
   line-height: 1;
   white-space: nowrap;
-}
-
-.snr-sep {
-  width: 1.5px;
-  height: 24px;
-  background: rgba(176, 142, 102, 0.5);
-  border-radius: 2px;
-  flex: none;
 }
 
 .snr-item {
@@ -835,14 +796,6 @@
   max-width: 440px;
 }
 
-#ui-stage[data-orientation='portrait'] .hud-ico-fish-lg {
-  width: 58px;
-}
-
-#ui-stage[data-orientation='portrait'] .cat-hud .fish-stat-value {
-  font-size: 40px;
-}
-
-#ui-stage[data-orientation='portrait'] .cat-hud .hud-stat-col .mini-val {
-  font-size: 28px;
+#ui-stage[data-orientation='portrait'] .cat-hud .hud-stat-number {
+  font-size: 32px;
 }

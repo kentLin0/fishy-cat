@@ -1,6 +1,7 @@
 import type { StallKind } from './types';
 
 export const TOTAL_LEVELS = 10;
+export const STAGE_TIME_LIMIT_SEC = 60;
 
 export interface LevelConfig {
   /** 关卡编号（1..10） */
@@ -13,9 +14,9 @@ export interface LevelConfig {
   featureTag: string;
   /** 卡片主题图标 */
   icon: string;
-  /** 本关需要吃掉的目标鲜鱼数 */
+  /** 本关需从墙头送回的鱼数 */
   targetFish: number;
-  /** 本关限时（秒）；0 表示不限时（仅第 1 关实操教学） */
+  /** 本关限时（秒）；0 表示无限模式 */
   timeLimitSec: number;
   /** 开局前是否播放 3-2-1 倒计时 */
   hasStartCountdown: boolean;
@@ -35,11 +36,7 @@ export interface LevelConfig {
   doublePatrolLane: boolean;
   /** 鱼摊地面金圈提示缩放（高关卡略缩小，更考验眼力） */
   baitRingScale: number;
-  /** 白墙防盗网上是否刷出红黄警示障碍段（需提前下墙避让） */
-  hasWallObstacles: boolean;
-  /** 墙障间距（m，仅 hasWallObstacles 为 true 时生效） */
-  wallObstacleSpacing: number;
-  /** 是否每隔数个鱼摊刷出「双倍大金鱼」（吃掉 +2 条鱼） */
+  /** 是否每隔数个鱼摊刷出「双倍大金鱼」（送回时计 2 条鱼） */
   hasGoldenFish: boolean;
   /** 通关后是否触发终章结局动画视频（仅第 10 关） */
   hasEndingVideo: boolean;
@@ -47,10 +44,10 @@ export interface LevelConfig {
   stallPattern: readonly StallKind[];
 }
 
-/** 第 1 关：全部金圈鱼摊，专注新手实操引导 */
+/** 第 1 关：连续两摊在左右两侧，随后引入面包与干扰摊 */
 const TUTORIAL_STALL_PATTERN: readonly StallKind[] = [
-  'fish', 'fish', 'fish', 'fish', 'fish', 'fish', 'fish',
-  'fish', 'fish', 'fish', 'fish', 'fish', 'fish', 'fish',
+  'fish', 'fish', 'bakery', 'fruit', 'fish', 'veggie', 'fish',
+  'bakery', 'fish', 'fruit', 'fish', 'veggie', 'fish', 'fish',
 ];
 
 /** 第 2 关：以鱼摊为主，穿插少量水果错摊 */
@@ -61,19 +58,19 @@ const EASY_STALL_PATTERN: readonly StallKind[] = [
 
 /** 第 3～4 关：四类摊位均衡混排 */
 const STANDARD_STALL_PATTERN: readonly StallKind[] = [
-  'fish', 'fruit', 'fish', 'veggie', 'bakery', 'fish', 'fruit',
-  'fish', 'veggie', 'fish', 'bakery', 'fruit', 'fish', 'veggie',
+  'fish', 'fruit', 'fish', 'veggie', 'bakery', 'fish', 'fish',
+  'fruit', 'veggie', 'fish', 'bakery', 'fruit', 'fish', 'veggie',
 ];
 
 /** 第 5～7 关：错摊比例略升，更考验辨摊与抢鱼节奏 */
 const CHALLENGING_STALL_PATTERN: readonly StallKind[] = [
-  'fish', 'fruit', 'veggie', 'fish', 'bakery', 'fish', 'fruit',
+  'fish', 'fruit', 'veggie', 'fish', 'fish', 'bakery', 'fruit',
   'veggie', 'fish', 'bakery', 'fish', 'fruit', 'fish', 'veggie',
 ];
 
 /** 第 8～10 关：闹市密集错摊，配合双倍大金鱼冲刺 */
 const MASTER_STALL_PATTERN: readonly StallKind[] = [
-  'fish', 'fruit', 'veggie', 'bakery', 'fish', 'fruit', 'fish',
+  'fish', 'fruit', 'veggie', 'bakery', 'fish', 'fish', 'fruit',
   'veggie', 'bakery', 'fish', 'fruit', 'fish', 'veggie', 'fish',
 ];
 
@@ -81,11 +78,11 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
   {
     level: 1,
     name: '新手偷鱼课',
-    subtitle: '跟着手势实操指引，吃掉 1 条鱼并甩开商贩即可过关',
-    featureTag: '实操教学 · 不限时',
+    subtitle: '偷到鱼可以上墙，也可以再偷一摊。踩中末拍 ↓，把嘴里的鱼送回家。',
+    featureTag: `连偷教学 · ${STAGE_TIME_LIMIT_SEC} 秒`,
     icon: '🐾',
     targetFish: 1,
-    timeLimitSec: 0,
+    timeLimitSec: STAGE_TIME_LIMIT_SEC,
     hasStartCountdown: false,
     isTutorial: true,
     baseSpeed: 10.6,
@@ -95,8 +92,6 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     patrolSpeedScale: 1,
     doublePatrolLane: false,
     baitRingScale: 1.08,
-    hasWallObstacles: false,
-    wallObstacleSpacing: 0,
     hasGoldenFish: false,
     hasEndingVideo: false,
     stallPattern: TUTORIAL_STALL_PATTERN,
@@ -104,11 +99,11 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
   {
     level: 2,
     name: '街巷初探',
-    subtitle: '首次开启限时挑战，认准金圈鱼摊、小心水果错摊',
-    featureTag: '限时 60 秒 · 错摊登场',
+    subtitle: '认准菱形鱼牌连偷，追兵太近时用滚橙拉开距离再上墙。',
+    featureTag: '滚橙脱身 · 面包护身',
     icon: '⏱️',
-    targetFish: 3,
-    timeLimitSec: 60,
+    targetFish: 2,
+    timeLimitSec: STAGE_TIME_LIMIT_SEC,
     hasStartCountdown: true,
     isTutorial: false,
     baseSpeed: 11.8,
@@ -118,8 +113,6 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     patrolSpeedScale: 0.9,
     doublePatrolLane: false,
     baitRingScale: 1.0,
-    hasWallObstacles: false,
-    wallObstacleSpacing: 0,
     hasGoldenFish: false,
     hasEndingVideo: false,
     stallPattern: EASY_STALL_PATTERN,
@@ -127,11 +120,11 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
   {
     level: 3,
     name: '早市抢鱼',
-    subtitle: '鱼摊果摊菜摊全开张，快速上墙甩追兵抢时间',
+    subtitle: '在四类摊位里认准鱼摊，抢到鱼就能上墙送回。',
     featureTag: '四类摊位混排',
     icon: '🐟',
-    targetFish: 5,
-    timeLimitSec: 60,
+    targetFish: 3,
+    timeLimitSec: STAGE_TIME_LIMIT_SEC,
     hasStartCountdown: true,
     isTutorial: false,
     baseSpeed: 12.4,
@@ -141,8 +134,6 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     patrolSpeedScale: 1.0,
     doublePatrolLane: false,
     baitRingScale: 1.0,
-    hasWallObstacles: false,
-    wallObstacleSpacing: 0,
     hasGoldenFish: false,
     hasEndingVideo: false,
     stallPattern: STANDARD_STALL_PATTERN,
@@ -150,11 +141,11 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
   {
     level: 4,
     name: '商贩暴走',
-    subtitle: '商贩提速且窄道双人巡逻，打出白色闪电才能甩开',
+    subtitle: '商贩提速，路中有双人巡逻。及时上墙，把鱼分趟送回。',
     featureTag: '暴走追兵 · 双人窄道',
     icon: '⚡',
-    targetFish: 6,
-    timeLimitSec: 60,
+    targetFish: 3,
+    timeLimitSec: STAGE_TIME_LIMIT_SEC,
     hasStartCountdown: true,
     isTutorial: false,
     baseSpeed: 12.9,
@@ -164,8 +155,6 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     patrolSpeedScale: 1.18,
     doublePatrolLane: true,
     baitRingScale: 0.96,
-    hasWallObstacles: false,
-    wallObstacleSpacing: 0,
     hasGoldenFish: false,
     hasEndingVideo: false,
     stallPattern: STANDARD_STALL_PATTERN,
@@ -173,11 +162,11 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
   {
     level: 5,
     name: '墙头惊魂',
-    subtitle: '白墙新增警示障碍需及时下墙，刷出双倍大金鱼可翻盘',
+    subtitle: '踩准 ↑ 越过横栏，末拍 ↓ 送鱼。金鱼一条算两条。',
     featureTag: '白墙障碍 · 双倍大金鱼',
     icon: '🚧',
-    targetFish: 7,
-    timeLimitSec: 60,
+    targetFish: 4,
+    timeLimitSec: STAGE_TIME_LIMIT_SEC,
     hasStartCountdown: true,
     isTutorial: false,
     baseSpeed: 13.2,
@@ -187,8 +176,6 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     patrolSpeedScale: 1.2,
     doublePatrolLane: true,
     baitRingScale: 0.95,
-    hasWallObstacles: true,
-    wallObstacleSpacing: 52,
     hasGoldenFish: true,
     hasEndingVideo: false,
     stallPattern: CHALLENGING_STALL_PATTERN,
@@ -196,11 +183,11 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
   {
     level: 6,
     name: '窄巷突围',
-    subtitle: '摊位节奏更紧，灵活上下白墙穿梭窄巷',
+    subtitle: '摊位越来越近，留意落地后的下一摊，再跑一趟。',
     featureTag: '紧凑摊位 · 灵活上下墙',
     icon: '🏘️',
-    targetFish: 8,
-    timeLimitSec: 60,
+    targetFish: 4,
+    timeLimitSec: STAGE_TIME_LIMIT_SEC,
     hasStartCountdown: true,
     isTutorial: false,
     baseSpeed: 13.5,
@@ -210,8 +197,6 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     patrolSpeedScale: 1.26,
     doublePatrolLane: true,
     baitRingScale: 0.9,
-    hasWallObstacles: true,
-    wallObstacleSpacing: 46,
     hasGoldenFish: true,
     hasEndingVideo: false,
     stallPattern: CHALLENGING_STALL_PATTERN,
@@ -219,11 +204,11 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
   {
     level: 7,
     name: '集市急行',
-    subtitle: '鱼摊金圈收窄考验眼力，盯紧双倍大金鱼稳赚两条',
+    subtitle: '认准金圈，多偷几条一起送回，也要提防摊主抢鱼。',
     featureTag: '眼力辨摊 · 金圈收窄',
     icon: '👀',
-    targetFish: 9,
-    timeLimitSec: 60,
+    targetFish: 5,
+    timeLimitSec: STAGE_TIME_LIMIT_SEC,
     hasStartCountdown: true,
     isTutorial: false,
     baseSpeed: 13.8,
@@ -233,8 +218,6 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     patrolSpeedScale: 1.32,
     doublePatrolLane: true,
     baitRingScale: 0.82,
-    hasWallObstacles: true,
-    wallObstacleSpacing: 43,
     hasGoldenFish: true,
     hasEndingVideo: false,
     stallPattern: CHALLENGING_STALL_PATTERN,
@@ -242,11 +225,11 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
   {
     level: 8,
     name: '电光穿梭',
-    subtitle: '全街提速狂奔，贴墙冲刺与闪电切线缺一不可',
+    subtitle: '跑速和墙头节拍都更快，越过横栏再踩末拍送鱼。',
     featureTag: '极速街巷 · 高频墙障',
     icon: '🌩️',
-    targetFish: 10,
-    timeLimitSec: 60,
+    targetFish: 5,
+    timeLimitSec: STAGE_TIME_LIMIT_SEC,
     hasStartCountdown: true,
     isTutorial: false,
     baseSpeed: 14.1,
@@ -256,8 +239,6 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     patrolSpeedScale: 1.36,
     doublePatrolLane: true,
     baitRingScale: 0.8,
-    hasWallObstacles: true,
-    wallObstacleSpacing: 40,
     hasGoldenFish: true,
     hasEndingVideo: false,
     stallPattern: MASTER_STALL_PATTERN,
@@ -265,11 +246,11 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
   {
     level: 9,
     name: '满街追兵',
-    subtitle: '终章前最后一战！别踩错摊，一鼓作气偷满 11 条',
+    subtitle: '借水果和菜叶缠住追兵，带着保住的鱼上墙。',
     featureTag: '高密错摊 · 极限抢鱼',
     icon: '🔥',
-    targetFish: 11,
-    timeLimitSec: 60,
+    targetFish: 6,
+    timeLimitSec: STAGE_TIME_LIMIT_SEC,
     hasStartCountdown: true,
     isTutorial: false,
     baseSpeed: 14.4,
@@ -279,8 +260,6 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     patrolSpeedScale: 1.4,
     doublePatrolLane: true,
     baitRingScale: 0.78,
-    hasWallObstacles: true,
-    wallObstacleSpacing: 38,
     hasGoldenFish: true,
     hasEndingVideo: false,
     stallPattern: MASTER_STALL_PATTERN,
@@ -288,11 +267,11 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
   {
     level: 10,
     name: '回家开饭',
-    subtitle: '终极冲刺！备齐 12 条肥美鲜鱼并甩掉追兵，揭晓温情真相',
+    subtitle: '末拍送足最后一篮，安全下墙，跟着猫咪回家开饭。',
     featureTag: '终章 · 专属温情结局',
     icon: '🎬',
-    targetFish: 12,
-    timeLimitSec: 65,
+    targetFish: 7,
+    timeLimitSec: STAGE_TIME_LIMIT_SEC,
     hasStartCountdown: true,
     isTutorial: false,
     baseSpeed: 14.6,
@@ -302,8 +281,6 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     patrolSpeedScale: 1.42,
     doublePatrolLane: true,
     baitRingScale: 0.8,
-    hasWallObstacles: true,
-    wallObstacleSpacing: 38,
     hasGoldenFish: true,
     hasEndingVideo: true,
     stallPattern: MASTER_STALL_PATTERN,
@@ -343,8 +320,6 @@ export const ENDLESS_LEVEL_CONFIG: LevelConfig = {
   patrolSpeedScale: 1.0,
   doublePatrolLane: true,
   baitRingScale: 0.96,
-  hasWallObstacles: true,
-  wallObstacleSpacing: 56,
   hasGoldenFish: true,
   hasEndingVideo: false,
   stallPattern: ENDLESS_STALL_PATTERN,

@@ -1,13 +1,15 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import type { CatGait, CatPawRig } from './cat-gait';
 import type { ProceduralTextureSet } from './textures';
 import type { StallKind } from './types';
 import type { HumanoidBoneSet } from './auto-rig';
+import { MarketProps } from './market-props';
 
 /** 街道与玩法共享几何尺寸（视觉与碰撞统一数据源） */
 export const WORLD_METRICS = {
   SEGMENT_LENGTH: 36,
-  SEGMENT_COUNT: 6,
+  SEGMENT_COUNT: 7, // 竖屏墙头加速时，新铺的整段街景也在远裁面之外。
   ROAD_HALF_WIDTH: 3.1,
   SIDEWALK_INNER_X: 3.24,
   SIDEWALK_OUTER_X: 6.02,
@@ -71,6 +73,7 @@ export interface MaterialLibrary {
   windowWood: THREE.MeshStandardMaterial;
   windowPane: THREE.MeshStandardMaterial;
   treeTrunk: THREE.MeshStandardMaterial;
+  treeCanopy: Record<'dark' | 'mid' | 'light' | 'blossom' | 'blossomLight', THREE.MeshStandardMaterial>;
   fenceWood: THREE.MeshStandardMaterial;
   canopyDark: THREE.MeshStandardMaterial;
   canopyMid: THREE.MeshStandardMaterial;
@@ -123,15 +126,15 @@ export interface MaterialLibrary {
   boostTrail: THREE.MeshBasicMaterial;
   baitRing: THREE.MeshBasicMaterial;
   contactShadow: THREE.MeshBasicMaterial;
-  /** 树冠与灌木风摆的共享时间 uniform（每帧写入一次即可驱动所有树冠） */
+  /** 招牌与椭圆面包按品类共享几何体和顶点色材质，由材质库统一释放。 */
+  createMarketMesh(kind: StallKind | 'loaf'): THREE.Mesh;
+  marketProps: MarketProps;
+  /** 灌木、果蔬等装饰材质共用的风摆时间。 */
   windTime: { value: number };
   dispose(): void;
 }
 
-/**
- * 给树冠类材质注入轻量顶点风摆：越高摆幅越大，地面灌木几乎不动。
- * 所有树冠材质共用同一段着色器补丁与同一个时间 uniform，只编译一份程序。
- */
+/** 装饰用叶色材质按世界高度风摆，街树使用独立的静态材质。 */
 function applyCanopySway(material: THREE.MeshStandardMaterial, windTime: { value: number }): void {
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uWindTime = windTime;
@@ -153,7 +156,7 @@ function applyCanopySway(material: THREE.MeshStandardMaterial, windTime: { value
 
 export function createMaterialLibrary(textures: ProceduralTextureSet): MaterialLibrary {
   const mat = (params: THREE.MeshStandardMaterialParameters) => new THREE.MeshStandardMaterial(params);
-  const lib: Omit<MaterialLibrary, 'dispose' | 'windTime'> = {
+  const lib: Omit<MaterialLibrary, 'dispose' | 'windTime' | 'treeCanopy' | 'createMarketMesh' | 'marketProps'> = {
     road: mat({ map: textures.road, roughness: 0.94, metalness: 0 }),
     sidewalk: mat({ map: textures.sidewalk, roughness: 0.92, metalness: 0 }),
     curb: mat({ color: '#d8cfb6', roughness: 0.9, metalness: 0 }),
@@ -188,7 +191,7 @@ export function createMaterialLibrary(textures: ProceduralTextureSet): MaterialL
     basinRim: mat({ color: '#a77447', roughness: 0.78, metalness: 0 }),
     iceBed: mat({ color: '#d8eef4', roughness: 0.34, metalness: 0.04 }),
     fishBlue: mat({ color: '#619ec2', roughness: 0.44, metalness: 0.1 }),
-    fishGold: mat({ color: '#efa043', roughness: 0.42, metalness: 0.1 }),
+    fishGold: mat({ color: '#ffc345', roughness: 0.40, metalness: 0.16, emissive: '#ad650c', emissiveIntensity: 0.16 }),
     fruitRed: mat({ color: '#df5a4c', roughness: 0.52, metalness: 0.02 }),
     fruitOrange: mat({ color: '#f29b38', roughness: 0.56, metalness: 0.02 }),
     fruitPurple: mat({ color: '#845ea3', roughness: 0.54, metalness: 0.04 }),
@@ -241,19 +244,51 @@ export function createMaterialLibrary(textures: ProceduralTextureSet): MaterialL
     }),
   };
 
+  const treeCanopy = {
+    dark: lib.canopyDark.clone(), mid: lib.canopyMid.clone(), light: lib.canopyLight.clone(),
+    blossom: lib.canopyBlossom.clone(), blossomLight: lib.canopyBlossomLight.clone(),
+  };
   const windTime = { value: 0 };
   for (const canopy of [lib.canopyDark, lib.canopyMid, lib.canopyLight, lib.canopyBlossom, lib.canopyBlossomLight]) {
     applyCanopySway(canopy, windTime);
   }
 
-  const all = Object.values(lib);
-  return {
+  const all = [...Object.values(lib), ...Object.values(treeCanopy)];
+  const marketMaterial = mat({ vertexColors: true, roughness: 0.82 });
+  const marketGeometries = new Map<StallKind | 'loaf', THREE.BufferGeometry>();
+  const propGeo = new GeometryTracker();
+  const marketProps = new MarketProps(kind => {
+    switch (kind) {
+      case 'fish': case 'gold': return createFallbackFish(library, propGeo, kind === 'gold');
+      case 'bread': return library.createMarketMesh('loaf');
+      case 'orange': return createFruitItemMesh(library, propGeo, 1);
+      case 'celery': return createVeggieItemMesh(library, propGeo, 0);
+      case 'leaf': return new THREE.Mesh(propGeo.track(softVolume(0.48, 0.68, 0.1)), lib.veggieLeaf);
+    }
+  });
+  const library: MaterialLibrary = {
     ...lib,
+    treeCanopy,
+    marketProps,
     windTime,
+    createMarketMesh(kind) {
+      let geometry = marketGeometries.get(kind);
+      if (!geometry) {
+        geometry = kind === 'loaf' ? createLoafGeometry() : createStallSignGeometry(kind);
+        marketGeometries.set(kind, geometry);
+      }
+      return new THREE.Mesh(geometry, marketMaterial);
+    },
     dispose() {
+      marketProps.dispose();
+      propGeo.dispose();
+      for (const g of marketGeometries.values()) g.dispose();
+      marketGeometries.clear();
+      marketMaterial.dispose();
       for (const m of all) m.dispose();
     },
   };
+  return library;
 }
 
 export class GeometryTracker {
@@ -416,7 +451,7 @@ export function createContactShadowMesh(
   return mesh;
 }
 
-export function createFishMesh(mats: MaterialLibrary, geo: GeometryTracker, gold = false): THREE.Group {
+function createFallbackFish(mats: MaterialLibrary, geo: GeometryTracker, gold: boolean): THREE.Group {
   const g = new THREE.Group();
   const bodyMat = gold ? mats.fishGold : mats.fishBlue;
   const body = new THREE.Mesh(geo.track(softVolume(0.22, 0.25, 0.6, 0.88)), bodyMat);
@@ -442,6 +477,57 @@ export function createFishMesh(mats: MaterialLibrary, geo: GeometryTracker, gold
   // 鱼身 + 鱼尾、鱼肚、鱼眼按材质合并为 3 个网格（整条鱼仍可整体移动、翻转）
   mergeStaticMeshes(g, geo);
   return g;
+}
+
+/** 保留动画挂点，回收摊位或切换嘴里物品时只切换两条鱼的可见性。 */
+function createFishVariants(mats: MaterialLibrary, auraWidth: number) {
+  const blue = mats.marketProps.create('fish', 0.76);
+  const gold = mats.marketProps.create('gold', 0.76);
+  gold.add(mats.marketProps.createGoldAura(auraWidth));
+  gold.visible = false;
+  return {
+    root: new THREE.Group().add(blue, gold),
+    setGoldenFish(golden: boolean) {
+      blue.visible = !golden;
+      gold.visible = golden;
+    },
+  };
+}
+
+export type MouthItem = 'fish' | 'gold' | 'bread' | null;
+
+/** 两种猫共用口部道具。头部挂点由各模型提供，缩放和摆动仍可沿用原叼鱼动画。 */
+export function createMouthItems(
+  mats: MaterialLibrary,
+  parent: THREE.Object3D,
+  position: [number, number, number],
+  scale: number,
+): Pick<CatRig, 'mouthFish' | 'mouthBread' | 'setMouthItem'> {
+  const { root: mouthFish, setGoldenFish } = createFishVariants(mats, 1.12);
+  const mouthBread = mats.marketProps.create('bread', 0.68);
+  for (const item of [mouthFish, mouthBread]) {
+    item.position.set(...position);
+    item.rotation.y = Math.PI / 2;
+    item.visible = false;
+    parent.add(item);
+  }
+  mouthFish.scale.setScalar(scale);
+  // 横叼时露出刀纹，面包上沿贴嘴，给两侧脸颊留出空间。
+  mouthBread.scale.setScalar(scale * 0.86);
+  mouthBread.position.y -= 0.035;
+  mouthBread.rotation.x = -0.5;
+  enableShadows(mouthFish, true, true);
+  mouthBread.receiveShadow = true;
+  return {
+    mouthFish,
+    mouthBread,
+    setMouthItem(item) {
+      const showFish = item === 'fish' || item === 'gold';
+      if (showFish) setGoldenFish(item === 'gold');
+      mouthFish.visible = showFish;
+      mouthBread.visible = item === 'bread';
+    },
+  };
 }
 
 export interface SnakeCoatState {
@@ -471,6 +557,7 @@ export interface CatPoseMetrics {
 }
 
 export interface GlbCatAnimParams {
+  gait?: CatGait;
   dt: number;
   mode: 'idle' | 'run' | 'stunned' | 'caught' | 'inspect';
   speed: number;
@@ -491,6 +578,7 @@ export interface GlbCatAnimParams {
 
 export interface CatRig {
   catId: string;
+  paws: CatPawRig;
   /** 是否由外部 GLB 骨骼模型驱动（如 01-柚子 Blender 立体五官模型） */
   isGlbBacked?: boolean;
   root: THREE.Group;
@@ -508,6 +596,9 @@ export interface CatRig {
   snakeBody: SnakeBody;
   legs: { fl: THREE.Group; fr: THREE.Group; bl: THREE.Group; br: THREE.Group };
   mouthFish: THREE.Group;
+  mouthBread: THREE.Group;
+  /** 互斥切换嘴中道具，null 清空。新建或替换模型时默认空嘴。 */
+  setMouthItem(item: MouthItem): void;
   stunGroup: THREE.Group;
   boostTrail: THREE.Group;
   boostTrailMat: THREE.MeshBasicMaterial;
@@ -935,7 +1026,7 @@ export function createVendorModel(
       rope.position.set(s * 1.05, -0.28, 0);
       const basket = new THREE.Mesh(geo.track(new THREE.CylinderGeometry(0.32, 0.24, 0.36, 14)), mats.basinRim);
       basket.position.set(s * 1.05, -0.68, 0);
-      const fish = createFishMesh(mats, geo, s > 0);
+      const fish = mats.marketProps.create(s > 0 ? 'gold' : 'fish', 0.76);
       fish.scale.setScalar(0.75);
       fish.position.set(s * 1.05, -0.49, 0);
       fish.rotation.y = s * 0.7;
@@ -1024,10 +1115,10 @@ export interface FishStallRig {
   basinOriginX: number;
   basinOriginY: number;
   stolenFish: THREE.Group;
+  /** 更新可叼走的大鱼颜色；非鱼摊调用也安全。 */
+  setGoldenFish(golden: boolean): void;
   spilledFish: SpilledFishSlot[];
   baitRing: THREE.Mesh;
-  /** 双倍大金鱼专属闪耀金环（普通鱼摊隐藏，第 5 关起双倍金鱼摊显示） */
-  goldenHalo: THREE.Mesh | null;
 }
 
 /** 构造精致粘土水果（0=红苹果 1=金橙 2=紫葡萄串 3=蜜桃） */
@@ -1111,20 +1202,96 @@ function createVeggieItemMesh(mats: MaterialLibrary, geo: GeometryTracker, index
   return g;
 }
 
+/** 小道具直接把颜色烘入顶点，保留索引和光照法线，每个成品只需一次绘制。 */
+function tintMarketPart(g: THREE.BufferGeometry, tint: string): THREE.BufferGeometry {
+  g.deleteAttribute('uv');
+  const color = new THREE.Color(tint);
+  const count = g.getAttribute('position').count;
+  const rgb = new THREE.Uint8BufferAttribute(new Uint8Array(count * 3), 3, true);
+  for (let i = 0; i < count; i++) rgb.setXYZ(i, color.r, color.g, color.b);
+  g.setAttribute('color', rgb);
+  return g;
+}
+
+function bakeMarketParts(parts: THREE.BufferGeometry[]): THREE.BufferGeometry {
+  const merged = mergeGeometries(parts, false);
+  for (const part of parts) part.dispose();
+  if (!merged) throw new Error('摊位道具几何合并失败');
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+/** 长轴沿 Z、割纹朝上；货盘、猫嘴和三角招牌使用同一种椭圆面包。 */
+function createLoafGeometry(): THREE.BufferGeometry {
+  const parts = [tintMarketPart(softVolume(0.29, 0.23, 0.68, 0.9, 14), '#c77a36')];
+  for (const z of [-0.17, 0, 0.17]) {
+    const score = softVolume(0.19, 0.038, 0.062, 0.94, 8);
+    score.rotateY(0.48).translate(0, z === 0 ? 0.112 : 0.097, z);
+    parts.push(tintMarketPart(score, '#ffe3a0'));
+  }
+  return bakeMarketParts(parts);
+}
+
+/** 牌面位于 XY 平面，浮雕朝 +Z。深色框留出连续外轮廓，俯视也能辨认品类。 */
+function createStallSignGeometry(kind: StallKind): THREE.BufferGeometry {
+  const profiles = {
+    fish:   { sides: 4, radius: 0.68, angle: 0,           rim: '#285a70' },
+    fruit:  { sides: 24, radius: 0.57, angle: 0,          rim: '#903f36' },
+    veggie: { sides: 4, radius: 0.72, angle: Math.PI / 4, rim: '#426140' },
+    bakery: { sides: 3, radius: 0.81, angle: 0,           rim: '#86512f' },
+  } satisfies Record<StallKind, { sides: number; radius: number; angle: number; rim: string }>;
+  const { sides, radius, angle, rim } = profiles[kind];
+  const rimGeo = new THREE.CylinderGeometry(radius, radius, 0.10, sides).rotateX(-Math.PI / 2).rotateZ(angle);
+  const faceGeo = rimGeo.clone().scale(0.87, 0.87, 0.45).translate(0, 0, 0.044);
+  const parts = [tintMarketPart(rimGeo, rim), tintMarketPart(faceGeo, '#fff0c9')];
+  const oval = (w: number, h: number, d: number, x: number, y: number, z: number, tilt: number, color: string) => {
+    const g = softVolume(w, h, d, 0.92, 10).rotateZ(tilt).translate(x, y, z);
+    parts.push(tintMarketPart(g, color));
+  };
+
+  switch (kind) {
+    case 'fish': {
+      const tail = new THREE.CylinderGeometry(0.16, 0.16, 0.08, 3);
+      tail.rotateX(-Math.PI / 2).rotateZ(-Math.PI / 2).translate(-0.27, 0, 0.095);
+      parts.push(tintMarketPart(tail, '#367b96'));
+      oval(0.51, 0.29, 0.16, 0.055, 0, 0.10, 0.06, '#4b9fbb');
+      oval(0.055, 0.055, 0.035, 0.20, 0.035, 0.164, 0, '#273f48');
+      break;
+    }
+    case 'fruit': {
+      // 车削剖面在梗部收出凹窝，果肩宽、果底窄。
+      const profile = [[0, -0.24], [0.12, -0.25], [0.22, -0.13], [0.27, 0.06], [0.24, 0.16], [0.14, 0.20], [0, 0.14]];
+      const apple = new THREE.LatheGeometry(profile.map(([r, y]) => new THREE.Vector2(r, y)), 16);
+      parts.push(tintMarketPart(apple.scale(1, 1, 0.58).translate(0, -0.035, 0.096), '#d74938'));
+      oval(0.049, 0.17, 0.05, 0.018, 0.19, 0.11, -0.24, '#754626');
+      oval(0.19, 0.086, 0.054, 0.11, 0.23, 0.12, 0.45, '#477c3f');
+      break;
+    }
+    case 'veggie': {
+      // 三根浅绿叶柄从同一束根处散开，每根顶端各有深绿色的小叶。
+      for (const side of [-1, 0, 1]) {
+        const dx = side * 0.135;
+        oval(0.09, 0.52, 0.085, dx * 0.55, -0.06, 0.10, -side * 0.27, '#87b756');
+        oval(0.15, 0.22, 0.08, dx, 0.20, 0.12, -side * 0.45, '#38704b');
+        oval(0.11, 0.17, 0.07, dx + 0.055, 0.14, 0.14, -0.65, '#58934e');
+      }
+      break;
+    }
+    case 'bakery': {
+      const loaf = createLoafGeometry();
+      loaf.rotateY(Math.PI / 2).rotateX(Math.PI / 2).rotateZ(0.13).translate(0, -0.095, 0.10);
+      parts.push(loaf);
+      break;
+    }
+  }
+  return bakeMarketParts(parts);
+}
+
 /** 构造精致粘土面包（0=烤法棍 1=牛角可颂 2=圆胖餐包 3=奶黄吐司） */
 function createBakeryItemMesh(mats: MaterialLibrary, geo: GeometryTracker, index: number): THREE.Group {
   const g = new THREE.Group();
   if (index === 0) {
-    // 金黄法棍 + 奶油斜切纹
-    const loaf = new THREE.Mesh(geo.track(softVolume(0.24, 0.2, 0.68, 0.86)), mats.breadCrust);
-    g.add(loaf);
-    const scoreGeo = geo.track(softVolume(0.16, 0.05, 0.07, 0.88));
-    for (const dz of [-0.18, 0, 0.18]) {
-      const score = new THREE.Mesh(scoreGeo, mats.breadLight);
-      score.position.set(0, 0.1, dz);
-      score.rotation.y = 0.45;
-      g.add(score);
-    }
+    return mats.marketProps.create('bread', 0.68);
   } else if (index === 1) {
     // 弧形牛角可颂
     const mid = new THREE.Mesh(geo.track(softVolume(0.28, 0.22, 0.28, 0.9)), mats.breadCrust);
@@ -1154,7 +1321,7 @@ function createBakeryItemMesh(mats: MaterialLibrary, geo: GeometryTracker, index
 /**
  * 构建暖奶油绘本风市井商户摊位（支持鱼摊 / 水果摊 / 蔬菜摊 / 面包摊）：
  * 木桌（顶面 y = 1.0）、专属条纹布棚、带立体徽章的小木牌、可倾覆货盘与对应商品。
- * 仅鱼摊提供可叼走的金色大鱼与地面金色提示环；误跳上其余三种摊位只会踩翻货盘引来追击。
+ * 中央鱼是可叼走的单件商品，金鱼光晕与商品共用挂点。
  */
 export function createFishStallModel(
   mats: MaterialLibrary,
@@ -1181,29 +1348,12 @@ export function createFishStallModel(
   tableTop.position.set(0, 0.93, 0);
   root.add(tableTop);
 
-  // 桌边小木牌 + 3D 迷你品类徽章（俯视一眼区分鱼/水果/蔬菜/面包）
-  const signPost = new THREE.Mesh(geo.track(new THREE.CylinderGeometry(0.04, 0.045, 0.9, 8)), mats.fenceWood);
-  signPost.position.set(inward * 0.72, 0.45, -1.58);
-  const signBoard = new THREE.Mesh(geo.track(new THREE.BoxGeometry(0.1, 0.42, 0.66)), mats.houseTrim);
-  signBoard.position.set(inward * 0.72, 0.86, -1.58);
-  signBoard.rotation.y = inward * 0.18;
-  root.add(signPost, signBoard);
-
-  const badgeMat =
-    kind === 'fish'
-      ? mats.fishGold
-      : kind === 'fruit'
-        ? mats.fruitRed
-        : kind === 'veggie'
-          ? mats.veggieLeaf
-          : mats.breadCrust;
-  const badge = new THREE.Mesh(
-    geo.track(kind === 'fish' ? softVolume(0.08, 0.18, 0.36, 0.88) : softVolume(0.1, 0.22, 0.22, 0.9)),
-    badgeMat,
-  );
-  badge.position.set(inward * 0.78, 0.87, -1.58);
-  badge.rotation.y = inward * 0.18;
-  root.add(badge);
+  // 鱼摊的牌柱靠棚内侧立，让真实追尾视角看得到货盘里的鱼头和鱼尾。
+  const signX = inward * (kind === 'fish' ? -0.26 : 0.74);
+  const signY = kind === 'fish' ? 3.04 : 2.80;
+  const signPost = new THREE.Mesh(geo.track(new THREE.CylinderGeometry(0.045, 0.055, signY - 1.13, 8)), mats.fenceWood);
+  signPost.position.set(signX, (signY + 0.86) / 2, 1.12);
+  root.add(signPost);
 
   // 桌旁小木筐装饰（移至桌尾靠墙角，完整腾出 +Z 侧给立体商贩站立零穿模）
   const crate = new THREE.Mesh(geo.track(new THREE.CylinderGeometry(0.32, 0.26, 0.44, 14)), mats.basinRim);
@@ -1266,11 +1416,12 @@ export function createFishStallModel(
   root.add(basinGroup);
 
   let stolenFish: THREE.Group;
+  let setGoldenFish: FishStallRig['setGoldenFish'] = () => {};
   let spilledFish: SpilledFishSlot[];
 
   if (kind === 'fish') {
-    // 鱼摊：中间金色大鱼被猫叼走，另外两条蓝鱼随倾覆木盆滑落地面
-    stolenFish = createFishMesh(mats, geo, true);
+    // 中央大鱼可偷，盆边的两条蓝鱼随货盘滑落。
+    ({ root: stolenFish, setGoldenFish } = createFishVariants(mats, 1.62));
     stolenFish.scale.setScalar(1.38);
     stolenFish.position.set(frontX + 0.12 * inward, 1.38, 0.02);
     stolenFish.rotation.y = 0.55 + inward * 0.35;
@@ -1282,7 +1433,7 @@ export function createFishStallModel(
       { fx: -0.1, fy: 0.02, fz: 0.28, rotY: -0.35 + inward * 0.35, rotZ: 0.34, landX: inward * 2.15, landZ: 0.52 },
     ];
     spilledFish = spillSpecs.map((sp) => {
-      const mesh = createFishMesh(mats, geo, false);
+      const mesh = mats.marketProps.create('fish', 0.76);
       mesh.scale.setScalar(1.24);
       const restPos = new THREE.Vector3(frontX + sp.fx, 1.32 + sp.fy, sp.fz);
       mesh.position.copy(restPos);
@@ -1311,12 +1462,16 @@ export function createFishStallModel(
       { fx: 0.18 * inward, fy: 0.02, fz: 0.24, rotY: -0.25, rotZ: -0.08, landX: inward * 2.45, landZ: 0.18 },
     ];
     spilledFish = itemSpecs.map((sp, idx) => {
-      const mesh =
-        kind === 'fruit'
-          ? createFruitItemMesh(mats, geo, idx)
-          : kind === 'veggie'
-            ? createVeggieItemMesh(mats, geo, idx)
-            : createBakeryItemMesh(mats, geo, idx);
+      let mesh: THREE.Group;
+      if (kind === 'fruit') {
+        mesh = idx === 1 ? mats.marketProps.create('orange', 0.36) : createFruitItemMesh(mats, geo, idx);
+      } else if (kind === 'veggie' && (idx === 0 || idx === 2)) {
+        const produce = idx === 0 ? mats.marketProps.create('celery', 0.68) : mats.marketProps.create('leaf', 0.49);
+        produce.rotation.x = -1.25;
+        mesh = new THREE.Group().add(produce);
+      } else {
+        mesh = kind === 'veggie' ? createVeggieItemMesh(mats, geo, idx) : createBakeryItemMesh(mats, geo, idx);
+      }
       mesh.scale.setScalar(1.18);
       const restPos = new THREE.Vector3(frontX + sp.fx, 1.33 + sp.fy, sp.fz);
       mesh.position.copy(restPos);
@@ -1341,34 +1496,28 @@ export function createFishStallModel(
   baitRing.visible = false;
   root.add(baitRing);
 
-  // 双倍大金鱼专属亮金外环（第 5 关起刷出双倍大金鱼时点亮）
-  let goldenHalo: THREE.Mesh | null = null;
-  if (kind === 'fish') {
-    goldenHalo = new THREE.Mesh(geo.track(new THREE.RingGeometry(1.04, 1.28, 30)), mats.starGold);
-    goldenHalo.rotation.x = -Math.PI / 2;
-    goldenHalo.position.set(inward * 1.25, 0.045, 0);
-    goldenHalo.visible = false;
-    root.add(goldenHalo);
-  }
-
   enableShadows(root, true, true);
   baitRing.castShadow = false;
   baitRing.receiveShadow = false;
-  if (goldenHalo) {
-    goldenHalo.castShadow = false;
-    goldenHalo.receiveShadow = false;
-  }
 
-  // 桌腿、桌面、棚架、布棚、波浪檐边、木牌徽章与木筐全部静止，按材质合并；会翻倒的货盘与商品保持独立
+  // 桌面、棚架、檐边、牌柱与木筐按材质合并；会翻倒的货盘与商品保持独立。
   const keepDynamic = new Set<THREE.Object3D>([basinGroup, stolenFish, ...spilledFish.map((s) => s.mesh)]);
-  if (goldenHalo) keepDynamic.add(goldenHalo);
   mergeStaticMeshes(root, geo, keepDynamic);
 
-  return { kind, root, basinGroup, basinOriginX: frontX, basinOriginY, stolenFish, spilledFish, baitRing, goldenHalo };
+  // 合并后再挂共享招牌，避免每个摊位复制顶点或丢失浮雕顶点色。
+  const sign = mats.createMarketMesh(kind);
+  sign.name = `stall-sign-${kind}`;
+  sign.position.set(signX + inward * 0.02, signY, 1.18);
+  sign.rotation.set(-0.66, inward * 0.28, 0, 'YXZ');
+  sign.updateMatrix();
+  sign.matrixAutoUpdate = false;
+  root.add(sign);
+
+  return { kind, root, basinGroup, basinOriginX: frontX, basinOriginY, stolenFish, setGoldenFish, spilledFish, baitRing };
 }
 
 /**
- * 构建第 5~10 关白墙防盗网警示障碍段（红白警示横栏 + 明黄三角牌，提前远处可见，需下墙避让）。
+ * 墙上每个上箭头对应一座红白横栏，顶部黄牌供玩家提前辨认。
  */
 export function createWallObstacleModel(mats: MaterialLibrary, geo: GeometryTracker): THREE.Group {
   const root = new THREE.Group();
@@ -1438,7 +1587,9 @@ export function createCloudMesh(mats: MaterialLibrary, geo: GeometryTracker, sca
  */
 function createTreeMesh(mats: MaterialLibrary, geo: GeometryTracker, seed: number): THREE.Group {
   const g = new THREE.Group();
-  const trunkH = 2.35 + (seed % 3) * 0.32;
+  const crownBaseY = 2.35 + (seed % 3) * 0.32;
+  // 中央叶团的底部比冠层基准高 0.36m，让整个干顶截面嵌入叶团。
+  const trunkH = crownBaseY + 0.65;
   const trunk = new THREE.Mesh(geo.track(new THREE.CylinderGeometry(0.19, 0.32, trunkH, 12)), mats.treeTrunk);
   trunk.position.set(0, trunkH * 0.5, 0);
   const rootFlange = new THREE.Mesh(geo.track(new THREE.CylinderGeometry(0.32, 0.46, 0.24, 12)), mats.treeTrunk);
@@ -1446,17 +1597,18 @@ function createTreeMesh(mats: MaterialLibrary, geo: GeometryTracker, seed: numbe
   g.add(trunk, rootFlange);
 
   const isBlossom = seed % 5 === 3;
-  const topMat = isBlossom ? mats.canopyBlossomLight : seed % 2 === 0 ? mats.canopyLight : mats.canopyMid;
-  const midMat = isBlossom ? mats.canopyBlossom : mats.canopyMid;
-  const baseMat = isBlossom ? mats.canopyBlossom : mats.canopyDark;
+  const crown = mats.treeCanopy;
+  const topMat = isBlossom ? crown.blossomLight : seed % 2 === 0 ? crown.light : crown.mid;
+  const midMat = isBlossom ? crown.blossom : crown.mid;
+  const baseMat = isBlossom ? crown.blossom : crown.dark;
 
   const lobes: Array<[number, number, number, number, THREE.MeshStandardMaterial]> = [
-    [0, trunkH + 1.15, 0, 1.72, topMat],
-    [-0.56, trunkH + 0.78, 0.32, 1.22, midMat],
-    [0.58, trunkH + 0.84, -0.26, 1.26, topMat],
-    [0.18, trunkH + 0.56, 0.58, 1.14, baseMat],
-    [-0.28, trunkH + 0.64, -0.56, 1.18, baseMat],
-    [0.12, trunkH + 1.56, -0.08, 1.04, topMat],
+    [0, crownBaseY + 1.15, 0, 1.72, topMat],
+    [-0.56, crownBaseY + 0.78, 0.32, 1.22, midMat],
+    [0.58, crownBaseY + 0.84, -0.26, 1.26, topMat],
+    [0.18, crownBaseY + 0.56, 0.58, 1.14, baseMat],
+    [-0.28, crownBaseY + 0.64, -0.56, 1.18, baseMat],
+    [0.12, crownBaseY + 1.56, -0.08, 1.04, topMat],
   ];
   for (const [lx, ly, lz, s, mat] of lobes) {
     const lobe = new THREE.Mesh(geo.track(softVolume(s, s * 0.92, s, 0.92)), mat);
@@ -1782,7 +1934,6 @@ export interface FinaleCatDoorRig {
   root: THREE.Group;
   glowHalo: THREE.Mesh;
   floorGlow: THREE.Mesh;
-  portalLight: THREE.PointLight;
   haloMat: THREE.MeshBasicMaterial;
   floorGlowMat: THREE.MeshBasicMaterial;
   dispose: () => void;
@@ -1947,11 +2098,6 @@ export function createFinaleCatDoorModel(mats: MaterialLibrary, geo: GeometryTra
   floorGlow.position.set(0, 0.04, wallDepth * 0.5 + 2.2);
   root.add(floorGlow);
 
-  // 洞口柔和暖白点光源，照亮缓步靠近猫洞的橘猫毛发
-  const portalLight = new THREE.PointLight('#fff8e6', 2.8, 13, 1.5);
-  portalLight.position.set(0, 1.35, wallDepth * 0.5 + 1.2);
-  root.add(portalLight);
-
   // 墙根两侧装点暖阳灌木与小花，与两侧街景自然融合
   for (const s of [-1, 1] as const) {
     const bush = createBushCluster(mats, geo, s < 0 ? 11 : 14);
@@ -1969,7 +2115,6 @@ export function createFinaleCatDoorModel(mats: MaterialLibrary, geo: GeometryTra
     root,
     glowHalo,
     floorGlow,
-    portalLight,
     haloMat,
     floorGlowMat,
     dispose: () => {

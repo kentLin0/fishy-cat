@@ -1,12 +1,13 @@
 import * as THREE from 'three';
 import { getCatDefinition, type CatId } from './cats';
 import { createCatTextureBundle } from './cat-textures';
+import { CatPawRig } from './cat-gait';
 import { createYuziGlbCatRig } from './yuzi-glb';
 import {
   GeometryTracker,
   SnakeBody,
   createContactShadowMesh,
-  createFishMesh,
+  createMouthItems,
   createLightningBoltMesh,
   enableShadows,
   softVolume,
@@ -1545,14 +1546,6 @@ export function createDetailedCatModel(catId: CatId, mats: MaterialLibrary): Cat
     ears.push(ear);
   }
 
-  // ── 8. 嘴叼金色大鱼（跳桌偷鱼后叼在嘴里） ──
-  const mouthFish = createFishMesh(mats, geo, true);
-  mouthFish.scale.setScalar(1.26);
-  mouthFish.rotation.y = Math.PI / 2;
-  mouthFish.position.set(spec.mouthFishPos[0], spec.mouthFishPos[1], spec.mouthFishPos[2]);
-  mouthFish.visible = false;
-  headGroup.add(mouthFish);
-
   // ── 9. 平滑曲线四肢与圆润三趾梅花爪（脚底严格落在 y = 0） ──
   const legUpperMat = spec.legs.upperTone === 'siamese-gradient' ? siameseLegMat : primaryFurMat;
   const pawMat =
@@ -1790,6 +1783,7 @@ export function createDetailedCatModel(catId: CatId, mats: MaterialLibrary): Cat
     return snakeState;
   };
 
+  const mouthItems = createMouthItems(mats, headGroup, spec.mouthFishPos, 1.26);
   return {
     catId,
     root,
@@ -1803,7 +1797,13 @@ export function createDetailedCatModel(catId: CatId, mats: MaterialLibrary): Cat
     tailRestRotX: spec.tail.segments.map((s) => s.rotX),
     snakeBody,
     legs,
-    mouthFish,
+    paws: new CatPawRig(bodyGroup, legs, {
+      fl: new THREE.Vector3(legs.fl.position.x, 0, spec.legs.frontZ - 0.02),
+      fr: new THREE.Vector3(legs.fr.position.x, 0, spec.legs.frontZ - 0.02),
+      bl: new THREE.Vector3(legs.bl.position.x, 0, spec.legs.backZ - 0.02),
+      br: new THREE.Vector3(legs.br.position.x, 0, spec.legs.backZ - 0.02),
+    }),
+    ...mouthItems,
     stunGroup,
     boostTrail,
     boostTrailMat,

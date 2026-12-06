@@ -18,13 +18,7 @@ export type CaughtKind =
   | 'pushed'
   | 'timeout';
 
-export type GuideStep =
-  | 'none'
-  | 'steer_to_fish'
-  | 'jump_wall'
-  | 'wall_left'
-  | 'wall_right'
-  | 'wall_sprint';
+export type GuideStep = 'none' | 'steer_to_fish' | 'chain_choice';
 
 export type GuideHighlightTarget = 'move' | 'jumpWall' | 'wallLeft' | 'wallRight';
 
@@ -67,10 +61,14 @@ export interface HudSnapshot {
   level: number;
   /** 当前关卡名称 */
   levelName: string;
-  /** 当前关卡通关所需吃掉的鱼数（无限模式为 0 表示无上限） */
+  /** 闯关需要送进鱼篮的鱼数。无限模式为 0。 */
   targetFish: number;
-  /** 本关 / 本局已成功吃掉的鱼数（甩开商贩并吃完后入账） */
+  /** 已送回与仍携带的净鱼数，结算时入账。 */
   levelFishEaten: number;
+  bankedFish: number;
+  carriedFish: number;
+  /** 仅在成功存鱼的当次通知发送，起点为从左上角起算的视口比例。 */
+  bankDelivery: { total: number; count: number; originX: number; originY: number } | null;
   /** 本关限时（秒）；0 表示不限时 */
   timeLimitSec: number;
   /** 本关剩余时间（秒） */
@@ -115,6 +113,9 @@ export interface HudSnapshot {
   /** 本关已叼走鱼的次数（含嘴里正叼着的） */
   fishStolen: number;
   carryingFish: boolean;
+  mouthItem: import('./run-loot').MouthItem | null;
+  breadCount: number;
+  lootCount: number;
   /** 当前嘴里叼着的是否为双倍大金鱼 */
   carryingGoldenFish: boolean;
   hate: number;
@@ -126,7 +127,7 @@ export interface HudSnapshot {
   wallBoost: boolean;
   wallCombo: number;
   lightningLevel: number; // 0..1 速度越快越白越像闪电
-  expectedWallKey: DirectionKey | 'any';
+  expectedWallKey: DirectionKey | 'up' | 'down' | 'any';
   pushedByPasserby: boolean;
   stunned: boolean;
   stunRemaining: number;
@@ -175,6 +176,8 @@ export interface GameProbeSnapshot {
     levelName: string;
     targetFish: number;
     levelFishEaten: number;
+    bankedFish: number;
+    carriedFish: number;
     timeLimitSec: number;
     timeRemaining: number;
     elapsedMs: number;
@@ -187,6 +190,9 @@ export interface GameProbeSnapshot {
     distance: number;
     fishStolen: number;
     carryingFish: boolean;
+    mouthItem: import('./run-loot').MouthItem | null;
+    breadCount: number;
+    lootCount: number;
     carryingGoldenFish: boolean;
     tableLeaping: boolean;
     spilledStalls: number;

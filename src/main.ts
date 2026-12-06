@@ -7,7 +7,7 @@ import { createPlatformBridge } from './platform-bridge';
 import { getLocale, initI18n, isOpenGameHosted, L, subscribeLocale } from './i18n';
 import { initUiStage } from './display/ui-stage';
 import { createSafeAreaManager } from './display/safe-area';
-import { RenderQuality } from './display/render-quality';
+import { RenderQuality, ShadowRefreshClock } from './display/render-quality';
 import { getInputPlatform } from './input/input-platform';
 import { createInputLayer } from './input/input-layer';
 import { DEFAULT_CAT_ID, isCatId } from './cats';
@@ -71,8 +71,9 @@ const input = createInputLayer({
 function syncMobileActionLabels(): void {
   input.setActionLabel('jumpWall', L('跳墙', 'Wall'));
   input.setActionLabel('dropWall', L('下墙', 'Drop'));
-  input.setActionLabel('wallLeft', L('左摆', 'Left'));
-  input.setActionLabel('wallRight', L('右摆', 'Right'));
+  input.setActionLabel('wallLeft', '←');
+  input.setActionLabel('wallUp', '↑');
+  input.setActionLabel('wallRight', '→');
 }
 syncMobileActionLabels();
 
@@ -97,6 +98,8 @@ try {
   );
   throw err;
 }
+// 查询每个新程序的驱动诊断日志会强制 GPU 同步；开发时保留完整着色器报错。
+renderer.debug.checkShaderErrors = import.meta.env.DEV;
 renderer.toneMapping = THREE.NeutralToneMapping;
 renderer.toneMappingExposure = 1.02;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -105,7 +108,7 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
 const yuziGlbPromise = preloadYuziGlb(maxAnisotropy);
-// 首屏同步预加载卖鱼大叔与木柄扫把（首页正前方摊位即见高清 3D 模型），其余 4 位商贩紧随后台并发热升级
+// 首页可见的卖鱼商贩和扫把属于关键资源；其余四位等封面显示后逐个加载。
 const coreVendorGlbPromise = preloadCoreVendorGlbs(maxAnisotropy);
 setLoadingStage(44, 'webgl-ready', L('正在摆好鱼摊和水果摊…', 'Setting up fish & fruit stalls…'));
 
@@ -116,6 +119,8 @@ let viewportW = Math.max(1, container.clientWidth);
 let viewportH = Math.max(1, container.clientHeight);
 // 高清渲染：按设备原生像素比，小屏 / 宿主放大显示时超采样，掉帧时自适应回收（见 display/render-quality.ts）
 const renderQuality = new RenderQuality();
+const shadowClock = new ShadowRefreshClock();
+let lastPhase = '';
 let currentDpr = 1;
 let isPageHidden = document.hidden;
 let isHostPaused = false;
@@ -125,11 +130,38 @@ let lastTs = performance.now();
 
 let game: CatGoingOutGame | null = null;
 let uiController: GameUiController | null = null;
+let busyPlaying = false;
+let vendorUpgradePending = false;
+let lastVendorUpgrade = -Infinity;
+let backgroundVendorsPending = false;
+let finaleWarmRequested = false;
 
+// 只预热猫洞自己的材质，不渲染隐藏的门，也不为整条街编译第二套光照程序。
+function warmFinaleDoor(door: THREE.Group): void {
+  if (finaleWarmRequested) return;
+  finaleWarmRequested = true;
+  const warm = () => {
+    if (isDisposed || isContextLost) return;
+    void renderer.compileAsync(door, camera, scene).catch(() => { finaleWarmRequested = false; });
+  };
+  if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(warm, { timeout: 350 });
+  else window.setTimeout(warm, 0);
+}
+
+let appliedW = 0;
+let appliedH = 0;
 function applyRendererResolution(): void {
-  currentDpr = renderQuality.compute(viewportW, viewportH, window.devicePixelRatio || 1);
-  renderer.setPixelRatio(currentDpr);
-  renderer.setSize(viewportW, viewportH);
+  const dpr = renderQuality.compute(viewportW, viewportH, window.devicePixelRatio || 1);
+  if (appliedW === viewportW && appliedH === viewportH && currentDpr === dpr) return;
+  if (appliedW !== viewportW || appliedH !== viewportH) {
+    canvas.style.width = `${viewportW}px`;
+    canvas.style.height = `${viewportH}px`;
+  }
+  appliedW = viewportW;
+  appliedH = viewportH;
+  currentDpr = dpr;
+  // setPixelRatio 内部也会 setSize；合并为一次，避免旋转/恢复/重复 resize 时清空同一个高清缓冲。
+  renderer.setDrawingBufferSize(viewportW, viewportH, dpr);
 }
 
 function applyViewSize(): void {
@@ -204,20 +236,20 @@ game = new CatGoingOutGame(
   gameConfig as GameConfig,
   input,
   {
-    onHudUpdate: (hud) => uiController?.update(hud),
+    onHudUpdate: (hud) => {
+      if (lastPhase !== hud.phase) { lastPhase = hud.phase; shadowClock.reset(); }
+      busyPlaying = hud.phase === 'playing' && hud.startCountdown <= 0;
+      uiController?.update(hud);
+    },
     onToast: (toast) => uiController?.showToast(toast),
-    onFishEarned: (delta, runFishEaten, mode) => {
-      progression.recordFishEarned(delta, runFishEaten);
-      if (mode === 'endless') {
-        if (progression.recordEndlessFishProgress(runFishEaten)) {
-          void leaderboardService.reportEndlessBestFish(progression.getState().endlessBestFish);
-        }
-      }
+    isBankDeliveryInFlight: () => uiController?.isBankDeliveryInFlight() ?? false,
+    prepareFinaleDoor: warmFinaleDoor,
+    onFishEarned: (delta, currentRunFish, mode, level) => {
+      progression.recordSettledFish(delta, currentRunFish, mode === 'endless' ? 'endless' : level);
     },
     onLevelCleared: (level, runFishEaten, clearTimeMs) => {
       const rec = progression.recordLevelCleared(level, runFishEaten, clearTimeMs);
       const latest = progression.getState();
-      void leaderboardService.reportBestTimes(latest.levelBestTimesMs, latest.bestTotalClearMs);
       platformBridge.trackEvent?.('level_cleared', {
         level,
         duration_ms: Math.floor(clearTimeMs),
@@ -235,10 +267,6 @@ game = new CatGoingOutGame(
     },
     onEndlessFinished: (runFishEaten, elapsedMs) => {
       const rec = progression.recordEndlessRunFinished(runFishEaten, elapsedMs);
-      const latest = progression.getState();
-      if (latest.endlessBestFish > 0) {
-        void leaderboardService.reportEndlessBestFish(latest.endlessBestFish);
-      }
       platformBridge.trackEvent?.('endless_finished', {
         duration_ms: Math.floor(elapsedMs),
         score: runFishEaten,
@@ -264,24 +292,14 @@ uiController.setProgressState(initialProgress);
 const unsubProgress = progression.subscribe((state) => {
   uiController?.setProgressState(state);
   game?.syncProgressFromStore();
+  void leaderboardService.reportRecords(state);
 });
 
-// 身份就绪后将已有各关最快通关耗时、全通总用时及无限模式最高鱼数同步上报全服榜（失败不阻断游玩）
-const syncLeaderboardOnActive = (): void => {
-  const s = progression.getState();
-  if (s.highestLevelCleared > 0 || Object.keys(s.levelBestTimesMs).length > 0) {
-    void leaderboardService.reportBestTimes(s.levelBestTimesMs, s.bestTotalClearMs);
-  }
-  if (s.endlessBestFish > 0) {
-    void leaderboardService.reportEndlessBestFish(s.endlessBestFish);
-  }
-};
-void platformBridge.whenReady().then(() => {
-  if (platformBridge.isReady()) syncLeaderboardOnActive();
-});
+// 新设备或迟到的平台身份也会上报本机已有纪录。
 const unsubPlatformReport = platformBridge.onStateChange((state) => {
-  if (state === 'active') syncLeaderboardOnActive();
+  if (state === 'active') void leaderboardService.reportRecords(progression.getState());
 });
+void platformBridge.whenReady().then(() => leaderboardService.reportRecords(progression.getState()));
 const unsubHostMute = platformBridge.onHostMute?.((muted) => {
   game?.setHostMuted(muted);
 });
@@ -344,6 +362,7 @@ const onPageHide = (): void => {
 const onContextLost = (event: Event): void => {
   event.preventDefault();
   isContextLost = true;
+  finaleWarmRequested = false;
   input.resetInputs();
   game?.suspendForBackground();
   uiController?.setContextLost(true);
@@ -441,11 +460,24 @@ function renderLoop(now: number): void {
   lastTs = now;
   if (renderQuality.sampleFrame(frameMs)) applyRendererResolution();
 
+  if (backgroundVendorsPending && !getLoadingState().visible) {
+    backgroundVendorsPending = false;
+    void game!.preloadMarketProps(maxAnisotropy);
+    void startBackgroundVendorPreload();
+  }
+  // 模型回调只标记；普通模式每帧至多替换一个角色，忙帧先让给操作，低帧率时仍能逐个完成。
+  if (vendorUpgradePending && (!busyPlaying || frameMs < 18 || now - lastVendorUpgrade >= 250)) {
+    vendorUpgradePending = game!.upgradeVendorsToGlb(1) > 0;
+    lastVendorUpgrade = now;
+  }
   input.sample();
-  game!.update(dt);
+  game!.update(dt, now);
   input.endFrame();
 
+  // 奔跑时猫和脚边投影必须来自同一帧。静态机位仍可在高刷时复用阴影。
+  renderer.shadowMap.autoUpdate = lastPhase === 'playing' || shadowClock.due(frameMs);
   renderer.render(scene, camera);
+  renderer.shadowMap.autoUpdate = true; // 单步、截图和其它显式绘制始终获得当前阴影
   game!.markFrameRendered();
   preview.afterRender();
 
@@ -491,20 +523,16 @@ const syncYuziGlbModel = (loaded: boolean): void => {
           : 'front';
       game.setupCatInspection('yuzi', angle);
     }
-    renderer.render(scene, camera);
   }
 };
 
 const syncVendorGlbModels = (): void => {
   if (isDisposed || !game) return;
-  if (game.upgradeVendorsToGlb() > 0) {
-    if (coverShotParam) {
-      game.setupCoverShowcase(coverMode);
-    }
-    if (!isContextLost) {
-      renderer.render(scene, camera);
-    }
+  if (!headlessShotMode) {
+    vendorUpgradePending = true;
+    return;
   }
+  if (game.upgradeVendorsToGlb() > 0 && coverShotParam) game.setupCoverShowcase(coverMode);
 };
 
 input.sample();
@@ -514,18 +542,15 @@ renderer.render(scene, camera);
 game.markFrameRendered();
 preview.afterRender();
 
-// 后台先起渲染循环预热着色器与 DPR，同时外层 #app-loading 严格等待所有关卡卡片/UI图片/字体/3D橘猫与核心商贩解码后再揭幕
-rafId = requestAnimationFrame(renderLoop);
-
+// 首帧已完成预热；不在不透明的加载幕布下循环更新、绘制整条街道。
 let isDisposed = false;
 const startBackgroundVendorPreload = (): Promise<void> =>
-  preloadRemainingVendorGlbs(maxAnisotropy, () => {
-    syncVendorGlbModels();
-  });
+  preloadRemainingVendorGlbs(maxAnisotropy, syncVendorGlbModels, () => isDisposed);
 
 const assetPreload = headlessShotMode
   ? {
       ready: Promise.all([
+        game.preloadMarketProps(maxAnisotropy),
         yuziGlbPromise
           .then((loaded) => {
             if (!isDisposed) syncYuziGlbModel(loaded);
@@ -541,17 +566,12 @@ const assetPreload = headlessShotMode
       dispose: () => {},
     }
   : preloadGameVisualAssets({
-      warmerHost: container,
       uiRoot: uiStage.root,
       extraTasks: [
         yuziGlbPromise.then((loaded) => {
           if (!isDisposed) syncYuziGlbModel(loaded);
         }),
-        coreVendorGlbPromise.then(() => {
-          syncVendorGlbModels();
-          // 其余 4 位商贩紧随其后异步后台解码，绝不阻塞首屏揭幕
-          void startBackgroundVendorPreload();
-        }),
+        coreVendorGlbPromise.then(syncVendorGlbModels),
       ],
       timeoutMs: 15000,
       onProgress: (loaded, total) => {
@@ -570,6 +590,7 @@ const assetPreload = headlessShotMode
 
 void assetPreload.ready.then(() => {
   if (isDisposed) return;
+  if (vendorUpgradePending) vendorUpgradePending = game!.upgradeVendorsToGlb(1) > 0;
   if (!isContextLost) {
     renderer.render(scene, camera);
     game?.markFrameRendered();
@@ -578,7 +599,10 @@ void assetPreload.ready.then(() => {
   setLoadingStage(98, 'assets-ready', L('发现金圈鱼摊！', 'Spotted a gold-ring fish stall!'));
   preview.markReady();
   finishLoadingScreen();
+  lastTs = performance.now();
+  rafId = requestAnimationFrame(renderLoop);
   if (!headlessShotMode) {
+    backgroundVendorsPending = true;
     game?.startTitleMusic();
   }
 });

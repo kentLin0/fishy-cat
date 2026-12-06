@@ -26,6 +26,8 @@ export interface PlayerProgressState {
   highestLevelCleared: number;
   /** 当前待挑战的关卡编号（始终在 1 .. min(10, highestLevelCleared + 1) 之间） */
   currentLevel: number;
+  /** 各关结算时保住的最高鱼数，未通关的有效结算也可上榜 */
+  levelBestFish: Record<number, number>;
   /** 每一关历史最快通关耗时（毫秒，key 为 1..10） */
   levelBestTimesMs: Record<number, number>;
   /** 1～10 关全通关最快总耗时（毫秒，仅当全部 10 关都有纪录时 > 0） */
@@ -89,51 +91,30 @@ function normalizeUnlocked(raw: unknown): CatId[] {
   return Array.from(set);
 }
 
-function parseLevelBestTimes(raw: unknown): Record<number, number> {
+// 本机存档使用对象，云存档使用紧凑的「关号:分值」列表。未保存的关卡保持空缺。
+function parseLevelRecords(raw: unknown, minimum: number, best: (a: number, b: number) => number): Record<number, number> {
   const out: Record<number, number> = {};
-  if (typeof raw === 'string' && raw.trim()) {
-    for (const part of raw.split(',')) {
-      const [lvStr, msStr] = part.split(':');
-      const lv = safeInt(lvStr, 0);
-      const ms = safeInt(msStr, 0);
-      if (lv >= 1 && lv <= TOTAL_LEVELS && ms >= 500) {
-        out[lv] = out[lv] ? Math.min(out[lv], ms) : ms;
-      }
-    }
-  } else if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
-    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
-      const lv = safeInt(k, 0);
-      const ms = safeInt(v, 0);
-      if (lv >= 1 && lv <= TOTAL_LEVELS && ms >= 500) {
-        out[lv] = ms;
-      }
+  const entries = typeof raw === 'string' ? raw.split(',').map(pair => pair.split(':'))
+    : raw && typeof raw === 'object' && !Array.isArray(raw) ? Object.entries(raw) : [];
+  for (const [key, value] of entries) {
+    const level = Number(key);
+    const score = safeInt(value);
+    if (Number.isInteger(level) && level >= 1 && level <= TOTAL_LEVELS && score >= minimum) {
+      out[level] = best(out[level] ?? score, score);
     }
   }
   return out;
 }
 
-function serializeLevelBestTimes(map: Record<number, number>): string {
-  const entries: string[] = [];
-  for (let lv = 1; lv <= TOTAL_LEVELS; lv++) {
-    const ms = map[lv];
-    if (typeof ms === 'number' && ms >= 500) {
-      entries.push(`${lv}:${Math.floor(ms)}`);
-    }
-  }
-  return entries.join(',');
+function serializeLevelRecords(records: Record<number, number>): string {
+  return Object.entries(records).map(([level, score]) => `${level}:${score}`).join(',');
 }
 
-function mergeLevelBestTimes(
-  a: Record<number, number>,
-  b: Record<number, number>,
-): Record<number, number> {
-  const merged: Record<number, number> = {};
-  for (let lv = 1; lv <= TOTAL_LEVELS; lv++) {
-    const va = a[lv] ?? 0;
-    const vb = b[lv] ?? 0;
-    if (va >= 500 && vb >= 500) merged[lv] = Math.min(va, vb);
-    else if (va >= 500) merged[lv] = va;
-    else if (vb >= 500) merged[lv] = vb;
+function mergeLevelRecords(local: Record<number, number>, remote: Record<number, number>, best: (a: number, b: number) => number): Record<number, number> {
+  const merged = { ...local };
+  for (const [key, score] of Object.entries(remote)) {
+    const level = Number(key);
+    merged[level] = best(merged[level] ?? score, score);
   }
   return merged;
 }
@@ -172,6 +153,7 @@ function buildDefaultState(): PlayerProgressState {
     bestFish: 0,
     highestLevelCleared: 0,
     currentLevel: 1,
+    levelBestFish: {},
     levelBestTimesMs: {},
     bestTotalClearMs: 0,
     endlessBestFish: 0,
@@ -208,6 +190,7 @@ export class PlayerProgression {
   getState(): PlayerProgressState {
     return {
       ...this.state,
+      levelBestFish: { ...this.state.levelBestFish },
       levelBestTimesMs: { ...this.state.levelBestTimesMs },
       unlockedCats: [...this.state.unlockedCats],
     };
@@ -250,23 +233,19 @@ export class PlayerProgression {
     return false;
   }
 
-  /**
-   * 实时入账偷鱼吃掉的鲜鱼数（用于猫舍兑换新猫）。
-   */
-  recordFishEarned(delta: number, currentRunFish: number): void {
-    const add = Math.max(0, Math.floor(delta));
-    let changed = false;
-    if (add > 0) {
-      this.state.fishBalance += add;
-      this.state.totalFishEarned += add;
-      changed = true;
+  /** 钱包按本次入账增量累加，单局纪录按该局累计鱼数取高。 */
+  recordSettledFish(delta: number, currentRunFish: number, stage: number | 'endless'): void {
+    const earned = safeInt(delta);
+    if (!earned) return;
+    this.state.fishBalance += earned;
+    this.state.totalFishEarned += earned;
+    const fish = safeInt(currentRunFish);
+    this.state.bestFish = Math.max(this.state.bestFish, fish);
+    if (stage === 'endless') {
+      this.state.endlessBestFish = Math.max(this.state.endlessBestFish, fish);
+    } else {
+      this.state.levelBestFish[stage] = Math.max(this.state.levelBestFish[stage] ?? 0, fish);
     }
-    const runFish = Math.max(0, Math.floor(currentRunFish));
-    if (runFish > this.state.bestFish) {
-      this.state.bestFish = runFish;
-      changed = true;
-    }
-    if (!changed) return;
     this.persistLocalCache();
     this.emit();
     void this.persistToSaveManager(false);
@@ -332,20 +311,6 @@ export class PlayerProgression {
     this.persistLocalCache();
     this.emit();
     void this.persistToSaveManager(true);
-  }
-
-  /** 无限模式局内实时刷新最高偷鱼条数（不等待翻车，确保强退也不丢纪录） */
-  recordEndlessFishProgress(currentRunFish: number): boolean {
-    const runFish = Math.max(0, Math.floor(currentRunFish));
-    if (runFish <= this.state.endlessBestFish) return false;
-    this.state.endlessBestFish = runFish;
-    if (runFish > this.state.bestFish) {
-      this.state.bestFish = runFish;
-    }
-    this.persistLocalCache();
-    this.emit();
-    void this.persistToSaveManager(false);
-    return true;
   }
 
   /** 无限模式结算：记录本局偷鱼条数与坚持时长，立刻刷盘并同步云端 */
@@ -432,7 +397,8 @@ export class PlayerProgression {
           merged.highestLevelCleared > remote.highestLevelCleared ||
           merged.unlockedCats.length > remote.unlockedCats.length ||
           merged.fishSpent > remote.fishSpent ||
-          serializeLevelBestTimes(merged.levelBestTimesMs) !== serializeLevelBestTimes(remote.levelBestTimesMs);
+          serializeLevelRecords(merged.levelBestFish) !== serializeLevelRecords(remote.levelBestFish) ||
+          serializeLevelRecords(merged.levelBestTimesMs) !== serializeLevelRecords(remote.levelBestTimesMs);
         this.state = { ...merged, lastSyncSource: 'cloud' };
         this.persistLocalCache();
         this.emit();
@@ -475,7 +441,8 @@ export class PlayerProgression {
       endless_best_time_ms: state.endlessBestTimeMs,
       highest_level: state.highestLevelCleared,
       current_level: state.currentLevel,
-      level_best_ms: serializeLevelBestTimes(state.levelBestTimesMs),
+      level_best_fish: serializeLevelRecords(state.levelBestFish),
+      level_best_ms: serializeLevelRecords(state.levelBestTimesMs),
       unlocked_cats: state.unlockedCats.join(','),
       selected_cat: state.selectedCat,
     };
@@ -506,7 +473,7 @@ export class PlayerProgression {
       safeInt(fields.current_level, highestLevelCleared + 1),
       highestLevelCleared,
     );
-    const levelBestTimesMs = parseLevelBestTimes(fields.level_best_ms);
+    const levelBestTimesMs = parseLevelRecords(fields.level_best_ms, 500, Math.min);
     const bestTotalClearMs = computeTotalClearMs(levelBestTimesMs, highestLevelCleared);
     const rawSelected = typeof fields.selected_cat === 'string' ? fields.selected_cat : DEFAULT_CAT_ID;
     const selectedCat: CatId =
@@ -518,6 +485,7 @@ export class PlayerProgression {
       bestFish,
       highestLevelCleared,
       currentLevel,
+      levelBestFish: parseLevelRecords(fields.level_best_fish, 1, Math.max),
       levelBestTimesMs,
       bestTotalClearMs,
       endlessBestFish,
@@ -545,7 +513,7 @@ export class PlayerProgression {
       Math.max(local.currentLevel, remote.currentLevel),
       highestLevelCleared,
     );
-    const levelBestTimesMs = mergeLevelBestTimes(local.levelBestTimesMs, remote.levelBestTimesMs);
+    const levelBestTimesMs = mergeLevelRecords(local.levelBestTimesMs, remote.levelBestTimesMs, Math.min);
     const bestTotalClearMs = computeTotalClearMs(levelBestTimesMs, highestLevelCleared);
     const preferRemoteCat =
       remote.selectedCat !== DEFAULT_CAT_ID &&
@@ -566,6 +534,7 @@ export class PlayerProgression {
       bestFish,
       highestLevelCleared,
       currentLevel,
+      levelBestFish: mergeLevelRecords(local.levelBestFish, remote.levelBestFish, Math.max),
       levelBestTimesMs,
       bestTotalClearMs,
       endlessBestFish,
@@ -637,7 +606,7 @@ export class PlayerProgression {
           safeInt(parsed.currentLevel, highestLevelCleared + 1),
           highestLevelCleared,
         );
-        const levelBestTimesMs = parseLevelBestTimes(parsed.levelBestTimesMs);
+        const levelBestTimesMs = parseLevelRecords(parsed.levelBestTimesMs, 500, Math.min);
         const bestTotalClearMs = computeTotalClearMs(levelBestTimesMs, highestLevelCleared);
         const selectedCat: CatId =
           isCatId(parsed.selectedCat) && unlocked.includes(parsed.selectedCat)
@@ -650,6 +619,7 @@ export class PlayerProgression {
           bestFish,
           highestLevelCleared,
           currentLevel,
+          levelBestFish: parseLevelRecords(parsed.levelBestFish, 1, Math.max),
           levelBestTimesMs,
           bestTotalClearMs,
           endlessBestFish,
@@ -685,6 +655,7 @@ export class PlayerProgression {
         bestFish,
         highestLevelCleared: 0,
         currentLevel: 1,
+        levelBestFish: {},
         levelBestTimesMs: {},
         bestTotalClearMs: 0,
         endlessBestFish: 0,
@@ -709,6 +680,7 @@ export class PlayerProgression {
           bestFish: this.state.bestFish,
           highestLevelCleared: this.state.highestLevelCleared,
           currentLevel: this.state.currentLevel,
+          levelBestFish: this.state.levelBestFish,
           levelBestTimesMs: this.state.levelBestTimesMs,
           endlessBestFish: this.state.endlessBestFish,
           endlessBestTimeMs: this.state.endlessBestTimeMs,

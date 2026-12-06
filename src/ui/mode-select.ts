@@ -1,5 +1,5 @@
 import { L } from '../i18n';
-import { TOTAL_LEVELS } from '../levels';
+import { STAGE_TIME_LIMIT_SEC, TOTAL_LEVELS } from '../levels';
 import type { PlayerProgressState } from '../progression';
 import type { GameMode } from '../types';
 import { MODE_CARD_ART } from './home-art';
@@ -70,7 +70,7 @@ export class HomeModeSelector {
               <h3 class="mode3d-name" data-role="mode-name" data-text="闯关模式">闯关模式</h3>
               <div class="mode3d-meta-row">
                 <span class="mode3d-chip" data-role="mode-chip-1">${hudIconHtml('paw', 'chip-ico')} 含新手课</span>
-                <span class="mode3d-chip" data-role="mode-chip-2">${hudIconHtml('clock', 'chip-ico')} 速通挑战</span>
+                <span class="mode3d-chip" data-role="mode-chip-2">${hudIconHtml('clock', 'chip-ico')} ${STAGE_TIME_LIMIT_SEC} 秒送鱼</span>
               </div>
             </div>
           </div>
@@ -205,7 +205,7 @@ export class HomeModeSelector {
       cleared > 0
         ? `${hudIconHtml('paw', 'chip-ico')} ${L(`已通 ${cleared}/${TOTAL_LEVELS}`, `${cleared}/${TOTAL_LEVELS} Clear`)}`
         : `${hudIconHtml('paw', 'chip-ico')} ${L('含新手课', 'With Guide')}`;
-    stageRefs.chipSecondary.innerHTML = `${hudIconHtml('clock', 'chip-ico')} ${L('速通挑战', 'Speedrun')}`;
+    stageRefs.chipSecondary.innerHTML = `${hudIconHtml('clock', 'chip-ico')} ${L(`${STAGE_TIME_LIMIT_SEC} 秒送鱼`, `${STAGE_TIME_LIMIT_SEC}s to Bank`)}`;
     stageRefs.slot.setAttribute(
       'aria-label',
       L(`进入闯关模式（已通 ${cleared}/${TOTAL_LEVELS} 关）`, `Enter Stage Mode (${cleared}/${TOTAL_LEVELS} cleared)`),

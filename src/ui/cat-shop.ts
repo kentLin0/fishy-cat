@@ -157,6 +157,7 @@ export class CatShopOverlay {
     bestFish: 0,
     highestLevelCleared: 0,
     currentLevel: 1,
+    levelBestFish: {},
     levelBestTimesMs: {},
     bestTotalClearMs: 0,
     endlessBestFish: 0,

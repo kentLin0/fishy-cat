@@ -5,7 +5,6 @@ import type { GuidePromptState } from '../types';
 import {
   guideChevronSvg,
   guideStepDotSvg,
-  guideSwapSvg,
   hudArrowHtml,
   hudIconHtml,
 } from './hud-art';
@@ -44,20 +43,6 @@ function renderDoubleKeyPill(dir: 'left' | 'right'): string {
   return `<span class="${cls}">${guideChevronSvg(dir, leftColor)}${guideChevronSvg(dir, rightColor)}</span>`;
 }
 
-/** 按最新设计图生成金色上跳指引胶囊 */
-function renderUpKeyPill(): string {
-  return `<span class="gc-key-pill is-gold is-up gc-hop-up">${hudArrowHtml('up', 'gc-up-arrow')}</span>`;
-}
-
-/** 按最新设计图生成青绿交替冲刺指引胶囊，按下一方向动态高亮对应三角 */
-function renderSwapKeyPill(hotDir: 'left' | 'right' | null): string {
-  const leftColor = hotDir === 'left' ? '#b7642e' : '#2b7774';
-  const rightColor = hotDir === 'right' ? '#b7642e' : '#2b7774';
-  const leftCls = hotDir === 'left' ? 'is-hot' : '';
-  const rightCls = hotDir === 'right' ? 'is-hot' : '';
-  return `<span class="gc-key-pill is-mint is-swap gc-alt-pulse">${guideChevronSvg('left', leftColor, leftCls)}${guideSwapSvg('#2b7774')}${guideChevronSvg('right', rightColor, rightCls)}</span>`;
-}
-
 /**
  * 第一关手把手交互式实操引导视觉层（全层 pointer-events: none，绝不阻挡真实按键/触控）：
  * - 顶部 1:1 复刻「柚子集市-HUD卡片设计与切图」04~07 四步暖木框引导卡（含柚子头像、3D 立体图标与矢量圆点进度）；
@@ -94,6 +79,7 @@ export class GuideOverlay {
     highlightTarget: null,
   };
   private lastStepKey = '';
+  private lastDeckKey = '';
   private lastDotStep = -1;
 
   constructor(parent: HTMLElement, platform: InputPlatform, input: GameInput) {
@@ -165,6 +151,7 @@ export class GuideOverlay {
       this.mobilePointer.classList.add('hidden');
       this.pcDeck.classList.add('hidden');
       this.lastStepKey = '';
+      this.lastDeckKey = '';
       this.lastDotStep = -1;
       return;
     }
@@ -173,11 +160,11 @@ export class GuideOverlay {
     this.banner.classList.toggle('is-slowmo', state.slowMo);
 
     // 4 步进度指示按设计稿使用 done / now / later 矢量符号
-    const clampedStep = Math.max(1, Math.min(4, state.stepIndex || 1));
+    const clampedStep = Math.max(1, Math.min(state.totalSteps, state.stepIndex || 1));
     if (clampedStep !== this.lastDotStep) {
       this.lastDotStep = clampedStep;
       let dotsHtml = '';
-      for (let idx = 1; idx <= 4; idx++) {
+      for (let idx = 1; idx <= state.totalSteps; idx++) {
         const kind = idx < clampedStep ? 'done' : idx === clampedStep ? 'now' : 'later';
         dotsHtml += guideStepDotSvg(kind);
       }
@@ -188,7 +175,7 @@ export class GuideOverlay {
     if (stepKey !== this.lastStepKey) {
       this.lastStepKey = stepKey;
       this.bannerText.innerHTML = this.renderIconCue(state);
-      this.banner.setAttribute('aria-label', this.formatAriaLabel(state));
+      this.banner.setAttribute('aria-label', state.message);
       if (this.banner.classList.contains('is-pop')) {
         this.banner.classList.remove('is-pop');
         this.banner.classList.add('is-pop-alt');
@@ -203,7 +190,7 @@ export class GuideOverlay {
       this.renderMobileHand(state);
     } else {
       this.mobilePointer.classList.add('hidden');
-      this.renderPcKeyDeck(state);
+      if (stepKey !== this.lastDeckKey) { this.lastDeckKey = stepKey; this.renderPcKeyDeck(state); }
     }
   }
 
@@ -215,6 +202,7 @@ export class GuideOverlay {
     if (spaceSub) spaceSub.innerHTML = `${hudArrowHtml('up', 'keycap-arrow')}${hudIconHtml('wall', 'keycap-ico')}`;
     if (this.lastState.active) {
       this.lastStepKey = '';
+      this.lastDeckKey = '';
       this.update(this.lastState);
     }
   }
@@ -231,34 +219,17 @@ export class GuideOverlay {
 
   /** 1:1 复刻「04~07 四步引导」最新视觉设计稿（纯立体图标 + 矢量胶囊，零冗长文字） */
   private renderIconCue(state: GuidePromptState): string {
+    if (state.step === 'chain_choice') {
+      const wall = this.platform === 'mobile' ? '↑' : 'Space';
+      const next = state.steerDir === 'left' ? '←' : '→';
+      return `<span class="guide-choice-label"><b>${wall}</b> ${L('上墙送鱼', 'bank fish')}</span><small>${L('或', 'or')}</small><span class="guide-choice-label"><b>${next}</b> ${L('连偷', 'steal')}</span>`;
+    }
     if (state.step === 'steer_to_fish') {
       return state.steerDir === 'right'
         ? `${hudIconHtml('cat', 'gc-ico-cat')}${renderDoubleKeyPill('right')}${hudIconHtml('fish', 'gc-ico-fish')}`
         : `${hudIconHtml('fish', 'gc-ico-fish')}${renderDoubleKeyPill('left')}${hudIconHtml('cat', 'gc-ico-cat')}`;
     }
-    if (state.step === 'jump_wall') {
-      return `<span class="gc-pair">${hudIconHtml('broom', 'gc-ico-broom')}${hudIconHtml('anger', 'gc-ico-anger')}</span>${renderUpKeyPill()}${hudIconHtml('wall', 'gc-ico-wall')}`;
-    }
-    if (state.step === 'wall_left') {
-      return `${renderDoubleKeyPill('left')}${hudIconHtml('wall', 'gc-ico-wall')}${hudIconHtml('bolt', 'gc-ico-bolt')}`;
-    }
-    const hotDir =
-      state.step === 'wall_right' || state.highlightTarget === 'wallRight'
-        ? 'right'
-        : state.highlightTarget === 'wallLeft'
-          ? 'left'
-          : 'right';
-    return `${renderSwapKeyPill(hotDir)}${hudIconHtml('bolt', 'gc-ico-bolt')}${hudIconHtml('fish', 'gc-ico-fish')}`;
-  }
-
-  private formatAriaLabel(state: GuidePromptState): string {
-    if (state.step === 'steer_to_fish') {
-      return state.steerDir === 'right' ? L('向右靠拢偷鱼', 'Steer right to fish') : L('向左靠拢偷鱼', 'Steer left to fish');
-    }
-    if (state.step === 'jump_wall') return L('跳上白墙', 'Jump onto wall');
-    if (state.step === 'wall_left') return L('左摆加速', 'Weave left');
-    if (state.step === 'wall_right') return L('右摆加速', 'Weave right');
-    return L('左右交替冲刺', 'Alternate left and right');
+    return '';
   }
 
   private renderMobileHand(state: GuidePromptState): void {
@@ -292,6 +263,7 @@ export class GuideOverlay {
 
   private renderPcKeyDeck(state: GuidePromptState): void {
     const step = state.step;
+    if (step === 'chain_choice') { this.pcDeck.classList.add('hidden'); return; }
     this.pcDeck.classList.remove('hidden');
 
     const leftSub = this.pcKeyA.querySelector<HTMLSpanElement>('[data-role="key-left-sub"]')!;
@@ -303,41 +275,17 @@ export class GuideOverlay {
 
     let activeKeyEl: HTMLDivElement | null = null;
 
-    if (step === 'jump_wall') {
-      this.pcKeyA.classList.add('hidden');
-      this.pcKeyD.classList.add('hidden');
-      this.pcKeySpace.classList.remove('hidden');
-      this.pcKeySpace.classList.add('is-key-hot');
-      this.pcKeyA.classList.remove('is-key-hot', 'is-key-muted');
-      this.pcKeyD.classList.remove('is-key-hot', 'is-key-muted');
-      activeKeyEl = this.pcKeySpace;
-    } else {
-      this.pcKeySpace.classList.add('hidden');
-      this.pcKeySpace.classList.remove('is-key-hot');
-      this.pcKeyA.classList.remove('hidden');
-      this.pcKeyD.classList.remove('hidden');
-
-      if (step === 'steer_to_fish') {
-        leftSub.innerHTML = guideChevronSvg('left', '#a45227', 'keycap-chev');
-        rightSub.innerHTML = guideChevronSvg('right', '#a45227', 'keycap-chev');
-        const hotLeft = state.steerDir !== 'right';
-        this.pcKeyA.classList.toggle('is-key-hot', hotLeft);
-        this.pcKeyA.classList.toggle('is-key-muted', !hotLeft);
-        this.pcKeyD.classList.toggle('is-key-hot', !hotLeft);
-        this.pcKeyD.classList.toggle('is-key-muted', hotLeft);
-        activeKeyEl = hotLeft ? this.pcKeyA : this.pcKeyD;
-      } else {
-        leftSub.innerHTML = `${guideChevronSvg('left', '#2b7774', 'keycap-chev')}${hudIconHtml('bolt', 'keycap-ico')}`;
-        rightSub.innerHTML = `${hudIconHtml('bolt', 'keycap-ico')}${guideChevronSvg('right', '#2b7774', 'keycap-chev')}`;
-        const hotLeft = state.highlightTarget === 'wallLeft';
-        const hotRight = state.highlightTarget === 'wallRight';
-        this.pcKeyA.classList.toggle('is-key-hot', hotLeft);
-        this.pcKeyA.classList.toggle('is-key-muted', !hotLeft);
-        this.pcKeyD.classList.toggle('is-key-hot', hotRight);
-        this.pcKeyD.classList.toggle('is-key-muted', !hotRight);
-        activeKeyEl = hotLeft ? this.pcKeyA : hotRight ? this.pcKeyD : null;
-      }
-    }
+    this.pcKeySpace.classList.add('hidden');
+    this.pcKeyA.classList.remove('hidden');
+    this.pcKeyD.classList.remove('hidden');
+    leftSub.innerHTML = guideChevronSvg('left', '#a45227', 'keycap-chev');
+    rightSub.innerHTML = guideChevronSvg('right', '#a45227', 'keycap-chev');
+    const hotLeft = state.steerDir !== 'right';
+    this.pcKeyA.classList.toggle('is-key-hot', hotLeft);
+    this.pcKeyA.classList.toggle('is-key-muted', !hotLeft);
+    this.pcKeyD.classList.toggle('is-key-hot', !hotLeft);
+    this.pcKeyD.classList.toggle('is-key-muted', hotLeft);
+    activeKeyEl = hotLeft ? this.pcKeyA : this.pcKeyD;
 
     if (activeKeyEl) {
       this.pcHand.classList.remove('hidden');

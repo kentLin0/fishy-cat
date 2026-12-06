@@ -21,7 +21,7 @@ import type {
 /**
  * Craft + 手 Q 轻游平台适配器：
  * - 该文件随主仓 targets/craft/ 版本管理，通过 `npm run sync:craft` 注入到 Craft 壳工程的 src/platform-bridge/；
- * - 完整保留原有轻游 connectPreview、手 Q 20s 换票身份初始化、云存档冲突合并与全服速通排行榜能力。
+ * - 完整保留原有轻游 connectPreview、手 Q 20s 换票身份初始化、云存档冲突合并与全服速通与无限鱼数排行榜能力。
  */
 export function createCraftPlatformBridge(): PlatformBridge {
   // 必须在任何 markReady() 之前初始化平台身份服务（带 20s 超时兼容手 Q 换票，且绝不 await 阻塞首帧）

@@ -2,8 +2,7 @@ import { L } from '../i18n';
 import { TOTAL_LEVELS } from '../levels';
 import type { LeaderboardEntry } from '../platform-bridge/contracts';
 import {
-  formatClearTimeMs,
-  formatEndlessFishScore,
+  formatBoardScore,
   type GameLeaderboardService,
   type LeaderboardTab,
   type LeaderboardViewData,
@@ -25,7 +24,7 @@ const MEDAL_ART_BY_RANK: Readonly<Record<number, string>> = {
 
 /**
  * 3D 软黏土「鱼市荣誉木榜」全服排行榜弹窗：
- * - 三大页签：单关最快榜（asc）、全 10 关总速通（asc）、无限偷鱼榜（desc，越多越靠前）；
+ * - 三大页签：单关最快、10 关速通、无限单局最高鱼数；
  * - 严格遵循平台排行榜规范：先 loading → whenReady → isReady → query；绝不造假榜。
  */
 export class LeaderboardOverlay {
@@ -74,7 +73,7 @@ export class LeaderboardOverlay {
           <div class="rank-board-inner">
             <div class="rank-wood-head">
               ${subtitleSproutSvg('left')}
-              <h2 class="rank-title" data-role="rank-title" data-text="谁偷鱼通关最快">谁偷鱼通关最快</h2>
+              <h2 class="rank-title" data-role="rank-title" data-text="偷鱼排行榜">偷鱼排行榜</h2>
               ${subtitleSproutSvg('right')}
             </div>
 
@@ -86,7 +85,7 @@ export class LeaderboardOverlay {
 
             <div class="rank-level-bar" data-role="rank-level-bar" aria-label="选择关卡榜单"></div>
 
-            <p class="rank-sub" data-role="rank-sub">按通关用时从快到慢排名，越快名次越靠前</p>
+            <p class="rank-sub" data-role="rank-sub">按通关用时从短到长排名</p>
 
             <div class="rank-body" data-role="rank-body"></div>
             <div class="rank-self-bar" data-role="rank-self"></div>
@@ -160,7 +159,7 @@ export class LeaderboardOverlay {
     this.tabsWrapEl.setAttribute('aria-label', L('排行榜切换', 'Switch leaderboard tab'));
     this.levelBar.setAttribute('aria-label', L('选择关卡榜单', 'Choose stage leaderboard'));
     this.tabButtons.get('level')!.textContent = L('单关最快', 'Stage Best');
-    this.tabButtons.get('all')!.textContent = L('10关速通', '10-Stage');
+    this.tabButtons.get('all')!.textContent = L('10关速通', '10-Stage Run');
     this.tabButtons.get('endless')!.textContent = L('无限鱼数', 'Endless Fish');
     for (const [lv, chip] of this.levelChipButtons) {
       chip.textContent = L(`第${lv}关`, `Lv.${lv}`);
@@ -177,11 +176,16 @@ export class LeaderboardOverlay {
     return this.visible;
   }
 
+  private localScore(state: PlayerProgressState | null): number {
+    if (this.activeTab === 'all') return state?.bestTotalClearMs ?? 0;
+    if (this.activeTab === 'endless') return state?.endlessBestFish ?? 0;
+    return state?.levelBestTimesMs[this.activeLevel] ?? 0;
+  }
+
   setProgress(state: PlayerProgressState): void {
+    const previous = this.localScore(this.progress);
     this.progress = state;
-    if (this.visible) {
-      this.renderSelfFooter(null, '');
-    }
+    if (this.visible && this.localScore(state) !== previous) void this.loadActiveBoard();
   }
 
   open(tab: LeaderboardTab = 'level', level?: number): void {
@@ -220,10 +224,6 @@ export class LeaderboardOverlay {
     this.handlers.onVisibilityChange();
   }
 
-  private formatScoreForTab(tab: LeaderboardTab, score: number): string {
-    return tab === 'endless' ? formatEndlessFishScore(score) : formatClearTimeMs(score);
-  }
-
   private syncTabButtons(): void {
     for (const [tab, btn] of this.tabButtons) {
       const active = tab === this.activeTab;
@@ -233,30 +233,17 @@ export class LeaderboardOverlay {
     this.levelBar.classList.toggle('hidden', this.activeTab !== 'level');
     for (const [lv, chip] of this.levelChipButtons) {
       chip.classList.toggle('is-active', lv === this.activeLevel);
+      chip.setAttribute('aria-pressed', String(lv === this.activeLevel));
     }
 
-    const titleText =
-      this.activeTab === 'endless'
-        ? L('无限偷鱼谁最多', 'Top Endless Bandits')
-        : L('谁偷鱼通关最快', 'Fastest Fish Bandits');
+    const titleText = L('偷鱼排行榜', 'Leaderboards');
     this.titleEl.textContent = titleText;
     this.titleEl.setAttribute('data-text', titleText);
-
-    this.subtitleEl.textContent =
-      this.activeTab === 'endless'
-        ? L(
-            '无限模式单局偷鱼排行 · 偷到的鲜鱼越多名次越靠前',
-            'Endless Mode single-run ranking · More fish ranks higher',
-          )
-        : this.activeTab === 'all'
-          ? L(
-              '10 关各自最快用时相加，全通关耗时越短排名越靠前',
-              'Sum of fastest clears across all 10 stages — shorter total ranks higher',
-            )
-          : L(
-              `第 ${this.activeLevel} 关最快通关榜 · 用时越短名次越靠前`,
-              `Stage ${this.activeLevel} speedrun board · Faster clear ranks higher`,
-            );
+    this.subtitleEl.textContent = this.activeTab === 'level'
+      ? L(`第 ${this.activeLevel} 关 · 存够目标鱼数用时越短，排名越高`, `Stage ${this.activeLevel} · Fastest time to bank the target catch`)
+      : this.activeTab === 'endless'
+        ? L('无限模式 · 按单局最高鱼数排名', 'Endless mode · Most fish in one run')
+        : L('通关全部 10 关后，按各关最佳用时之和排名', 'Clear all 10 stages to rank by the sum of your stage best times');
   }
 
   private renderLoading(): void {
@@ -267,10 +254,7 @@ export class LeaderboardOverlay {
     spinner.className = 'rank-spinner';
     const text = document.createElement('p');
     text.className = 'rank-state-text';
-    text.textContent =
-      this.activeTab === 'endless'
-        ? L('正在拉取无限偷鱼排行榜…', 'Loading Endless Mode fish rankings…')
-        : L('正在拉取全服最快通关榜单…', 'Loading speedrun leaderboard…');
+    text.textContent = L('正在加载排行榜…', 'Loading rankings…');
     wrap.append(spinner, text);
     this.listContainer.append(wrap);
     this.renderSelfFooter(null, '');
@@ -320,24 +304,13 @@ export class LeaderboardOverlay {
     desc.className = 'rank-state-text';
 
     if (data.status === 'empty') {
-      title.textContent =
-        data.tab === 'endless'
-          ? L('暂无无限鱼数纪录', 'No Endless Records Yet')
-          : L('暂无速通纪录', 'No Records Yet');
+      title.textContent = L('暂无排行纪录', 'No Records Yet');
       desc.textContent =
         data.message || L('快来抢下全服榜首！', 'Be the first to claim the #1 spot!');
       box.append(medalIcon, title, desc);
     } else if (data.status === 'local_only') {
-      title.textContent =
-        data.tab === 'endless'
-          ? L('本机无限偷鱼纪录', 'Personal Endless Best')
-          : L('本机速通纪录', 'Personal Best Times');
-      desc.textContent =
-        data.message ||
-        L(
-          '当前为独立网页模式，下方展示你的个人最佳纪录。',
-          'Standalone web mode — your personal best record is tracked below.',
-        );
+      title.textContent = L('本机纪录', 'Your Records');
+      desc.textContent = data.message;
       box.append(medalIcon, title, desc);
     } else if (data.status === 'not_ready') {
       title.textContent = L('平台连接失败', 'Connection Failed');
@@ -408,7 +381,7 @@ export class LeaderboardOverlay {
 
     const scoreEl = document.createElement('span');
     scoreEl.className = `rank-score${tab === 'endless' ? ' is-endless' : ''}`;
-    scoreEl.textContent = this.formatScoreForTab(tab, item.score);
+    scoreEl.textContent = formatBoardScore(tab, item.score);
 
     row.append(rankEl, nameEl, scoreEl);
     return row;
@@ -425,7 +398,7 @@ export class LeaderboardOverlay {
 
       const right = document.createElement('strong');
       right.className = 'rank-self-val';
-      right.textContent = this.formatScoreForTab(this.activeTab, self.score);
+      right.textContent = formatBoardScore(this.activeTab, self.score);
       this.selfBar.append(left, right);
       return;
     }
@@ -436,26 +409,14 @@ export class LeaderboardOverlay {
     const right = document.createElement('strong');
     right.className = 'rank-self-val';
 
-    if (this.activeTab === 'endless') {
-      const bestEndless = this.progress?.endlessBestFish ?? 0;
-      left.textContent = L('我的无限模式最多偷鱼', 'My Endless Mode Best');
-      right.textContent =
-        bestEndless > 0 ? formatEndlessFishScore(bestEndless) : L('暂无纪录', 'No record');
-    } else if (this.activeTab === 'all') {
-      const totalMs = this.progress?.bestTotalClearMs ?? 0;
-      const cleared = this.progress?.highestLevelCleared ?? 0;
-      left.textContent =
-        totalMs > 0
-          ? L('我的 10 关最快总用时', 'My 10-Stage Total Best')
-          : L(
-              `已通 ${cleared}/${TOTAL_LEVELS} 关 · 通关第 10 关上榜`,
-              `${cleared}/${TOTAL_LEVELS} Cleared · Finish Lv.10 to rank`,
-            );
-      right.textContent = totalMs > 0 ? formatClearTimeMs(totalMs) : L('未完赛', 'Incomplete');
+    const score = this.localScore(this.progress);
+    if (this.activeTab === 'all') {
+      left.textContent = L('我的十关最佳总用时', 'My 10-stage total');
+      right.textContent = score ? formatBoardScore('all', score) : L('尚未集齐十关纪录', 'All 10 times needed');
     } else {
-      const lvMs = this.progress?.levelBestTimesMs?.[this.activeLevel] ?? 0;
-      left.textContent = L(`我的第 ${this.activeLevel} 关最快`, `My Stage ${this.activeLevel} Best`);
-      right.textContent = lvMs > 0 ? formatClearTimeMs(lvMs) : L('未通关', 'Not cleared');
+      left.textContent = this.activeTab === 'endless' ? L('我的无限单局最高', 'My endless best')
+        : L(`我的第 ${this.activeLevel} 关最快`, `My stage ${this.activeLevel} best time`);
+      right.textContent = score ? formatBoardScore(this.activeTab, score) : L('暂无纪录', 'No record');
     }
     this.selfBar.append(left, right);
   }

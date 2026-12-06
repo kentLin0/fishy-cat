@@ -42,6 +42,22 @@ const WARMUP_SECONDS = 2.5;
 
 const round2 = (v: number): number => Math.round(v * 100) / 100;
 
+/** 高刷才复用太阳阴影，按整数帧分频避免 75/90 Hz 出现忽长忽短的阴影节拍。 */
+export class ShadowRefreshClock {
+  private remaining = 0;
+
+  reset(): void { this.remaining = 0; }
+
+  due(frameMs: number): boolean {
+    // 120/144 Hz 每两帧、240 Hz 每四帧刷新。普通刷新率和迟到帧立即跟随，不降阴影分辨率。
+    const divisor = frameMs > 0 && frameMs < 4.7 ? 4 : frameMs > 0 && frameMs < 9.5 ? 2 : 1;
+    this.remaining = Math.min(this.remaining, divisor - 1);
+    if (this.remaining > 0) { this.remaining--; return false; }
+    this.remaining = divisor - 1;
+    return true;
+  }
+}
+
 export class RenderQuality {
   private adaptiveScale = 1;
   private avgFrameMs = 16.7;
