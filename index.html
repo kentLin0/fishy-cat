@@ -5,210 +5,285 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <title>哈基米偷鱼吃 - Fishy Cat</title>
   <style>
-    html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#f3efde}
+    html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#f8edd4}
     #app-loading{
       position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;
-      align-items:center;justify-content:center;padding:24px;box-sizing:border-box;
+      align-items:center;justify-content:center;padding:20px;box-sizing:border-box;
+      background:#f8edd4 url('./src/assets/ui/loading/loading-bg.webp') center center/cover no-repeat;
+      font-family:'Fredoka','ZCOOL KuaiLe',system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;
+      color:#5b3818;user-select:none;-webkit-user-select:none;
+      transition:opacity .38s ease,transform .38s cubic-bezier(.22,1,.36,1);
+    }
+    #app-loading::before{
+      content:'';position:absolute;inset:0;pointer-events:none;z-index:0;
       background:
-        radial-gradient(circle at 22% 20%,rgba(255,253,246,.85) 0,rgba(255,253,246,0) 42%),
-        radial-gradient(circle at 80% 78%,rgba(236,216,178,.42) 0,rgba(236,216,178,0) 46%),
-        radial-gradient(circle at 50% 42%,#fbf7e8 0%,#f3efde 62%,#e8dfc6 100%);
-      font-family:system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;
-      color:#3a342c;user-select:none;-webkit-user-select:none;
-      transition:opacity .36s ease,transform .36s cubic-bezier(.22,1,.36,1);
+        radial-gradient(ellipse 68% 58% at 50% 48%,rgba(255,250,235,.72) 0%,rgba(255,248,228,.34) 56%,rgba(246,232,198,.16) 100%);
     }
     #app-loading.is-leaving{opacity:0;transform:scale(1.03);pointer-events:none}
-    .ld-cloud{position:absolute;pointer-events:none;opacity:.55;fill:#fffdf6}
-    .ld-cloud-a{top:9%;left:8%;width:clamp(76px,16vw,148px);animation:ld-drift 6.5s ease-in-out infinite alternate}
-    .ld-cloud-b{top:14%;right:10%;width:clamp(64px,13vw,122px);animation:ld-drift 7.5s ease-in-out -2.2s infinite alternate}
     .ld-card{
-      position:relative;z-index:2;width:min(520px,88vw);display:flex;flex-direction:column;
+      position:relative;z-index:2;width:min(620px,90vw);display:flex;flex-direction:column;
       align-items:center;text-align:center;
     }
-    .ld-brand{position:relative;margin-bottom:28px}
-    .ld-brand-svg{width:min(410px,82vw);height:auto;display:block;filter:drop-shadow(0 8px 16px rgba(96,74,44,.14))}
+    .ld-brand{position:relative;margin-bottom:clamp(10px,2.4vh,22px)}
+    .ld-brand-svg{
+      width:min(440px,82vw);height:auto;display:block;
+      filter:drop-shadow(0 8px 16px rgba(96,58,20,.22));
+      animation:ld-logo-bob 3s ease-in-out infinite alternate;
+    }
     .ld-sub{
-      display:inline-flex;align-items:center;gap:6px;margin-top:4px;
-      padding:5px 16px;border-radius:999px;background:rgba(107,142,70,.14);
-      border:1px solid rgba(107,142,70,.24);color:#506e31;
-      font-size:13px;font-weight:900;letter-spacing:2.4px;
+      display:inline-flex;align-items:center;gap:6px;margin-top:2px;
+      padding:5px 18px;border-radius:999px;
+      background:linear-gradient(180deg,#fffaf0,#f7e5be);
+      border:2.5px solid #d59643;
+      box-shadow:0 3px 0 #a66531,0 6px 14px rgba(84,48,14,.18);
+      color:#2d6a58;font-size:13px;font-weight:900;letter-spacing:2.4px;
+    }
+    .ld-board{
+      position:relative;width:100%;box-sizing:border-box;
+      padding:14px 22px 16px;border-radius:28px;
+      background:linear-gradient(180deg,rgba(255,251,240,.96),rgba(249,234,200,.95));
+      border:4px solid #d59643;
+      box-shadow:
+        inset 0 0 0 3px #ffe8bc,
+        inset 0 0 0 5px #e8c287,
+        0 6px 0 #a66531,
+        0 14px 28px rgba(82,48,16,.24);
     }
     .ld-track-wrap{
-      position:relative;width:100%;padding-top:54px;margin-bottom:14px;
+      position:relative;width:100%;padding-top:clamp(74px,13vh,96px);margin-bottom:12px;
+      box-sizing:border-box;
     }
-    .ld-track{
-      position:relative;width:100%;height:24px;border-radius:999px;
-      background:#ebe2cb;border:2.5px solid #d5c5a3;
-      box-shadow:inset 0 3px 6px rgba(104,84,54,.14),0 6px 14px rgba(104,84,54,.1);
-      overflow:hidden;
+    /* 进度条主体给右侧终点小鱼留出靠后空间，避免 85%~98% 时提前撞到鱼 */
+    .ld-track-rail{
+      position:relative;width:calc(100% - 56px);height:26px;border-radius:999px;
+      background:linear-gradient(180deg,#e4d3b0,#efe2c4);
+      border:3px solid #c98e40;
+      box-shadow:inset 0 3px 7px rgba(98,62,20,.24),0 2px 0 rgba(255,252,242,.85);
+      overflow:hidden;box-sizing:border-box;
     }
     .ld-fill{
       position:relative;height:100%;width:0%;border-radius:999px;
-      background:linear-gradient(90deg,#f0a54b 0%,#f5ba57 70%,#ffd479 100%);
-      transition:width .1s linear,background .2s ease;
+      background:linear-gradient(90deg,#ea8a30 0%,#f7b643 58%,#ffd978 100%);
+      box-shadow:inset 0 -3px 0 rgba(182,92,18,.28);
+      transition:background .22s ease,box-shadow .22s ease;
+    }
+    .ld-fill::before{
+      content:'';position:absolute;inset:0;opacity:.22;
+      background:repeating-linear-gradient(-45deg,rgba(255,255,255,.7) 0 10px,transparent 10px 20px);
+      background-size:28px 28px;
+      animation:ld-stripes .7s linear infinite;
+      animation-play-state:paused;
+    }
+    #app-loading.is-moving .ld-fill::before{
+      animation-play-state:running;
     }
     .ld-fill::after{
-      content:'';position:absolute;inset:2px 6px auto 6px;height:5px;border-radius:999px;
-      background:rgba(255,253,246,.45);
-    }
-    .ld-paws{
-      position:absolute;inset:0;pointer-events:none;
-      background-image:radial-gradient(circle,rgba(146,96,42,.24) 2.2px,transparent 2.6px);
-      background-size:24px 24px;background-position:8px 50%;
+      content:'';position:absolute;left:6px;right:6px;top:3px;height:5px;border-radius:999px;
+      background:rgba(255,254,246,.56);
     }
     #app-loading.is-bolt .ld-fill{
-      background:linear-gradient(90deg,#7ad8f5 0%,#c7f3ff 65%,#ffffff 100%);
-      box-shadow:0 0 14px rgba(126,222,255,.75);
+      background:linear-gradient(90deg,#f09835 0%,#ffc954 62%,#fff1a6 100%);
+      box-shadow:0 0 14px rgba(255,204,88,.72),inset 0 -3px 0 rgba(182,92,18,.22);
+    }
+    #app-loading.is-caught .ld-fill{
+      background:linear-gradient(90deg,#4ea87f 0%,#78cca0 65%,#b4f0ca 100%);
+      box-shadow:0 0 16px rgba(92,196,144,.65);
+    }
+    .ld-runner-lane{
+      position:absolute;left:0;right:56px;top:0;bottom:24px;pointer-events:none;
     }
     .ld-cat{
-      position:absolute;top:0;left:0%;width:68px;height:54px;
-      transform:translateX(-58%);transition:left .1s linear;
-      pointer-events:none;filter:drop-shadow(0 4px 6px rgba(92,70,42,.2));
+      position:absolute;bottom:-5px;left:0%;
+      width:clamp(92px,15.8vw,116px);aspect-ratio:340 / 270;height:auto;
+      transform:translateX(-54%);
+      transition:transform .24s cubic-bezier(.22,1.55,.36,1);
+      pointer-events:none;
     }
-    .ld-cat-body{transform-origin:30px 26px;animation:ld-run .34s ease-in-out infinite alternate}
-    .ld-cat-leg-a{transform-origin:22px 32px;animation:ld-leg .28s ease-in-out infinite alternate}
-    .ld-cat-leg-b{transform-origin:37px 32px;animation:ld-leg .28s ease-in-out -.14s infinite alternate}
-    .ld-cat-tail{transform-origin:14px 24px;animation:ld-tail .38s ease-in-out infinite alternate}
-    .ld-sparks{opacity:0;transition:opacity .18s ease}
-    #app-loading.is-bolt .ld-cat-fur{fill:#fafdff}
-    #app-loading.is-bolt .ld-cat-stripe{fill:#cceeff}
-    #app-loading.is-bolt .ld-sparks{opacity:1;animation:ld-spark .24s steps(2) infinite}
-    .ld-fish{
-      position:absolute;top:12px;right:-6px;width:52px;height:40px;
-      pointer-events:none;transform-origin:center;
-      animation:ld-fish-bob .72s ease-in-out infinite alternate;
-      transition:transform .22s cubic-bezier(.22,1.5,.36,1),opacity .22s ease;
+    .ld-cat-img{
+      position:absolute;inset:0;width:100%;height:100%;
+      object-fit:contain;object-position:center bottom;
+      filter:drop-shadow(0 6px 8px rgba(84,48,14,.28));
+      pointer-events:none;
     }
-    .ld-horizon{
-      position:absolute;left:0;right:0;bottom:0;width:100%;height:clamp(68px,14vh,124px);
-      pointer-events:none;z-index:1;
+    /* 单张 4 帧横排精灵图视口：与进度条位移严格联动，进度停即停帧，绝不原地空跑 */
+    .ld-cat-run-viewport{
+      position:absolute;inset:0;overflow:hidden;
+      opacity:1;
+      filter:drop-shadow(0 6px 8px rgba(84,48,14,.28));
+      pointer-events:none;
     }
-    #app-loading.is-caught .ld-fish{opacity:0;transform:translate(-18px,-10px) scale(.4)}
-    #app-loading.is-caught .ld-cat{transform:translateX(-68%) scale(1.1)}
+    .ld-cat-run-sheet{
+      position:absolute;left:0;top:0;width:400%;height:100%;max-width:none;
+      display:block;object-fit:fill;
+      transform:translate3d(0%,0,0);
+      will-change:transform;
+      pointer-events:none;
+      user-select:none;
+    }
+    .ld-cat-chomp{
+      opacity:0;transform:scale(.82);
+      transition:opacity .12s ease,transform .28s cubic-bezier(.22,1.65,.36,1);
+    }
+    .ld-sparks{
+      position:absolute;right:-14px;top:-8px;width:44px;height:44px;
+      opacity:0;transform:scale(.4) rotate(-18deg);pointer-events:none;
+      transition:opacity .16s ease,transform .32s cubic-bezier(.22,1.6,.36,1);
+    }
+    /* 目标小鱼放在进度条 100% 终点略微靠后的托盘位 */
+    .ld-fish-dock{
+      position:absolute;right:-4px;bottom:-2px;
+      width:clamp(54px,9vw,66px);height:clamp(46px,7.8vw,56px);
+      display:flex;align-items:center;justify-content:center;
+      pointer-events:none;
+    }
+    .ld-fish-img{
+      width:100%;height:100%;object-fit:contain;
+      filter:drop-shadow(0 6px 8px rgba(42,84,96,.28));
+      animation:ld-fish-bob .76s ease-in-out infinite alternate;
+      transition:transform .2s cubic-bezier(.22,1.4,.36,1),opacity .16s ease;
+    }
+    /* 100% 瞬间：小猫扑到终点位置、目标鱼被叼进嘴里、小猫切换成叼鱼欢喜造型并冒星光 */
+    #app-loading.is-caught .ld-fish-img{
+      opacity:0;transform:translate(-26px,-10px) scale(.35) rotate(-18deg);
+      animation:none;
+    }
+    #app-loading.is-caught .ld-cat{
+      left:calc(100% + 14px) !important;
+      transform:translateX(-50%) translateY(-4px) scale(1.1);
+      transition:left .18s cubic-bezier(.22,1.3,.36,1),transform .26s cubic-bezier(.22,1.55,.36,1);
+    }
+    #app-loading.is-caught .ld-cat-run-viewport{
+      opacity:0;
+    }
+    #app-loading.is-caught .ld-cat-chomp{
+      opacity:1;transform:scale(1);
+      animation:ld-chomp-hop .42s cubic-bezier(.22,1.6,.36,1) both;
+    }
+    #app-loading.is-caught .ld-sparks{
+      opacity:1;transform:scale(1.08) rotate(0deg);
+      animation:ld-spark-twinkle 1.1s ease-in-out .35s infinite alternate;
+    }
     .ld-meta{
       width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;
-      font-size:14px;font-weight:700;color:#786f62;padding:0 4px;box-sizing:border-box;
+      font-size:15px;font-weight:800;color:#7a5328;padding:0 4px;box-sizing:border-box;
     }
     .ld-tip{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .ld-pct{flex:none;font-variant-numeric:tabular-nums;font-weight:900;color:#557536}
+    .ld-pct{
+      flex:none;padding:3px 12px;border-radius:999px;
+      background:linear-gradient(180deg,#e4f4e8,#c4e5cf);
+      border:1.5px solid #6eb28e;color:#23614d;
+      font-variant-numeric:tabular-nums;font-weight:900;font-size:15px;
+    }
     .ld-err{
-      display:none;margin-top:18px;padding:12px 16px;border-radius:16px;
-      background:rgba(217,90,72,.12);border:1.5px solid rgba(217,90,72,.28);
-      color:#a83c2e;font-size:13px;font-weight:700;line-height:1.45;
+      display:none;margin-top:14px;padding:12px 16px;border-radius:18px;
+      background:rgba(217,90,72,.14);border:2px solid rgba(217,90,72,.34);
+      color:#a83c2e;font-size:14px;font-weight:800;line-height:1.45;
     }
     #app-loading.is-failed .ld-err{display:block}
     .ld-retry{
-      margin-top:10px;padding:8px 22px;border:none;border-radius:999px;
-      background:#6b8e46;color:#fffdf8;font-size:14px;font-weight:800;cursor:pointer;
+      margin-top:10px;padding:8px 24px;border:2.5px solid #8dcdb8;border-radius:999px;
+      background:linear-gradient(180deg,#7bc2a4,#3d9179);box-shadow:0 3px 0 #296b59;
+      color:#fffdf6;font-size:14px;font-weight:900;cursor:pointer;
     }
-    @keyframes ld-drift{from{transform:translateX(-6px)}to{transform:translateX(8px)}}
-    @keyframes ld-run{from{transform:translateY(1px) rotate(-2deg)}to{transform:translateY(-3px) rotate(3deg)}}
-    @keyframes ld-leg{from{transform:rotate(-22deg)}to{transform:rotate(24deg)}}
-    @keyframes ld-tail{from{transform:rotate(-14deg)}to{transform:rotate(18deg)}}
-    @keyframes ld-fish-bob{from{transform:translateY(2px) rotate(-6deg)}to{transform:translateY(-4px) rotate(7deg)}}
-    @keyframes ld-spark{from{opacity:.55;transform:scale(.94)}to{opacity:1;transform:scale(1.06)}}
+    @keyframes ld-logo-bob{from{transform:translateY(0)}to{transform:translateY(-5px)}}
+    @keyframes ld-stripes{from{background-position:0 0}to{background-position:28px 0}}
+    @keyframes ld-spark-twinkle{
+      from{transform:scale(1) rotate(-4deg);opacity:.92}
+      to{transform:scale(1.14) rotate(6deg);opacity:1}
+    }
+    @keyframes ld-fish-bob{
+      from{transform:translateY(2px) rotate(-7deg)}
+      to{transform:translateY(-6px) rotate(6deg)}
+    }
+    @keyframes ld-chomp-hop{
+      0%{transform:scale(.84) translateY(8px)}
+      55%{transform:scale(1.12) translateY(-8px)}
+      100%{transform:scale(1) translateY(0)}
+    }
+    @media (max-height:480px){
+      #app-loading{padding:10px 18px}
+      .ld-brand{margin-bottom:6px}
+      .ld-brand-svg{width:min(330px,52vw)}
+      .ld-sub{padding:3px 14px;font-size:11px}
+      .ld-board{padding:10px 18px 12px;border-radius:22px}
+      .ld-track-wrap{padding-top:68px;margin-bottom:8px}
+      .ld-cat{width:88px;height:auto}
+      .ld-fish-dock{width:50px;height:42px}
+      .ld-track-rail{width:calc(100% - 48px);height:22px}
+      .ld-runner-lane{right:48px}
+      .ld-meta{font-size:13px}
+      .ld-pct{font-size:13px;padding:2px 10px}
+    }
     @media (prefers-reduced-motion:reduce){
-      .ld-cloud,.ld-cat-body,.ld-cat-leg-a,.ld-cat-leg-b,.ld-cat-tail,.ld-fish,.ld-sparks{animation:none!important}
+      .ld-brand-svg,.ld-fill::before,.ld-fish-img,.ld-cat-chomp,.ld-sparks{animation:none!important}
     }
   </style>
 </head>
 <body>
   <div id="app-loading" role="status" aria-live="polite" aria-label="哈基米偷鱼吃正在加载">
-    <svg class="ld-cloud ld-cloud-a" viewBox="0 0 120 56" aria-hidden="true">
-      <path d="M26 48h68a18 18 0 0 0 2-36 24 24 0 0 0-46-5A17 17 0 0 0 26 48z"/>
-    </svg>
-    <svg class="ld-cloud ld-cloud-b" viewBox="0 0 120 56" aria-hidden="true">
-      <path d="M26 48h68a18 18 0 0 0 2-36 24 24 0 0 0-46-5A17 17 0 0 0 26 48z"/>
-    </svg>
     <div class="ld-card">
       <div class="ld-brand">
-        <svg class="ld-brand-svg" viewBox="0 0 420 112" aria-label="哈基米偷鱼吃">
+        <svg class="ld-brand-svg" viewBox="0 0 460 124" aria-label="哈基米偷鱼吃">
           <defs>
             <linearGradient id="ldTitleGrad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="#f6a74b"/>
-              <stop offset="100%" stop-color="#d8732a"/>
+              <stop offset="0%" stop-color="#ffc964"/>
+              <stop offset="52%" stop-color="#f29234"/>
+              <stop offset="100%" stop-color="#cd5f18"/>
             </linearGradient>
           </defs>
-          <path d="M51 31 L42 9 L66 22 Z" fill="#eb9a4a" stroke="#5b3b24" stroke-width="4.5" stroke-linejoin="round"/>
-          <path d="M50 26 L46 15 L60 22 Z" fill="#f3a8ad"/>
-          <path d="M77 22 L95 9 L91 31 Z" fill="#eb9a4a" stroke="#5b3b24" stroke-width="4.5" stroke-linejoin="round"/>
-          <path d="M80 23 L90 15 L88 26 Z" fill="#f3a8ad"/>
-          <text id="ld-title-stroke" x="210" y="76" text-anchor="middle" font-size="54" font-weight="900" letter-spacing="3"
-                fill="#fffdf6" stroke="#5b3b24" stroke-width="14" stroke-linejoin="round" paint-order="stroke"
-                font-family="system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif">哈基米偷鱼吃</text>
-          <text id="ld-title-fill" x="210" y="76" text-anchor="middle" font-size="54" font-weight="900" letter-spacing="3"
-                fill="url(#ldTitleGrad)" stroke="#fffdf6" stroke-width="4" stroke-linejoin="round" paint-order="stroke"
-                font-family="system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif">哈基米偷鱼吃</text>
+          <path d="M56 38 L45 11 L74 27 Z" fill="#eb9a4a" stroke="#633818" stroke-width="5" stroke-linejoin="round"/>
+          <path d="M56 32 L51 19 L67 27 Z" fill="#f5acb2"/>
+          <path d="M86 27 L107 10 L102 38 Z" fill="#eb9a4a" stroke="#633818" stroke-width="5" stroke-linejoin="round"/>
+          <path d="M90 28 L101 18 L99 32 Z" fill="#f5acb2"/>
+          <text id="ld-title-shadow" x="230" y="88" text-anchor="middle" font-size="60" font-weight="900" letter-spacing="3.5"
+                fill="#633818" stroke="#633818" stroke-width="18" stroke-linejoin="round" paint-order="stroke"
+                font-family="'Fredoka','ZCOOL KuaiLe',system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif">哈基米偷鱼吃</text>
+          <text id="ld-title-stroke" x="230" y="85" text-anchor="middle" font-size="60" font-weight="900" letter-spacing="3.5"
+                fill="#fffdf6" stroke="#fffdf6" stroke-width="10" stroke-linejoin="round" paint-order="stroke"
+                font-family="'Fredoka','ZCOOL KuaiLe',system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif">哈基米偷鱼吃</text>
+          <text id="ld-title-fill" x="230" y="85" text-anchor="middle" font-size="60" font-weight="900" letter-spacing="3.5"
+                fill="url(#ldTitleGrad)"
+                font-family="'Fredoka','ZCOOL KuaiLe',system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif">哈基米偷鱼吃</text>
         </svg>
         <div class="ld-sub" id="ld-sub">FISHY CAT</div>
       </div>
 
-      <div class="ld-track-wrap">
-        <div class="ld-cat" id="ld-cat" aria-hidden="true">
-          <svg viewBox="0 0 64 48">
-            <g class="ld-sparks" stroke="#6dd5fa" stroke-width="2.6" stroke-linecap="round" fill="none">
-              <path d="M8 10 L3 15 L9 17 L4 23"/>
-              <path d="M18 4 L14 9 L19 10"/>
-              <path d="M54 8 L59 12 L55 15"/>
-            </g>
-            <g class="ld-cat-body">
-              <path class="ld-cat-tail ld-cat-fur" d="M14 25 C5 22 4 12 10 9" fill="none" stroke="#eb9a4a" stroke-width="5.5" stroke-linecap="round"/>
-              <path class="ld-cat-tail" d="M8 12 C8 10 9 9 10 9" fill="none" stroke="#fbf6e8" stroke-width="4.2" stroke-linecap="round"/>
-              <rect class="ld-cat-leg-a" x="18" y="30" width="6.5" height="11" rx="3.2" fill="#d98137"/>
-              <rect class="ld-cat-leg-b" x="34" y="30" width="6.5" height="11" rx="3.2" fill="#d98137"/>
-              <ellipse class="ld-cat-fur" cx="29" cy="26" rx="16" ry="11" fill="#eb9a4a" stroke="#5b3b24" stroke-width="2.2"/>
-              <path class="ld-cat-stripe" d="M23 16 Q25 22 23 26 M29 15 Q31 22 29 27" stroke="#c47032" stroke-width="2.6" stroke-linecap="round" fill="none"/>
-              <circle class="ld-cat-fur" cx="44" cy="21" r="10.5" fill="#eb9a4a" stroke="#5b3b24" stroke-width="2.2"/>
-              <path class="ld-cat-fur" d="M37 14 L35 6 L43 11 Z" fill="#eb9a4a" stroke="#5b3b24" stroke-width="2" stroke-linejoin="round"/>
-              <path class="ld-cat-fur" d="M46 11 L52 6 L52 15 Z" fill="#eb9a4a" stroke="#5b3b24" stroke-width="2" stroke-linejoin="round"/>
-              <circle cx="47.5" cy="20" r="2" fill="#3a302a"/>
-              <circle cx="48.2" cy="19.2" r=".7" fill="#fff"/>
-              <ellipse cx="49" cy="23.5" rx="2.2" ry="1.4" fill="#f4a8a4"/>
-              <circle cx="53.5" cy="22.2" r="1.4" fill="#f0a3a8"/>
-            </g>
-          </svg>
+      <div class="ld-board">
+        <div class="ld-track-wrap">
+          <div class="ld-runner-lane">
+            <div class="ld-cat" id="ld-cat" aria-hidden="true">
+              <div class="ld-cat-run-viewport" id="ld-cat-run">
+                <img class="ld-cat-run-sheet" id="ld-cat-run-sheet" src="./src/assets/ui/loading/loading-cat-run.webp" alt="" draggable="false" />
+              </div>
+              <img class="ld-cat-img ld-cat-chomp" src="./src/assets/ui/loading/loading-cat-chomp.webp" alt="" draggable="false" />
+              <svg class="ld-sparks" viewBox="0 0 48 48" aria-hidden="true">
+                <path d="M24 4 L27 14 L37 17 L27 20 L24 30 L21 20 L11 17 L21 14 Z" fill="#ffda55" stroke="#9e5b10" stroke-width="1.8" stroke-linejoin="round"/>
+                <path d="M39 27 L41 32 L46 34 L41 36 L39 41 L37 36 L32 34 L37 32 Z" fill="#fff2a8" stroke="#9e5b10" stroke-width="1.4" stroke-linejoin="round"/>
+                <circle cx="10" cy="34" r="3" fill="#ffcf4a"/>
+              </svg>
+            </div>
+          </div>
+
+          <div class="ld-fish-dock" id="ld-fish" aria-hidden="true">
+            <img class="ld-fish-img" src="./src/assets/ui/hud/icons/fish.png" alt="" draggable="false" />
+          </div>
+
+          <div class="ld-track-rail">
+            <div class="ld-fill" id="ld-fill"></div>
+          </div>
         </div>
 
-        <div class="ld-fish" id="ld-fish" aria-hidden="true">
-          <svg viewBox="0 0 48 36">
-            <path d="M35 18 L45 9 L43 18 L45 27 Z" fill="#e58c2e" stroke="#5b3b24" stroke-width="2" stroke-linejoin="round"/>
-            <ellipse cx="22" cy="18" rx="15" ry="10.5" fill="#f5b349" stroke="#5b3b24" stroke-width="2.2"/>
-            <path d="M16 11 Q21 15 16 19 M22 10 Q27 15 22 20" stroke="#fff3cf" stroke-width="2" stroke-linecap="round" fill="none"/>
-            <circle cx="13.5" cy="16" r="2.2" fill="#3a302a"/>
-            <circle cx="12.8" cy="15.2" r=".8" fill="#fff"/>
-          </svg>
+        <div class="ld-meta">
+          <span class="ld-tip" id="ld-tip">正在摆好鱼摊和水果摊…</span>
+          <span class="ld-pct" id="ld-pct">0%</span>
         </div>
 
-        <div class="ld-track">
-          <div class="ld-paws"></div>
-          <div class="ld-fill" id="ld-fill"></div>
+        <div class="ld-err" id="ld-err">
+          <div id="ld-err-msg">画面加载受阻，请点击重试</div>
+          <button type="button" class="ld-retry" id="ld-retry">重新加载</button>
         </div>
-      </div>
-
-      <div class="ld-meta">
-        <span class="ld-tip" id="ld-tip">正在摆好鱼摊和水果摊…</span>
-        <span class="ld-pct" id="ld-pct">0%</span>
-      </div>
-
-      <div class="ld-err" id="ld-err">
-        <div id="ld-err-msg">画面加载受阻，请点击重试</div>
-        <button type="button" class="ld-retry" id="ld-retry">重新加载</button>
       </div>
     </div>
-    <svg class="ld-horizon" viewBox="0 0 1200 140" preserveAspectRatio="none" aria-hidden="true">
-      <path d="M0 105 Q220 56 460 92 T920 84 T1200 96 L1200 140 L0 140 Z" fill="rgba(167,196,118,.26)"/>
-      <path d="M0 118 Q300 78 620 106 T1200 100 L1200 140 L0 140 Z" fill="rgba(138,175,92,.24)"/>
-      <g opacity=".32">
-        <rect x="112" y="64" width="66" height="44" rx="4" fill="#e9dfc7"/>
-        <polygon points="104,68 145,42 186,68" fill="#d97b58"/>
-        <circle cx="212" cy="76" r="19" fill="#ebb0b6"/>
-        <rect x="209" y="88" width="6" height="20" fill="#a97b50"/>
-        <rect x="980" y="60" width="74" height="46" rx="4" fill="#e9dfc7"/>
-        <polygon points="972,64 1017,36 1062,64" fill="#d97b58"/>
-        <circle cx="944" cy="74" r="20" fill="#8bc15d"/>
-        <rect x="941" y="88" width="6" height="20" fill="#a97b50"/>
-      </g>
-    </svg>
   </div>
 
   <div id="game"></div>
@@ -254,7 +329,7 @@
       var tips = isEn ? [
         'Setting up the fish & fruit stalls…',
         'Polishing the white security bars…',
-        'The orange cat is stretching those paws…',
+        'Yuzu is stretching those paws…',
         'Eyeing the fishmonger\'s bucket…'
       ] : [
         '正在摆好鱼摊和水果摊…',
@@ -265,31 +340,37 @@
       var el = document.getElementById('app-loading');
       var fill = document.getElementById('ld-fill');
       var cat = document.getElementById('ld-cat');
+      var runSheet = document.getElementById('ld-cat-run-sheet');
       var tipEl = document.getElementById('ld-tip');
       var pctEl = document.getElementById('ld-pct');
       var errMsg = document.getElementById('ld-err-msg');
       var retryBtn = document.getElementById('ld-retry');
       if (isEn) {
         if (el) el.setAttribute('aria-label', 'Loading Fishy Cat');
+        var tShadow = document.getElementById('ld-title-shadow');
         var tStroke = document.getElementById('ld-title-stroke');
         var tFill = document.getElementById('ld-title-fill');
         var subEl = document.getElementById('ld-sub');
-        if (tStroke) {
-          tStroke.textContent = 'FISHY CAT';
-          tStroke.setAttribute('font-size', '54');
-          tStroke.setAttribute('letter-spacing', '2.5');
-        }
-        if (tFill) {
-          tFill.textContent = 'FISHY CAT';
-          tFill.setAttribute('font-size', '54');
-          tFill.setAttribute('letter-spacing', '2.5');
-        }
+        [tShadow, tStroke, tFill].forEach(function (node) {
+          if (!node) return;
+          node.textContent = 'FISHY CAT';
+          node.setAttribute('font-size', '58');
+          node.setAttribute('letter-spacing', '2.5');
+        });
         if (subEl) subEl.textContent = 'ALLEY FISH HEIST';
         if (errMsg) errMsg.textContent = 'Loading interrupted — tap to retry';
         if (retryBtn) retryBtn.textContent = 'Reload';
       }
       var previewMode = params.get('previewLoading') === '1';
+      var previewCaught = params.get('previewLoading') === 'caught';
       var progress = 4;
+      var visualProgress = 4;
+      var runFrame = 0;
+      var strideAccum = 0;
+      var STEP_PER_FRAME = 3.2;
+      var CAUGHT_HOLD_MS = 2000;
+      var animRaf = 0;
+      var lastAnimTs = 0;
       var stage = 'boot';
       var finished = false;
       var failed = false;
@@ -298,30 +379,126 @@
       if (tipEl) tipEl.textContent = tips[tipIdx];
       if (retryBtn) retryBtn.addEventListener('click', function () { location.reload(); });
 
-      function render(p, nextTip) {
+      function applyRunFrame(frameIdx) {
+        runFrame = ((frameIdx % 4) + 4) % 4;
+        if (runSheet) runSheet.style.transform = 'translate3d(' + (-runFrame * 25) + '%,0,0)';
+        if (el) el.dataset.runFrame = String(runFrame);
+      }
+
+      function applyVisual(vp, moving) {
+        if (fill) fill.style.width = vp.toFixed(2) + '%';
+        if (cat) cat.style.left = Math.min(96, Math.max(5, vp)).toFixed(2) + '%';
+        var rounded = Math.round(vp);
+        if (pctEl) pctEl.textContent = rounded + '%';
+        if (el) {
+          el.classList.toggle('is-bolt', rounded >= 82 && rounded < 100);
+          el.classList.toggle('is-moving', Boolean(moving));
+        }
+      }
+
+      function stopRunnerAnim() {
+        if (animRaf) {
+          cancelAnimationFrame(animRaf);
+          animRaf = 0;
+        }
+        lastAnimTs = 0;
+        if (el) el.classList.remove('is-moving');
+      }
+
+      function tickRunner(now) {
+        animRaf = 0;
+        if (failed || !visible) {
+          stopRunnerAnim();
+          return;
+        }
+        var dt = lastAnimTs ? Math.min(0.05, Math.max(0.004, (now - lastAnimTs) / 1000)) : 0.016;
+        lastAnimTs = now;
+        var diff = progress - visualProgress;
+        if (diff <= 0.05) {
+          visualProgress = progress;
+          applyVisual(visualProgress, false);
+          lastAnimTs = 0;
+          return;
+        }
+        // 平滑追赶目标进度；位移产生真实步态步频，一旦进度追平立即停止切帧
+        var step = Math.min(diff, Math.max(diff * Math.min(1, dt * 11), dt * 24));
+        visualProgress += step;
+        strideAccum += step;
+        if (strideAccum >= STEP_PER_FRAME) {
+          var adv = Math.floor(strideAccum / STEP_PER_FRAME);
+          strideAccum -= adv * STEP_PER_FRAME;
+          applyRunFrame(runFrame + adv);
+        }
+        applyVisual(visualProgress, true);
+        animRaf = requestAnimationFrame(tickRunner);
+      }
+
+      function render(p, nextTip, immediate) {
         if (nextTip && tipEl) tipEl.textContent = nextTip;
         var clamped = Math.max(progress, Math.min(100, Math.round(p)));
+        var changed = clamped > progress;
         progress = clamped;
-        if (fill) fill.style.width = clamped + '%';
-        if (cat) cat.style.left = Math.min(96, Math.max(4, clamped)) + '%';
-        if (pctEl) pctEl.textContent = clamped + '%';
-        if (el) el.classList.toggle('is-bolt', clamped >= 82);
+        if (immediate) {
+          stopRunnerAnim();
+          visualProgress = clamped;
+          applyVisual(visualProgress, false);
+          return;
+        }
+        if (changed && !animRaf) {
+          lastAnimTs = 0;
+          animRaf = requestAnimationFrame(tickRunner);
+        }
       }
-      render(6);
 
+      applyRunFrame(0);
+      if (previewCaught) {
+        progress = 100;
+        render(100, isEn ? 'Got the fish! Time to run!' : '叼到鲜鱼啦，出发！', true);
+        if (el) el.classList.add('is-caught');
+      } else {
+        applyVisual(visualProgress, false);
+        render(6);
+      }
+
+      var previewPauseTicks = 0;
+      var previewHoldPause = 0;
       var trickle = setInterval(function () {
-        if (finished || failed) { clearInterval(trickle); return; }
+        if (finished || failed || previewCaught) { clearInterval(trickle); return; }
         if (previewMode) {
-          var next = progress >= 96 ? 12 : progress + 4;
-          progress = next - 1;
+          if (previewPauseTicks > 0) {
+            previewPauseTicks--;
+            if (previewPauseTicks === 0) {
+              if (el) el.classList.remove('is-caught');
+              progress = 4;
+              visualProgress = 4;
+              strideAccum = 0;
+              applyRunFrame(0);
+              applyVisual(4, false);
+              render(8, tips[0]);
+            }
+            return;
+          }
+          // 预览模式在 36% 和 72% 短暂停顿约 1 秒，便于直观验收「进度停则猫动画帧立刻停」
+          if (previewHoldPause > 0) {
+            previewHoldPause--;
+            return;
+          }
+          var next = progress + 4;
+          if (next >= 100) {
+            render(100, isEn ? 'Got the fish! Time to run!' : '叼到鲜鱼啦，出发！', true);
+            if (el) el.classList.add('is-caught');
+            previewPauseTicks = Math.ceil(CAUGHT_HOLD_MS / 110);
+            return;
+          }
           render(next, tips[Math.floor((next / 25) % tips.length)]);
+          if (next === 36 || next === 72) previewHoldPause = 9;
           return;
         }
         if (progress < 30) render(progress + 3);
       }, 110);
 
       var tipTimer = setInterval(function () {
-        if (finished || failed) { clearInterval(tipTimer); return; }
+        if (finished || failed || previewCaught) { clearInterval(tipTimer); return; }
         if (stage === 'loading-assets' || stage === 'assets-ready') return;
         tipIdx = (tipIdx + 1) % tips.length;
         if (tipEl) tipEl.textContent = tips[tipIdx];
@@ -329,17 +506,17 @@
 
       window.__APP_LOADING__ = {
         set: function (p, nextStage, nextTip) {
-          if (finished || failed || previewMode) return;
+          if (finished || failed || previewMode || previewCaught) return;
           if (nextStage) stage = nextStage;
           render(p, nextTip);
         },
         done: function () {
-          if (finished || failed || previewMode) return;
+          if (finished || failed || previewMode || previewCaught) return;
           finished = true;
           stage = 'ready';
           clearInterval(trickle);
           clearInterval(tipTimer);
-          render(100, isEn ? 'Time to snatch some fish!' : '出发偷鱼啦！');
+          render(100, isEn ? 'Got the fish! Time to run!' : '叼到鲜鱼啦，出发！', true);
           if (!el) { visible = false; return; }
           el.classList.add('is-caught');
           setTimeout(function () {
@@ -347,8 +524,8 @@
             setTimeout(function () {
               visible = false;
               el.remove();
-            }, 360);
-          }, 180);
+            }, 380);
+          }, CAUGHT_HOLD_MS);
         },
         fail: function (msg) {
           if (finished) return;
@@ -356,16 +533,26 @@
           stage = 'failed';
           clearInterval(trickle);
           clearInterval(tipTimer);
+          stopRunnerAnim();
           if (errMsg && msg) errMsg.textContent = msg;
           if (el) el.classList.add('is-failed');
         },
         state: function () {
-          return { visible: visible, progress: progress, stage: stage, failed: failed };
+          return {
+            visible: visible,
+            progress: progress,
+            visualProgress: Math.round(visualProgress),
+            runFrame: runFrame,
+            moving: Boolean(el && el.classList.contains('is-moving')),
+            caught: Boolean(el && el.classList.contains('is-caught')),
+            stage: stage,
+            failed: failed
+          };
         }
       };
 
       window.addEventListener('error', function (ev) {
-        if (!finished && !previewMode) {
+        if (!finished && !previewMode && !previewCaught) {
           var prefix = isEn ? 'Script error: ' : '加载脚本异常：';
           var fallback = isEn ? 'Please reload' : '请刷新重试';
           window.__APP_LOADING__.fail(prefix + (ev.message || fallback));

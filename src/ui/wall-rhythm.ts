@@ -1,6 +1,6 @@
 import { getUiStage } from '../display/ui-stage';
 import { L } from '../i18n';
-import { WALL_WINDOW, type WallKey, type WallNote } from '../sfx';
+import { WALL_CUE_END, WALL_CUE_GO_AT, WALL_WINDOW, type WallKey, type WallNote } from '../sfx';
 import { hudIconHtml } from './hud-art';
 import './wall-rhythm.css';
 
@@ -18,13 +18,11 @@ export class WallRhythmHud {
   private responseUntil = -1;
   private response = '';
 
-  constructor(mobile: boolean, private readonly tickSeconds: number, private readonly onDrop: (eventTime: number) => void, private readonly stage: boolean) {
+  constructor(mobile: boolean, private readonly tickSeconds: number, private readonly onDrop: (eventTime: number) => void) {
     this.root.className = `wall-rhythm${mobile ? ' wall-rhythm-mobile' : ''}`;
     this.root.dataset.qa = 'wall-rhythm';
     const key = mobile ? '↓' : '↓ / S';
-    const help = stage
-      ? L(`末拍 ${key} 存鱼，早按或漏按会晕`, `Bank on final ${key}. Early or late: stun`)
-      : L(`末拍 ${key} 下墙，早按或漏按会晕`, `Drop on final ${key}. Early or late: stun`);
+    const help = L(`末拍 ${key} 下墙存鱼，早按或漏按会晕`, `Bank and drop on final ${key}. Early or late: stun`);
     this.root.innerHTML = `<div class="wr-cue"></div><div class="wr-board"><div class="wr-head"><b>${hudIconHtml('bolt')} ${L('墙头节拍', 'WALL BEAT')}</b><span>${help}</span><strong></strong></div><div class="wr-rail"><i class="wr-line"></i></div></div>`;
     this.rail = this.root.querySelector('.wr-rail')!;
     this.cue = this.root.querySelector('.wr-cue')!;
@@ -42,7 +40,7 @@ export class WallRhythmHud {
       const cap = document.createElement(note.key === 'down' ? 'button' : 'b');
       if (cap instanceof HTMLButtonElement) {
         cap.type = 'button';
-        cap.setAttribute('aria-label', this.stage ? L('末拍存鱼并下墙', 'Bank fish and drop on the final beat') : L('末拍下墙', 'Drop on the final beat'));
+        cap.setAttribute('aria-label', L('末拍存鱼并下墙', 'Bank fish and drop on the final beat'));
         cap.addEventListener('pointerdown', event => {
           if (!event.isPrimary || event.button !== 0) return;
           event.preventDefault();
@@ -63,12 +61,10 @@ export class WallRhythmHud {
   }
 
   draw(notes: readonly WallNote[], cursor: number, time: number, combo: number): void {
-    // 固定英文口令（不随语言切换）：Ready（一拍）→ GO（第一箭前一拍）→ 命中提示；状态变化时弹一下。
-    const goAt = Math.max(0, notes[0].time - 2 * this.tickSeconds);
     let text: string; let state: string;
     if (time < this.responseUntil) { text = this.response; state = 'hit'; }
-    else if (time < goAt) { text = 'Ready'; state = 'ready'; }
-    else if (time < notes[0].time + WALL_WINDOW) { text = 'GO'; state = 'go'; }
+    else if (time < WALL_CUE_GO_AT) { text = 'Ready'; state = 'ready'; }
+    else if (time < WALL_CUE_END) { text = 'GO'; state = 'go'; }
     else { text = ''; state = ''; }
     if (this.cue.textContent !== text) {
       this.cue.textContent = text;

@@ -43,6 +43,8 @@ export class LeaderboardOverlay {
   private readonly titleEl: HTMLHeadingElement;
   private readonly closeBtn: HTMLButtonElement;
   private readonly tabsWrapEl: HTMLDivElement;
+  private readonly axisProbeA: HTMLSpanElement;
+  private readonly axisProbeB: HTMLSpanElement;
 
   private visible = false;
   private activeTab: LeaderboardTab = 'level';
@@ -50,6 +52,8 @@ export class LeaderboardOverlay {
   private requestSeq = 0;
   private unsubState: (() => void) | null = null;
   private progress: PlayerProgressState | null = null;
+  private scrollMomentumRaf = 0;
+  private activeDragPointerId: number | null = null;
 
   constructor(
     parent: HTMLElement,
@@ -65,6 +69,10 @@ export class LeaderboardOverlay {
       <div class="modal-card rank-card rank-wood-shell" data-role="rank-card">
         <div class="rank-wood-stage">
           <img class="rank-frame-bg" src="${RANK_UI_ART.frame}" alt="" draggable="false" />
+          <div class="rank-wide-awning" aria-hidden="true"></div>
+          <img class="rank-mobile-mascot" src="${RANK_UI_ART.mascot}" alt="" draggable="false" />
+          <span class="rank-axis-probe rank-axis-probe-a" data-role="rank-axis-a" aria-hidden="true"></span>
+          <span class="rank-axis-probe rank-axis-probe-b" data-role="rank-axis-b" aria-hidden="true"></span>
 
           <button type="button" class="lv-round-wood-btn rank-close-wood-btn" data-qa="rank-close" aria-label="关闭排行榜" title="关闭（Esc）">
             <img src="${RANK_UI_ART.btnCloseWood}" alt="" draggable="false" />
@@ -102,6 +110,9 @@ export class LeaderboardOverlay {
     this.listContainer = this.root.querySelector<HTMLDivElement>('[data-role="rank-body"]')!;
     this.selfBar = this.root.querySelector<HTMLDivElement>('[data-role="rank-self"]')!;
     this.subtitleEl = this.root.querySelector<HTMLParagraphElement>('[data-role="rank-sub"]')!;
+    this.axisProbeA = this.root.querySelector<HTMLSpanElement>('[data-role="rank-axis-a"]')!;
+    this.axisProbeB = this.root.querySelector<HTMLSpanElement>('[data-role="rank-axis-b"]')!;
+    this.installTouchScroll();
 
     const levelTabBtn = this.root.querySelector<HTMLButtonElement>('[data-tab="level"]')!;
     const allTabBtn = this.root.querySelector<HTMLButtonElement>('[data-tab="all"]')!;
@@ -218,10 +229,124 @@ export class LeaderboardOverlay {
     if (!this.visible) return;
     this.visible = false;
     this.requestSeq += 1;
+    this.stopScrollMomentum();
     this.root.classList.add('hidden');
     this.unsubState?.();
     this.unsubState = null;
     this.handlers.onVisibilityChange();
+  }
+
+  private stopScrollMomentum(): void {
+    if (this.scrollMomentumRaf) {
+      cancelAnimationFrame(this.scrollMomentumRaf);
+      this.scrollMomentumRaf = 0;
+    }
+    this.activeDragPointerId = null;
+  }
+
+  /**
+   * 兼容常规竖/横屏与 90° CSS 旋转宿主容器（如 Craft 试玩壳）的触控拖动滚动：
+   * 通过 100 逻辑像素 Y 轴探针实时反解榜单在屏幕上的真实纵轴向量，绕开缩放/旋转容器中
+   * 原生 touch-action: pan-y 方向错位或被宿主吞掉的问题。
+   */
+  private installTouchScroll(): void {
+    const el = this.listContainer;
+    let startClientX = 0;
+    let startClientY = 0;
+    let startScrollTop = 0;
+    let axisX = 0;
+    let axisY = 100;
+    let axisLenSq = 10000;
+    let lastLocalY = 0;
+    let lastTime = 0;
+    let velocity = 0; // local logical px / ms
+
+    const projectLocalY = (clientX: number, clientY: number): number => {
+      const dx = clientX - startClientX;
+      const dy = clientY - startClientY;
+      return ((dx * axisX + dy * axisY) / axisLenSq) * 100;
+    };
+
+    el.addEventListener('pointerdown', (event) => {
+      if (event.pointerType === 'mouse') return;
+      if (event.target instanceof HTMLElement && event.target.closest('button')) return;
+      if (el.scrollHeight <= el.clientHeight + 1) return;
+
+      this.stopScrollMomentum();
+      const a = this.axisProbeA.getBoundingClientRect();
+      const b = this.axisProbeB.getBoundingClientRect();
+      const vx = b.left - a.left;
+      const vy = b.top - a.top;
+      const lenSq = vx * vx + vy * vy;
+      if (lenSq < 1) return;
+
+      axisX = vx;
+      axisY = vy;
+      axisLenSq = lenSq;
+      startClientX = event.clientX;
+      startClientY = event.clientY;
+      startScrollTop = el.scrollTop;
+      lastLocalY = 0;
+      lastTime = performance.now();
+      velocity = 0;
+      this.activeDragPointerId = event.pointerId;
+      try {
+        el.setPointerCapture(event.pointerId);
+      } catch {
+        /* ignore */
+      }
+    });
+
+    el.addEventListener('pointermove', (event) => {
+      if (this.activeDragPointerId !== event.pointerId) return;
+      const localY = projectLocalY(event.clientX, event.clientY);
+      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+      el.scrollTop = Math.max(0, Math.min(maxScroll, startScrollTop - localY));
+      const now = performance.now();
+      const dt = now - lastTime;
+      if (dt > 0) {
+        const instantVel = (lastLocalY - localY) / dt;
+        velocity = velocity * 0.35 + instantVel * 0.65;
+        lastLocalY = localY;
+        lastTime = now;
+      }
+      event.preventDefault();
+    });
+
+    const endDrag = (event: PointerEvent): void => {
+      if (this.activeDragPointerId !== event.pointerId) return;
+      this.activeDragPointerId = null;
+      try {
+        if (el.hasPointerCapture(event.pointerId)) el.releasePointerCapture(event.pointerId);
+      } catch {
+        /* ignore */
+      }
+      if (performance.now() - lastTime > 90 || Math.abs(velocity) < 0.08) return;
+      let prevTs = performance.now();
+      let vel = Math.max(-4.5, Math.min(4.5, velocity));
+      const tick = (now: number): void => {
+        const dt = Math.min(34, Math.max(1, now - prevTs));
+        prevTs = now;
+        const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+        const nextTop = el.scrollTop + vel * dt;
+        if (nextTop <= 0 || nextTop >= maxScroll) {
+          el.scrollTop = Math.max(0, Math.min(maxScroll, nextTop));
+          this.scrollMomentumRaf = 0;
+          return;
+        }
+        el.scrollTop = nextTop;
+        vel *= Math.pow(0.92, dt / 16);
+        if (Math.abs(vel) < 0.04) {
+          this.scrollMomentumRaf = 0;
+          return;
+        }
+        this.scrollMomentumRaf = requestAnimationFrame(tick);
+      };
+      this.scrollMomentumRaf = requestAnimationFrame(tick);
+    };
+
+    el.addEventListener('pointerup', endDrag);
+    el.addEventListener('pointercancel', endDrag);
   }
 
   private syncTabButtons(): void {
@@ -422,6 +547,7 @@ export class LeaderboardOverlay {
   }
 
   dispose(): void {
+    this.stopScrollMomentum();
     this.close();
     this.root.remove();
   }

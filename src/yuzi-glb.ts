@@ -1,12 +1,15 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import yuziModelUrl from './assets/models/cat-orange-new.glb?url';
+import siameseModelUrl from './assets/models/cat-siamese.glb?url';
+import britishModelUrl from './assets/models/cat-british.glb?url';
+import blackModelUrl from './assets/models/cat-black.glb?url';
 import {
   createQuadrupedCatAutoRigPrototype,
   instantiateQuadrupedCatAutoRig,
   type QuadrupedCatAutoRigPrototype,
 } from './auto-rig';
-import { getCatDefinition } from './cats';
+import { getCatDefinition, getCatLightningColor, type CatId } from './cats';
 import { CatPawRig } from './cat-gait';
 import {
   GeometryTracker,
@@ -23,11 +26,6 @@ import {
   type SnakeCoatState,
 } from './geometry';
 
-const LIGHTNING_WARM_GLOW = new THREE.Color('#fff4d6');
-const LIGHTNING_GLOW_BLUE = new THREE.Color('#d2f4ff');
-const LIGHTNING_EMISSIVE_WHITE = new THREE.Color('#ffffff');
-const WHITE_COLOR = new THREE.Color('#ffffff');
-
 interface GlbLightningMatEntry {
   mat: THREE.MeshStandardMaterial;
   baseColor: THREE.Color;
@@ -36,36 +34,40 @@ interface GlbLightningMatEntry {
   emissiveScale: number;
 }
 
-let cachedPrototype: QuadrupedCatAutoRigPrototype | null = null;
-let loadPromise: Promise<boolean> | null = null;
+type GlbCatId = 'yuzi' | 'lizi' | 'fantuan' | 'yuyuan';
+const modelUrls: Record<GlbCatId, string> = { yuzi: yuziModelUrl, lizi: siameseModelUrl, fantuan: blackModelUrl, yuyuan: britishModelUrl };
+const prototypes = new Map<GlbCatId, QuadrupedCatAutoRigPrototype>();
+const loadPromises = new Map<GlbCatId, Promise<boolean>>();
 
-/**
- * 预加载高保真胖橘猫 GLB 并完成一次性 9 骨 GPU 自动蒙皮烘焙
- * （全生命周期只解码缓存一次；加载失败则优雅回退程序化橘猫，绝不阻塞启动）。
- */
-export function preloadYuziGlb(maxAnisotropy = 4): Promise<boolean> {
-  if (cachedPrototype) return Promise.resolve(true);
-  if (loadPromise) return loadPromise;
-
-  const loader = new GLTFLoader();
-
-  loadPromise = loader
-    .loadAsync(yuziModelUrl)
+/** 缓存每只猫的自动蒙皮模型；加载失败时使用程序化角色。 */
+export function preloadCatGlb(id: GlbCatId, maxAnisotropy = 4): Promise<boolean> {
+  if (prototypes.has(id)) return Promise.resolve(true);
+  const pending = loadPromises.get(id);
+  if (pending) return pending;
+  const promise = new GLTFLoader().loadAsync(modelUrls[id])
     .then((gltf: GLTF) => {
-      cachedPrototype = createQuadrupedCatAutoRigPrototype(gltf.scene, maxAnisotropy);
+      prototypes.set(id, createQuadrupedCatAutoRigPrototype(gltf.scene, maxAnisotropy));
       return true;
     })
     .catch((err) => {
-      console.warn('[YuziGLB] 加载新胖橘猫 GLB 失败，自动回退程序化模型：', err);
-      loadPromise = null;
+      console.warn(`[CatGLB] ${id} 加载失败，使用程序化模型：`, err);
+      loadPromises.delete(id);
       return false;
     });
+  loadPromises.set(id, promise);
+  return promise;
+}
 
-  return loadPromise;
+export function preloadYuziGlb(maxAnisotropy = 4): Promise<boolean> {
+  return preloadCatGlb('yuzi', maxAnisotropy);
+}
+
+export function isCatGlbReady(id: CatId): boolean {
+  return prototypes.has(id as GlbCatId);
 }
 
 export function isYuziGlbReady(): boolean {
-  return cachedPrototype !== null;
+  return isCatGlbReady('yuzi');
 }
 
 const YUZI_GLB_POSE: CatPoseMetrics = {
@@ -90,10 +92,11 @@ const YUZI_GLB_POSE: CatPoseMetrics = {
  * - 嘴叼的鱼和面包共用 `Head` 骨骼上的嘴角挂点；
  * - 上白墙防盗网时各向同性收拢躯干/四肢/尾巴，保留圆滚滚大猫头无缝衔接白色闪电连续蛇身。
  */
-export function createYuziGlbCatRig(mats: MaterialLibrary): CatRig | null {
-  if (!cachedPrototype) return null;
+export function createYuziGlbCatRig(mats: MaterialLibrary, catId: GlbCatId = 'yuzi'): CatRig | null {
+  const prototype = prototypes.get(catId);
+  if (!prototype) return null;
 
-  const def = getCatDefinition('yuzi');
+  const def = getCatDefinition(catId);
   const pal = def.palette;
   const geo = new GeometryTracker();
   const clonedMaterials: THREE.Material[] = [];
@@ -113,7 +116,7 @@ export function createYuziGlbCatRig(mats: MaterialLibrary): CatRig | null {
   bodyGroup.add(snakeBody.mesh);
 
   // ── 3. 实例化 9 骨 GPU 蒙皮胖橘猫 ──
-  const rigged = instantiateQuadrupedCatAutoRig(cachedPrototype, true);
+  const rigged = instantiateQuadrupedCatAutoRig(prototype, true);
   clonedMaterials.push(...rigged.clonedMaterials);
 
   for (const m of rigged.clonedMaterials) {
@@ -356,19 +359,16 @@ export function createYuziGlbCatRig(mats: MaterialLibrary): CatRig | null {
     darkTail: pal.snakeDarkTail,
   };
   const tmpEmissive = new THREE.Color();
+  const lightningColor = new THREE.Color(getCatLightningColor(catId));
 
   const applyLightning = (rawLt: number): SnakeCoatState => {
     const lt = Math.max(0, Math.min(1, rawLt));
     const whiten = Math.pow(lt, 1.25);
-    const emitInt = Math.pow(lt, 1.9) * 1.15;
-    if (lt < 0.5) {
-      tmpEmissive.copy(LIGHTNING_WARM_GLOW).lerp(LIGHTNING_GLOW_BLUE, lt / 0.5);
-    } else {
-      tmpEmissive.copy(LIGHTNING_GLOW_BLUE).lerp(LIGHTNING_EMISSIVE_WHITE, (lt - 0.5) / 0.5);
-    }
+    const emitInt = Math.pow(lt, 1.9) * (catId === 'fantuan' ? 0.25 : 1.15);
+    tmpEmissive.copy(lightningColor);
 
     for (const entry of lightningMats) {
-      entry.mat.color.copy(entry.baseColor).lerp(WHITE_COLOR, whiten * 0.35);
+      entry.mat.color.copy(entry.baseColor).lerp(lightningColor, whiten * 0.65);
       if (emitInt > 0.004) {
         entry.mat.emissive.copy(entry.baseEmissive).lerp(tmpEmissive, Math.min(1, lt * 1.15));
         entry.mat.emissiveIntensity = entry.baseEmissiveIntensity + emitInt * entry.emissiveScale;
@@ -378,13 +378,10 @@ export function createYuziGlbCatRig(mats: MaterialLibrary): CatRig | null {
       }
     }
 
-    snakeState.primary.copy(snakeBasePrimary).lerp(WHITE_COLOR, whiten);
-    snakeState.secondary
-      .copy(snakeBaseSecondary)
-      .lerp(LIGHTNING_GLOW_BLUE, whiten * 0.65)
-      .lerp(WHITE_COLOR, whiten * 0.55);
-    snakeState.accent.copy(snakeBaseAccent).lerp(WHITE_COLOR, whiten);
-    snakeState.tip.copy(snakeBaseTip).lerp(WHITE_COLOR, whiten);
+    snakeState.primary.copy(snakeBasePrimary).lerp(lightningColor, whiten);
+    snakeState.secondary.copy(snakeBaseSecondary).lerp(lightningColor, whiten);
+    snakeState.accent.copy(snakeBaseAccent).lerp(lightningColor, whiten);
+    snakeState.tip.copy(snakeBaseTip).lerp(lightningColor, whiten);
     snakeState.emissive.copy(tmpEmissive);
     snakeState.emissiveIntensity = emitInt;
     return snakeState;
@@ -401,7 +398,7 @@ export function createYuziGlbCatRig(mats: MaterialLibrary): CatRig | null {
   };
 
   return {
-    catId: 'yuzi',
+    catId,
     isGlbBacked: true,
     root,
     bodyGroup,

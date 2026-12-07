@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { getCatDefinition, type CatId } from './cats';
+import { getCatDefinition, getCatLightningColor, type CatId } from './cats';
 import { createCatTextureBundle } from './cat-textures';
 import { CatPawRig } from './cat-gait';
 import { createYuziGlbCatRig } from './yuzi-glb';
@@ -19,8 +19,6 @@ import {
 
 const LIGHTNING_WHITE = new THREE.Color('#fafdff');
 const LIGHTNING_STRIPE_WHITE = new THREE.Color('#e8f6ff');
-const LIGHTNING_GLOW_BLUE = new THREE.Color('#a4e7ff');
-const LIGHTNING_EMISSIVE_WHITE = new THREE.Color('#ffffff');
 
 interface LightningMatEntry {
   mat: THREE.MeshStandardMaterial;
@@ -1088,8 +1086,8 @@ const CAT_SPECS: Record<CatId, CatAnatomySpec> = {
  * - 全部兼容上墙防盗网连续蛇形变身与高速变白闪电特效，并拥有完整自释放机制。
  */
 export function createDetailedCatModel(catId: CatId, mats: MaterialLibrary): CatRig {
-  if (catId === 'yuzi') {
-    const glbRig = createYuziGlbCatRig(mats);
+  if (catId === 'yuzi' || catId === 'lizi' || catId === 'fantuan' || catId === 'yuyuan') {
+    const glbRig = createYuziGlbCatRig(mats, catId);
     if (glbRig) return glbRig;
   }
   const def = getCatDefinition(catId);
@@ -1756,15 +1754,16 @@ export function createDetailedCatModel(catId: CatId, mats: MaterialLibrary): Cat
     darkTail: pal.snakeDarkTail,
   };
   const tmpEmissive = new THREE.Color();
+  const lightningColor = new THREE.Color(getCatLightningColor(catId));
 
   const applyLightning = (rawLt: number): SnakeCoatState => {
     const lt = Math.max(0, Math.min(1, rawLt));
     const whiten = Math.pow(lt, 0.85);
-    const emitInt = lt * lt * 1.15;
-    tmpEmissive.copy(LIGHTNING_GLOW_BLUE).lerp(LIGHTNING_EMISSIVE_WHITE, lt);
+    const emitInt = lt * lt * (catId === 'fantuan' ? 0.25 : 1.15);
+    tmpEmissive.copy(lightningColor);
 
     for (const entry of lightningEntries) {
-      entry.mat.color.copy(entry.base).lerp(entry.target, whiten);
+      entry.mat.color.copy(entry.base).lerp(lightningColor, whiten);
       if (lt > 0.01) {
         entry.mat.emissive.copy(entry.baseEmissive).lerp(tmpEmissive, Math.min(1, lt * 1.4));
         entry.mat.emissiveIntensity = Math.max(entry.baseEmissiveIntensity, emitInt * entry.emissiveScale);
@@ -1774,10 +1773,10 @@ export function createDetailedCatModel(catId: CatId, mats: MaterialLibrary): Cat
       }
     }
 
-    snakeState.primary.copy(snakeBasePrimary).lerp(LIGHTNING_WHITE, whiten);
-    snakeState.secondary.copy(snakeBaseSecondary).lerp(LIGHTNING_STRIPE_WHITE, whiten);
-    snakeState.accent.copy(snakeBaseAccent).lerp(LIGHTNING_WHITE, whiten);
-    snakeState.tip.copy(snakeBaseTip).lerp(LIGHTNING_WHITE, whiten);
+    snakeState.primary.copy(snakeBasePrimary).lerp(lightningColor, whiten);
+    snakeState.secondary.copy(snakeBaseSecondary).lerp(lightningColor, whiten);
+    snakeState.accent.copy(snakeBaseAccent).lerp(lightningColor, whiten);
+    snakeState.tip.copy(snakeBaseTip).lerp(lightningColor, whiten);
     snakeState.emissive.copy(tmpEmissive);
     snakeState.emissiveIntensity = emitInt;
     return snakeState;

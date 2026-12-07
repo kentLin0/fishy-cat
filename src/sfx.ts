@@ -21,9 +21,10 @@ export function wallTickSeconds(level: number): number {
 
 // 句点为休止。最后一次起跳与下墙相隔至少六格，最快关也能落稳再按末拍。
 const WALL_HOOKS = ['LRU..R..D', 'RLU.L.R.D', 'LUR.L.U..R..D', 'RUL.R.L.D'] as const;
-// 四句在同一档速度的音轨中各占三小节，渲染母带和游戏选段共用此布局。
+// 四句在同一档速度的音轨中各占 14 拍，渲染母带和游戏选段共用此布局。
+// 新谱面的末拍 ↓ 在第 12 拍，之后留两拍收尾，音乐才能铺满整段上墙、不会在第一箭就断掉。
 export const WALL_PHRASE_COUNT = WALL_HOOKS.length;
-export const WALL_PHRASE_BEATS = 12;
+export const WALL_PHRASE_BEATS = 14;
 const WALL_KEYS: Record<string, WallKey> = { L: 'left', R: 'right', U: 'up', D: 'down' };
 const WALL_PITCH: Record<WallKey, number> = { left: 349.23, right: 440, up: 523.25, down: 261.63 };
 
@@ -35,12 +36,14 @@ export function wallPhrase(visit: number, tickSeconds: number): WallNote[] {
   });
 }
 
-// 游戏内箭头谱面与母带旋律分开：旋律保留原录音，箭头只在整拍上、且每个箭头之间
-// 隔开两拍（四个半拍格），两拍准备，给玩家看清与反应的余量。
-const WALL_CHART_FIRST_TICK = 4;
+// 第一箭从 0.55 至 0.75 秒开始，随后每两拍一个箭头。
+const WALL_CHART_FIRST_TICK = 3;
+/** 两条口令均在上墙一秒内完成。 */
+export const WALL_CUE_GO_AT = 0.4;
+export const WALL_CUE_END = 0.95;
 const WALL_CHART_HOOKS = ['L...R...U...R...D', 'R...L...U...L...D', 'U...L...U...R...D', 'R...U...L...R...D'] as const;
 
-/** 墙头箭头谱面：两拍准备起步，每个箭头间隔两拍，节奏舒展、留足反应时间。 */
+/** 墙头箭头谱面：四拍准备起步，每个箭头间隔两拍，节奏舒展、留足反应时间。 */
 export function wallChartPhrase(visit: number, tickSeconds: number): WallNote[] {
   const hook = WALL_CHART_HOOKS[visit % WALL_CHART_HOOKS.length];
   return Array.from(hook).flatMap((letter, i) => {
@@ -66,9 +69,14 @@ export function synthWallDj(ctx: BaseAudioContext, out: AudioNode, at: number, t
   if (key) voice(ctx, out, { type: 'triangle', at, dur: 0.22, freq: WALL_PITCH[key], gain: 0.15, fm: { ratio: 2, depth: 150, depthTo: 18 }, pan: key === 'up' ? 0 : key === 'left' ? -0.22 : 0.22 });
 }
 
+/** 墙头每次按键的「咚」：低音鼓——正弦从约 170Hz 急坠到 50Hz 左右的鼓腔，
+ *  叠一层低中频鼓皮和极短的敲击头；四个方向鼓腔音高略有差别，但都压在低频。 */
+const WALL_TAP_DRUM: Record<WallKey, number> = { left: 50, right: 56, up: 63, down: 44 };
 export function synthWallTap(ctx: BaseAudioContext, out: AudioNode, at: number, key: WallKey): void {
-  const pitch = WALL_PITCH[key] * 2;
-  voice(ctx, out, { type: 'sine', at, dur: 0.10, freq: pitch, freqTo: pitch * 1.045, gain: 0.15, attack: 0.002, fm: { ratio: 1.5, depth: 220, depthTo: 0 } });
+  const base = WALL_TAP_DRUM[key];
+  voice(ctx, out, { type: 'sine', at, dur: 0.2, freq: base * 3.4, freqTo: base, glide: 0.06, gain: 0.36, attack: 0.002 });
+  voice(ctx, out, { type: 'triangle', at, dur: 0.085, freq: base * 4.2, freqTo: base * 2.1, glide: 0.045, gain: 0.13, attack: 0.001 });
+  voice(ctx, out, { type: 'sine', at, dur: 0.028, freq: 820, freqTo: 300, gain: 0.05, attack: 0.001 });
 }
 
 export interface VoiceOptions {

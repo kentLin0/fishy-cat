@@ -42,6 +42,13 @@ export function runMarketChecks() {
     axis = 1;
     verify(until(() => g.fishStolen === 2, 420) && snap().levelFishEaten === 2 && snap().chasingCount === 2, '不碰跳墙键也能在第二摊连偷并招来两名追兵');
     verify(wallet === 0 && g.phase === 'playing' && snap().bankedFish === 0 && lastHud.carriedFish === 2, '地面连偷只增加嘴里的鱼，未送回、未过关、未入账');
+    // 橘猫一次最多偷 2 条鱼：嘴里满 2 条后经过鱼摊不再起跳、不再偷到第三条。
+    const fullStall = g.stalls.find(s => s.kind === 'fish' && s.intact);
+    const fullSpilled = g.spilledStalls;
+    g.catX = fullStall.side === 'left' ? -3.2 : 3.2; g.catZ = fullStall.z; g.transitionActive = false; g.tableLeapStage = 'none';
+    frame();
+    verify(g.loot.count === 2 && g.tripSteals === 2 && g.fishStolen === 2 && g.spilledStalls === fullSpilled && g.tableLeapStage === 'none', '偷满两次后经过鱼摊不再起跳');
+    axis = 0;
     // 只缩短测试等待，保留游戏的超时、入账与排行榜上报路径。
     verify(snap().timeLimitSec === 60, '首关限时为 60 秒');
     g.timeRemaining = 0.05; g.elapsedMs = 59950; g.update(0.1); frames(60);
@@ -89,6 +96,17 @@ export function runMarketChecks() {
     g.timeRemaining = 0.01; g.update(0.02);
     verify(g.phase === 'gameover' && g.caughtKind === 'timeout' && wallet === 4, '超时只持金鱼与面包仍失败：金鱼计二、面包计零');
 
+    // 鱼、面包、蔬菜、水果都算一次，本趟满两次后任何摊都不可再偷。
+    for (const kind of ['fish', 'bakery', 'veggie', 'fruit']) {
+      start(2);
+      g.completeTableFishSnatch(g.stalls.find(s => s.kind === kind));
+      g.completeTableFishSnatch(g.stalls.find(s => s.kind !== kind));
+      const third = g.stalls.find(s => s.intact);
+      g.catX = third.side === 'left' ? -3.2 : 3.2; g.catZ = third.z; g.transitionActive = false; g.tableLeapStage = 'none';
+      frame();
+      verify(g.tripSteals === 2 && third.intact && g.tableLeapStage === 'none', `${kind} 与其他摊共偷两次后禁止第三次`);
+    }
+
     // 固定外部音频时钟，通过逐帧输入队列运行真实移动、横栏、追兵和离墙流程。
     g.audio.wallTime = stamp => stamp === undefined ? clock : stamp / 1000;
     const actions = { left: 'wallLeft', right: 'wallRight', up: 'wallUp', down: 'dropWall' };
@@ -124,7 +142,7 @@ export function runMarketChecks() {
       verify(g.wallCombo === notes.length - 1 && g.wallBoost, `${level || '无限'}关踩拍连击、跨栏、加速`);
       hit(notes.at(-1));
       verify(!g.onWall && !g.stunned && !g.wallRun && until(() => !g.transitionActive && g.catY === 0, 45), `${level || '无限'}关按中末拍平稳落地`);
-      verify(level ? snap().bankedFish === 1 && snap().carriedFish === 0 : snap().bankedFish === 0 && g.loot.top === 'fish', `${level || '无限'}关按模式处理末拍携带的鱼`);
+      verify(snap().bankedFish === 1 && snap().carriedFish === 0, `${level || '无限'}关按中末拍都存鱼`);
     }
 
     start(10);
@@ -194,14 +212,11 @@ export function runMarketChecks() {
     g.completeTableFishSnatch(g.stalls.find(s => s.kind === 'fish' && !s.isGoldenFish));
     const chaser = g.chasers[0];
     chaser.mode = 'pursuit'; chaser.age = 10;
-    const opening = enter()[0];
-    const initialHate = g.hate;
-    const besideCat = () => { chaser.x = g.catX; chaser.z = g.catZ; };
-    playTo(0.3); besideCat(); hit(opening);
-    besideCat(); playTo(opening.time + WALL_WINDOW);
-    verify(g.loot.top === 'fish' && chaser.mode === 'pursuit' && g.wallBoost && g.hate === initialHate, '近身老追兵在整个首拍窗口内不抢鱼，踩中可加速且保留仇恨');
-    besideCat(); playTo(opening.time + WALL_WINDOW + 0.001);
-    verify(!g.loot.count && chaser.mode === 'settled' && !g.activeChaserCount && !g.hate, '窗口结束后贴身商贩恢复抢货并退出追击');
+    enter();
+    chaser.x = g.catX; chaser.z = g.catZ + 6;
+    const initialGap = chaser.z - g.catZ;
+    playTo(0.3);
+    verify(chaser.mode === 'pursuit' && chaser.z - g.catZ < initialGap, '准备口令期间商贩按自身速度追近，不固定距离');
 
     // 同一批鱼的原摊主全程保持追击。只将追兵放到队尾以便重现两个独立的落地抓捕。
     start(5);

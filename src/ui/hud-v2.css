@@ -799,3 +799,319 @@
 #ui-stage[data-orientation='portrait'] .cat-hud .hud-stat-number {
   font-size: 32px;
 }
+
+/* ── 10. 局内右上角暖木雕框「退出」按钮（与全站 3D 软黏土胶囊风格一致，带立体木质边缘） ── */
+.cat-hud .hud-exit-btn {
+  position: absolute;
+  top: 32px;
+  right: 32px;
+  z-index: 8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 62px;
+  padding: 8px 22px;
+  border: 3.5px solid #d59643;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #fffaf0 0%, #f8e5c2 100%);
+  box-shadow:
+    inset 0 2px 2px #fffdf6,
+    inset 0 0 0 2px rgba(255, 232, 184, 0.85),
+    0 4px 0 #a66531,
+    0 8px 16px rgba(68, 38, 12, 0.26);
+  color: #5d3616;
+  font-family: var(--ui-font-art);
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  transition: transform 110ms cubic-bezier(0.34, 1.56, 0.64, 1), filter 120ms ease, box-shadow 110ms ease;
+}
+
+.cat-hud .hud-exit-btn:hover {
+  transform: translateY(-2px) scale(1.03);
+  filter: brightness(1.03);
+}
+
+.cat-hud .hud-exit-btn:active {
+  transform: translateY(2px) scale(0.95);
+  box-shadow:
+    inset 0 2px 2px #fffdf6,
+    0 2px 0 #a66531,
+    0 4px 10px rgba(68, 38, 12, 0.22);
+}
+
+.cat-hud .hud-exit-btn:focus-visible {
+  outline: 4px solid #fff8e2;
+  outline-offset: 4px;
+}
+
+.hud-exit-ico {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  color: #a94f23;
+}
+
+#game[data-platform='mobile'] .cat-hud .hud-exit-btn {
+  min-height: max(108px, calc(var(--touch-min-design-px, 124px) * 0.88));
+  padding: 12px 30px;
+  border-width: 4.5px;
+  font-size: 32px;
+  gap: 10px;
+  box-shadow:
+    inset 0 3px 2px #fffdf6,
+    inset 0 0 0 2px rgba(255, 232, 184, 0.88),
+    0 6px 0 #a66531,
+    0 10px 20px rgba(68, 38, 12, 0.3);
+}
+
+#game[data-platform='mobile'] .hud-exit-ico {
+  width: 34px;
+  height: 34px;
+}
+
+/* ── 11. 局内暂停退出结算确认弹窗（暖木雕框 + 松石绿条纹雨棚，与全站视觉统一） ── */
+.pause-exit-wrap {
+  --modal-scrim-bg: rgba(46, 32, 16, 0.56);
+  --modal-scrim-blur: none;
+}
+
+.modal-card.pause-exit-card {
+  position: relative;
+  width: 720px;
+  max-width: 92%;
+  padding: 58px 34px 30px;
+  gap: 16px;
+  border: 6px solid #d59643;
+  border-radius: 34px;
+  background: linear-gradient(180deg, #fffaf0 0%, #f8e6c5 100%);
+  box-shadow:
+    inset 0 0 0 4px #ffe6b8,
+    inset 0 0 0 6px #e8c284,
+    0 9px 0 #9f5d22,
+    0 24px 44px rgba(48, 28, 10, 0.42);
+  backdrop-filter: none;
+  overflow: visible;
+}
+
+.pause-exit-awning {
+  position: absolute;
+  left: -4px;
+  right: -4px;
+  top: -8px;
+  height: 44px;
+  border-radius: 26px 26px 14px 14px;
+  background: repeating-linear-gradient(90deg, #599b7c 0 58px, #fdf3d5 58px 116px);
+  border: 3.5px solid #3c7559;
+  box-shadow:
+    0 5px 0 rgba(48, 92, 68, 0.32),
+    inset 0 4px 0 rgba(255, 255, 255, 0.45);
+  pointer-events: none;
+}
+
+.pause-exit-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+
+.pause-exit-head .stall-sprout-svg {
+  width: 30px;
+  height: 22px;
+  flex: none;
+}
+
+.pause-exit-title {
+  position: relative;
+  margin: 0;
+  font-family: var(--ui-font-art);
+  font-size: 40px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: 2px;
+  color: #d96b18;
+  z-index: 1;
+}
+
+.pause-exit-title::before {
+  content: attr(data-text);
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  color: #fffdf5;
+  -webkit-text-stroke: 8px #fffdf5;
+  paint-order: stroke fill;
+  text-shadow: 0 3px 0 #8a410b, 0 5px 10px rgba(84, 42, 12, 0.22);
+}
+
+.pause-exit-sub {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 20px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #e2f3e6, #c6e4d0);
+  border: 2px solid #76b694;
+  color: #235c4b;
+  font-family: var(--ui-font-art);
+  font-size: 21px;
+  font-weight: 700;
+}
+
+.pause-exit-grid {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.pause-exit-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 14px 16px;
+  border-radius: 22px;
+  background: linear-gradient(180deg, #fffef8, #f7ead0);
+  border: 2.5px solid #deb67a;
+  box-shadow: inset 0 2px 3px #fff, 0 4px 0 rgba(164, 114, 52, 0.26);
+}
+
+.pause-exit-stat-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 19px;
+  font-weight: 800;
+  color: #795632;
+}
+
+.pause-stat-ico {
+  height: 24px;
+  width: auto;
+}
+
+.pause-exit-stat-val {
+  font-family: 'Fredoka', 'ZCOOL KuaiLe', system-ui, sans-serif;
+  font-size: 34px;
+  font-weight: 700;
+  color: #245753;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+}
+
+.pause-exit-stat-val.is-accent {
+  color: #b45120;
+}
+
+.pause-exit-tip {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.4;
+  color: #7c5c39;
+}
+
+.pause-exit-actions {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 4px;
+}
+
+.pause-exit-btn {
+  min-height: 76px;
+  padding: 14px 24px;
+  border-radius: 999px;
+  font-family: var(--ui-font-art);
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: #fffdf5;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 120ms cubic-bezier(0.34, 1.56, 0.64, 1), filter 120ms ease;
+}
+
+.pause-exit-btn.is-cancel {
+  border: 3.5px solid #8dcdb8;
+  background: linear-gradient(180deg, #74be9f 0%, #3a8e76 100%);
+  box-shadow: inset 0 2px 2px #bce4d1, 0 5px 0 #266756, 0 10px 18px rgba(34, 90, 74, 0.28);
+  text-shadow: 0 2px 0 rgba(20, 66, 52, 0.65);
+}
+
+.pause-exit-btn.is-confirm {
+  border: 3.5px solid #f4c274;
+  background: linear-gradient(180deg, #f3a64b 0%, #d46a28 100%);
+  box-shadow: inset 0 2px 2px #ffe2ae, 0 5px 0 #9c4614, 0 10px 18px rgba(132, 62, 18, 0.28);
+  text-shadow: 0 2px 0 rgba(114, 46, 10, 0.65);
+}
+
+.pause-exit-btn:hover {
+  transform: translateY(-2px) scale(1.02);
+  filter: brightness(1.04);
+}
+
+.pause-exit-btn:active {
+  transform: translateY(3px) scale(0.96);
+}
+
+.pause-exit-btn:focus-visible {
+  outline: 4px solid #fff8e2;
+  outline-offset: 4px;
+}
+
+#game[data-platform='mobile'] .modal-card.pause-exit-card {
+  width: 880px;
+  max-width: 94%;
+  padding: 60px 36px 30px;
+  gap: 16px;
+}
+
+#game[data-platform='mobile'] .pause-exit-title {
+  font-size: 48px;
+}
+
+#game[data-platform='mobile'] .pause-exit-sub {
+  font-size: 26px;
+  padding: 6px 24px;
+}
+
+#game[data-platform='mobile'] .pause-exit-stat-head {
+  font-size: 24px;
+}
+
+#game[data-platform='mobile'] .pause-stat-ico {
+  height: 30px;
+}
+
+#game[data-platform='mobile'] .pause-exit-stat-val {
+  font-size: 42px;
+}
+
+#game[data-platform='mobile'] .pause-exit-tip {
+  font-size: 23px;
+}
+
+#game[data-platform='mobile'] .pause-exit-btn {
+  min-height: max(126px, var(--touch-min-design-px, 126px));
+  font-size: 34px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .modal-card.pause-exit-card {
+  width: 980px;
+  padding: 54px 36px 26px;
+  gap: 14px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .pause-exit-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}

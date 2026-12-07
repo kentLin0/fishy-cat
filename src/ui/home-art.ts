@@ -21,6 +21,7 @@ import btnLangWoodUrl from '../assets/ui/home/btn-lang-wood.webp';
 import btnReplayWoodUrl from '../assets/ui/home/btn-replay-wood.webp';
 
 import rankFrameUrl from '../assets/ui/rank/rank-frame.webp';
+import rankMascotUrl from '../assets/ui/rank/rank-mascot.webp';
 import medalGoldUrl from '../assets/ui/rank/medal-gold.webp';
 import medalSilverUrl from '../assets/ui/rank/medal-silver.webp';
 import medalBronzeUrl from '../assets/ui/rank/medal-bronze.webp';
@@ -148,6 +149,7 @@ export const MODE_CARD_ART = {
 
 export const RANK_UI_ART = {
   frame: rankFrameUrl,
+  mascot: rankMascotUrl,
   medalGold: medalGoldUrl,
   medalSilver: medalSilverUrl,
   medalBronze: medalBronzeUrl,

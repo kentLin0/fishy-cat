@@ -1,9 +1,9 @@
 /**
- * 五只猫咪角色设定（严格对照三视图）：
+ * 五只猫咪角色设定：
  * - 01 柚子（yuzi）：主角橘猫，默认拥有
- * - 04 栗子（lizi）：重点色暹罗猫，50 条鱼兑换
- * - 02 饭团（fantuan）：黑白奶牛猫，200 条鱼兑换
- * - 03 芋圆（yuyuan）：蓝灰英短（灰短），300 条鱼兑换
+ * - 02 栗子（lizi）：重点色暹罗猫，20 条鱼兑换
+ * - 03 饭团（fantuan）：黑白奶牛猫（使用黑猫 3D 模型与黑色闪电），50 条鱼兑换
+ * - 04 芋圆（yuyuan）：蓝灰英短，100 条鱼兑换
  * - 05 云朵（yunduo）：纯白长毛猫，完整建模但暂不列在兑换列表中（留待后续玩法使用）
  */
 
@@ -49,6 +49,11 @@ export interface CatDefinition {
   listedInShop: boolean;
   /** 是否默认已拥有 */
   defaultUnlocked: boolean;
+  /**
+   * 每趟最多偷窃次数：鱼、金鱼、面包、蔬菜和水果每次均计一次。
+   * 成功下墙后清零；以后可以为不同角色调整上限。
+   */
+  stealCapacity: number;
   palette: CatPalette;
 }
 
@@ -66,6 +71,7 @@ export const CAT_DEFINITIONS: Record<CatId, CatDefinition> = {
     price: 0,
     listedInShop: true,
     defaultUnlocked: true,
+    stealCapacity: 2,
     palette: {
       primary: '#ea8934',
       secondary: '#be581a',
@@ -84,13 +90,14 @@ export const CAT_DEFINITIONS: Record<CatId, CatDefinition> = {
   },
   lizi: {
     id: 'lizi',
-    code: '04',
+    code: '02',
     name: '栗子',
     breedLabel: '黑脸暹罗',
     tagline: '大耳蓝眼细长美腿，焦糖重点色机灵小贵族！',
-    price: 50,
+    price: 20,
     listedInShop: true,
     defaultUnlocked: false,
+    stealCapacity: 3,
     palette: {
       primary: '#efe0c8',
       secondary: '#3a231a',
@@ -109,13 +116,14 @@ export const CAT_DEFINITIONS: Record<CatId, CatDefinition> = {
   },
   fantuan: {
     id: 'fantuan',
-    code: '02',
+    code: '03',
     name: '饭团',
     breedLabel: '黑白奶牛',
-    tagline: '偏分蓬松酷刘海配翠绿大眼，嘴角一颗帅气黑痣！',
-    price: 200,
+    tagline: '偏分蓬松酷刘海配翠绿大眼，化作黑色闪电穿梭街头！',
+    price: 50,
     listedInShop: true,
     defaultUnlocked: false,
+    stealCapacity: 4,
     palette: {
       primary: '#252830',
       secondary: '#171920',
@@ -134,13 +142,14 @@ export const CAT_DEFINITIONS: Record<CatId, CatDefinition> = {
   },
   yuyuan: {
     id: 'yuyuan',
-    code: '03',
+    code: '04',
     name: '芋圆',
     breedLabel: '发腮灰短',
     tagline: '浑圆蓝灰大胖团子，半眯金眼淡定拿捏整条街！',
-    price: 300,
+    price: 100,
     listedInShop: true,
     defaultUnlocked: false,
+    stealCapacity: 5,
     palette: {
       primary: '#a29eb5',
       secondary: '#7e7a92',
@@ -166,6 +175,7 @@ export const CAT_DEFINITIONS: Record<CatId, CatDefinition> = {
     price: 0,
     listedInShop: false,
     defaultUnlocked: false,
+    stealCapacity: 2,
     palette: {
       primary: '#fcfaf5',
       secondary: '#eae2d6',
@@ -196,8 +206,23 @@ export function isCatId(value: unknown): value is CatId {
   return typeof value === 'string' && value in CAT_DEFINITIONS;
 }
 
+/** 兼容旧存档：历史版本中的 heitan（黑炭）已合并为 50 鱼档位的 fantuan（饭团）。 */
+export function normalizeCatId(value: unknown): CatId | null {
+  if (value === 'heitan') return 'fantuan';
+  return isCatId(value) ? value : null;
+}
+
 export function isShopCatId(value: unknown): value is CatId {
   return isCatId(value) && CAT_DEFINITIONS[value].listedInShop;
+}
+
+/** 上墙闪电的角色专属颜色。 */
+export function getCatLightningColor(id: CatId): string {
+  if (id === 'lizi') return '#8b451f';
+  if (id === 'fantuan') return '#22232d';
+  if (id === 'yuyuan') return '#268dff';
+  if (id === 'yuzi') return '#ff8a20';
+  return '#a4e7ff';
 }
 
 export function getCatDefinition(id: CatId): CatDefinition {

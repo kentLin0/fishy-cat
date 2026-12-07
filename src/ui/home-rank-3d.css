@@ -117,6 +117,13 @@
   user-select: none;
 }
 
+.home-shop-icon-btn {
+  border-radius: 50%;
+  background: #f4d59c;
+  border: 4px solid #9c6532;
+}
+.home-shop-icon-btn svg { width: 100%; height: 100%; display: block; }
+
 .home-wood-icon-btn:hover {
   transform: translateY(-3px) scale(1.05);
   filter: drop-shadow(0 12px 18px rgba(74, 42, 12, 0.34)) brightness(1.04);
@@ -1096,6 +1103,30 @@ html[data-lang='en'] .home-wood-start-label {
   user-select: none;
 }
 
+.rank-wide-awning,
+.rank-mobile-mascot {
+  display: none;
+  pointer-events: none;
+  user-select: none;
+}
+
+.rank-axis-probe {
+  position: absolute;
+  left: 0;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.rank-axis-probe-a {
+  top: 0;
+}
+
+.rank-axis-probe-b {
+  top: 100px;
+}
+
 .rank-close-wood-btn {
   position: absolute;
   top: 9.2%;
@@ -1280,13 +1311,38 @@ html[data-lang='en'] .rank-wood-shell .rank-tab {
   min-height: 0;
   max-height: none;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   touch-action: pan-y;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(180, 126, 58, 0.72) rgba(235, 217, 180, 0.35);
   border-radius: 22px;
   background: rgba(235, 217, 180, 0.44);
   border: 2px solid rgba(186, 140, 82, 0.34);
   box-shadow: inset 0 3px 10px rgba(114, 72, 24, 0.12);
   padding: 10px;
   box-sizing: border-box;
+}
+
+.rank-wood-shell .rank-body::-webkit-scrollbar {
+  width: 10px;
+}
+
+.rank-wood-shell .rank-body::-webkit-scrollbar-track {
+  background: rgba(196, 152, 92, 0.16);
+  border-radius: 999px;
+}
+
+.rank-wood-shell .rank-body::-webkit-scrollbar-thumb {
+  background: rgba(180, 126, 58, 0.7);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+#game[data-platform='mobile'] .rank-wood-shell .rank-body {
+  /* 移动端由自定义局部坐标轴拖动滚动驱动，彻底兼容 Craft 90° 旋转视图 */
+  touch-action: none;
 }
 
 .rank-wood-shell .rank-list {
@@ -2006,38 +2062,199 @@ html[data-lang='en'] #game[data-platform='mobile'] #ui-stage[data-orientation='l
   font-size: 40px;
 }
 
+/* 移动端横屏：宽幅 3D 木框荣誉榜，避开左右上角宿主按钮同时最大化纵向列表高度，字号清晰且完整支持触控滚动 */
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .rank-modal-wrap {
+  padding-top: 96px !important;
+  padding-bottom: 18px !important;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .modal-card.rank-card.rank-wood-shell {
+  width: min(1000px, 88%);
+  max-width: 1000px;
+  height: 100%;
+  max-height: 100%;
+  padding: 0;
+  align-items: stretch;
+  overflow: visible;
+}
+
 #game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .rank-wood-stage {
-  width: 784px;
+  width: 100%;
+  height: 100%;
+  max-height: 940px;
+  aspect-ratio: auto;
+  margin: auto 0;
+  border-radius: 36px;
+  border: 13px solid #d98d36;
+  background: linear-gradient(180deg, #fff9ea 0%, #fcedd0 100%);
+  box-shadow:
+    inset 0 0 0 5px #ffe5b0,
+    inset 0 0 0 8px #c87b29,
+    0 12px 0 #9f5b1a,
+    0 24px 44px rgba(56, 32, 10, 0.42);
+  filter: none;
+  box-sizing: border-box;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .rank-frame-bg {
+  display: none;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .rank-wide-awning {
+  display: block;
+  position: absolute;
+  left: -6px;
+  right: -6px;
+  top: -12px;
+  height: 48px;
+  border-radius: 22px 22px 14px 14px;
+  background:
+    repeating-linear-gradient(
+      90deg,
+      #599b7c 0 66px,
+      #fdf3d5 66px 132px
+    );
+  border: 4px solid #3c7559;
+  box-shadow:
+    0 6px 0 rgba(48, 92, 68, 0.34),
+    inset 0 4px 0 rgba(255, 255, 255, 0.45);
+  z-index: 4;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .rank-mobile-mascot {
+  display: block;
+  position: absolute;
+  left: 50%;
+  top: -92px;
+  width: 184px;
+  height: auto;
+  transform: translateX(-50%);
+  z-index: 10;
+  filter: drop-shadow(0 8px 14px rgba(72, 40, 10, 0.3));
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .rank-close-wood-btn {
+  top: -32px;
+  right: -28px;
+  width: 112px;
+  height: 112px;
+  z-index: 14;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .rank-board-inner {
+  left: 20px;
+  right: 20px;
+  top: 48px;
+  bottom: 16px;
+  gap: 12px;
+  padding: 6px 12px 4px;
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .rank-wood-shell .rank-title {
-  font-size: 44px;
+  font-size: 48px;
 }
 
 html[data-lang='en'] #game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .rank-wood-shell .rank-title {
-  font-size: 37px;
+  font-size: 42px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .rank-wood-shell .rank-tabs {
+  padding: 6px;
+  gap: 8px;
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .rank-wood-shell .rank-tab {
-  min-height: 56px;
-  font-size: 23px;
+  min-height: 64px;
+  font-size: 28px;
+  padding: 6px 14px;
 }
 
 html[data-lang='en'] #game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .rank-wood-shell .rank-tab {
-  font-size: 19px;
+  font-size: 24px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .rank-wood-shell .rank-level-bar {
+  gap: 10px;
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .rank-wood-shell .rank-lv-chip {
-  min-height: 46px;
-  font-size: 22px;
+  min-height: 52px;
+  font-size: 25px;
+  border-radius: 16px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .rank-wood-shell .rank-sub {
+  font-size: 23px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .rank-wood-shell .rank-body {
+  min-height: 0;
+  max-height: none;
+  padding: 12px 14px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .rank-wood-shell .rank-list {
+  gap: 10px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .rank-wood-shell .rank-row {
+  grid-template-columns: 78px minmax(0, 1fr) auto;
+  padding: 12px 22px 12px 14px;
+  border-radius: 20px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .rank-medal-img {
+  width: 62px;
+  height: 62px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .rank-num-badge {
+  width: 48px;
+  height: 48px;
+  font-size: 25px;
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .rank-wood-shell .rank-name {
-  font-size: 26px;
+  font-size: 32px;
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .rank-wood-shell .rank-score {
+  font-size: 34px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .rank-wood-shell .rank-self-bar {
+  padding: 14px 26px;
+  border-radius: 20px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .rank-wood-shell .rank-self-label {
   font-size: 28px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .rank-wood-shell .rank-self-val {
+  font-size: 34px;
+}
+
+/* 移动端竖屏也放大排行榜并放宽列表区高度 */
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .rank-wood-stage {
+  width: 1024px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .rank-wood-shell .rank-body {
+  min-height: 0;
+  max-height: none;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .rank-wood-shell .rank-row {
+  padding: 12px 18px 12px 12px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .rank-wood-shell .rank-name {
+  font-size: 31px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .rank-wood-shell .rank-score {
+  font-size: 33px;
 }
 
 /* 减少动态效果降级 */

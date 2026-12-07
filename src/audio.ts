@@ -950,6 +950,16 @@ export class GameAudio {
     this.countSfx(`wall-tap-${key}`);
   }
 
+  /** 末拍下墙的收尾重音：墙头乐句正好在末拍处结束，这一下补上「落地」的鼓点。 */
+  playWallFinish(): void {
+    const o = this.sfxOut();
+    if (!o) return;
+    const at = o.ctx.currentTime + 0.002;
+    synthWallTap(o.ctx, o.bus, at, 'down');
+    synthWallDj(o.ctx, o.bus, at + 0.004, 0, 'down');
+    this.countSfx('wall-finish');
+  }
+
   /** 进入「闪电加速」档 */
   playLightningCharge(): void {
     const o = this.sfxOut();
@@ -1040,6 +1050,8 @@ export class GameAudio {
       }
       const src = o.ctx.createBufferSource();
       src.buffer = buf;
+      // 保留已选女声素材，压缩播放时间以便 Ready 和 GO 在一秒内接续。
+      src.playbackRate.value = word === 'GO' ? 1.15 : 1.7;
       const gain = o.ctx.createGain();
       gain.gain.value = word === 'GO' ? 0.95 : 0.82;
       src.connect(gain);

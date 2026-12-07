@@ -16,6 +16,7 @@ export type CaughtKind =
   | 'wall_caught'
   | 'wall_stun'
   | 'pushed'
+  | 'patrol'
   | 'timeout';
 
 export type GuideStep = 'none' | 'steer_to_fish' | 'chain_choice';
@@ -128,7 +129,6 @@ export interface HudSnapshot {
   wallCombo: number;
   lightningLevel: number; // 0..1 速度越快越白越像闪电
   expectedWallKey: DirectionKey | 'up' | 'down' | 'any';
-  pushedByPasserby: boolean;
   stunned: boolean;
   stunRemaining: number;
   caught: boolean;
@@ -207,8 +207,6 @@ export interface GameProbeSnapshot {
     wallTapRate: number;
     snakeMorph: number;
     lightningLevel: number;
-    pushedByPasserby: boolean;
-    pushBackOffset: number;
     stunned: boolean;
     caught: boolean;
     speed: number;

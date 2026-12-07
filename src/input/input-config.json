@@ -48,10 +48,10 @@
       ],
       "mobile": {
         "type": "button",
-        "label": "下墙",
-        "x": -192,
-        "y": -172,
-        "radius": 100,
+        "label": "↓",
+        "x": 230,
+        "y": -108,
+        "radius": 80,
         "hidden": true
       }
     },
@@ -63,9 +63,9 @@
       "mobile": {
         "type": "button",
         "label": "←",
-        "x": 132,
-        "y": -154,
-        "radius": 82,
+        "x": 108,
+        "y": -230,
+        "radius": 80,
         "hidden": true
       }
     },
@@ -77,9 +77,9 @@
       "mobile": {
         "type": "button",
         "label": "→",
-        "x": 375,
-        "y": -154,
-        "radius": 82,
+        "x": 352,
+        "y": -230,
+        "radius": 80,
         "hidden": true
       }
     },
@@ -88,9 +88,9 @@
       "mobile": {
         "type": "button",
         "label": "↑",
-        "x": 254,
-        "y": -332,
-        "radius": 82,
+        "x": 230,
+        "y": -352,
+        "radius": 80,
         "hidden": true
       }
     }

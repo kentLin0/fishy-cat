@@ -1,8 +1,8 @@
 import {
   DEFAULT_CAT_ID,
   getCatDefinition,
-  isCatId,
   isShopCatId,
+  normalizeCatId,
   type CatId,
 } from './cats';
 import { TOTAL_LEVELS } from './levels';
@@ -80,12 +80,13 @@ function normalizeUnlocked(raw: unknown): CatId[] {
   const set = new Set<CatId>([DEFAULT_CAT_ID]);
   if (Array.isArray(raw)) {
     for (const item of raw) {
-      if (isCatId(item)) set.add(item);
+      const id = normalizeCatId(item);
+      if (id) set.add(id);
     }
   } else if (typeof raw === 'string' && raw.trim()) {
     for (const token of raw.split(',')) {
-      const id = token.trim();
-      if (isCatId(id)) set.add(id);
+      const id = normalizeCatId(token.trim());
+      if (id) set.add(id);
     }
   }
   return Array.from(set);
@@ -130,14 +131,21 @@ function computeTotalClearMs(times: Record<number, number>, highestCleared: numb
   return sum;
 }
 
-/** 根据已解锁猫咪推算合理的最低鲜鱼花费，兼容旧缓存或手工恢复 */
+/** 无花费记录时使用历史最低价格，不能随商店涨价追溯扣费。 */
 function minimumSpentFor(unlocked: readonly CatId[]): number {
   let sum = 0;
   for (const id of unlocked) {
     const def = getCatDefinition(id);
-    if (!def.defaultUnlocked && def.listedInShop) sum += def.price;
+    if (!def.defaultUnlocked && def.listedInShop) sum += id === 'yuyuan' ? 50 : def.price;
   }
   return sum;
+}
+
+function restoreSpent(rawSpent: unknown, unlocked: readonly CatId[], total: number, balance: number, divisor = 1): number {
+  const recorded = safeInt(rawSpent, -1);
+  if (recorded >= 0) return Math.floor(recorded / divisor);
+  const inferred = total >= 0 && balance >= 0 ? total - balance : 0;
+  return Math.max(minimumSpentFor(unlocked), inferred);
 }
 
 function clampLevelSelection(level: number, highestCleared: number): number {
@@ -450,17 +458,17 @@ export class PlayerProgression {
 
   private parseFields(fields: SaveFieldsMap): PlayerProgressState {
     const unlocked = normalizeUnlocked(fields.unlocked_cats);
-    const minSpent = minimumSpentFor(unlocked);
     const hasNewFishFields = fields.total_fish !== undefined || fields.fish_balance !== undefined;
-    const fishSpent = hasNewFishFields
-      ? Math.max(minSpent, safeInt(fields.fish_spent, minSpent))
-      : Math.max(minSpent, Math.floor(safeInt(fields.points_spent, 0) / 10));
     const rawBalance = hasNewFishFields
       ? safeInt(fields.fish_balance, 0)
       : Math.floor(safeInt(fields.points_balance, 0) / 10);
     const rawTotal = hasNewFishFields
       ? safeInt(fields.total_fish, 0)
       : Math.floor(safeInt(fields.total_points, 0) / 10);
+    const fishSpent = hasNewFishFields
+      ? restoreSpent(fields.fish_spent, unlocked, safeInt(fields.total_fish, -1), safeInt(fields.fish_balance, -1))
+      : restoreSpent(fields.points_spent, unlocked,
+        Math.floor(safeInt(fields.total_points, -10) / 10), Math.floor(safeInt(fields.points_balance, -10) / 10), 10);
     const totalFishEarned = Math.max(rawTotal, rawBalance + fishSpent);
     const fishBalance = Math.max(0, totalFishEarned - fishSpent);
     const bestFish = hasNewFishFields
@@ -475,9 +483,9 @@ export class PlayerProgression {
     );
     const levelBestTimesMs = parseLevelRecords(fields.level_best_ms, 500, Math.min);
     const bestTotalClearMs = computeTotalClearMs(levelBestTimesMs, highestLevelCleared);
-    const rawSelected = typeof fields.selected_cat === 'string' ? fields.selected_cat : DEFAULT_CAT_ID;
+    const normalizedSelected = normalizeCatId(fields.selected_cat);
     const selectedCat: CatId =
-      isCatId(rawSelected) && unlocked.includes(rawSelected) ? rawSelected : DEFAULT_CAT_ID;
+      normalizedSelected && unlocked.includes(normalizedSelected) ? normalizedSelected : DEFAULT_CAT_ID;
     return {
       fishBalance,
       totalFishEarned,
@@ -500,7 +508,13 @@ export class PlayerProgression {
   private mergeStates(local: PlayerProgressState, remote: PlayerProgressState): PlayerProgressState {
     const unlocked = Array.from(new Set<CatId>([DEFAULT_CAT_ID, ...local.unlockedCats, ...remote.unlockedCats]));
     const totalFishEarned = Math.max(local.totalFishEarned, remote.totalFishEarned);
-    const fishSpent = Math.max(minimumSpentFor(unlocked), local.fishSpent, remote.fishSpent);
+    // 两端各自解锁不同的猫时，补足历史最低花费，但不超过两端记录的花费之和。
+    const hasLocalOnly = local.unlockedCats.some(id => !remote.unlockedCats.includes(id));
+    const hasRemoteOnly = remote.unlockedCats.some(id => !local.unlockedCats.includes(id));
+    const unionMinimum = hasLocalOnly && hasRemoteOnly
+      ? Math.min(minimumSpentFor(unlocked), local.fishSpent + remote.fishSpent)
+      : 0;
+    const fishSpent = Math.max(unionMinimum, local.fishSpent, remote.fishSpent);
     const fishBalance = Math.max(0, totalFishEarned - fishSpent);
     const bestFish = Math.max(local.bestFish, remote.bestFish);
     const endlessBestFish = Math.max(local.endlessBestFish, remote.endlessBestFish);
@@ -593,10 +607,11 @@ export class PlayerProgression {
       if (raw) {
         const parsed = JSON.parse(raw) as Record<string, unknown>;
         const unlocked = normalizeUnlocked(parsed.unlockedCats);
-        const minSpent = minimumSpentFor(unlocked);
-        const fishSpent = Math.max(minSpent, safeInt(parsed.fishSpent, minSpent));
         const rawBalance = safeInt(parsed.fishBalance, 0);
-        const totalFishEarned = Math.max(safeInt(parsed.totalFishEarned, 0), rawBalance + fishSpent);
+        const rawTotal = safeInt(parsed.totalFishEarned, 0);
+        const fishSpent = restoreSpent(parsed.fishSpent, unlocked,
+          safeInt(parsed.totalFishEarned, -1), safeInt(parsed.fishBalance, -1));
+        const totalFishEarned = Math.max(rawTotal, rawBalance + fishSpent);
         const fishBalance = Math.max(0, totalFishEarned - fishSpent);
         const bestFish = safeInt(parsed.bestFish, 0);
         const endlessBestFish = safeInt(parsed.endlessBestFish, 0);
@@ -608,9 +623,10 @@ export class PlayerProgression {
         );
         const levelBestTimesMs = parseLevelRecords(parsed.levelBestTimesMs, 500, Math.min);
         const bestTotalClearMs = computeTotalClearMs(levelBestTimesMs, highestLevelCleared);
+        const normalizedSelected = normalizeCatId(parsed.selectedCat);
         const selectedCat: CatId =
-          isCatId(parsed.selectedCat) && unlocked.includes(parsed.selectedCat)
-            ? parsed.selectedCat
+          normalizedSelected && unlocked.includes(normalizedSelected)
+            ? normalizedSelected
             : DEFAULT_CAT_ID;
         return {
           fishBalance,
@@ -635,18 +651,18 @@ export class PlayerProgression {
       if (!legacyRaw) return fallback;
       const legacy = JSON.parse(legacyRaw) as Record<string, unknown>;
       const unlocked = normalizeUnlocked(legacy.unlockedCats);
-      const minSpent = minimumSpentFor(unlocked);
-      const fishSpent = Math.max(minSpent, Math.floor(safeInt(legacy.pointsSpent, 0) / 10));
       const rawBalance = Math.floor(safeInt(legacy.pointsBalance, 0) / 10);
-      const totalFishEarned = Math.max(
-        Math.floor(safeInt(legacy.totalPointsEarned, 0) / 10),
-        rawBalance + fishSpent,
-      );
+      const rawTotal = Math.floor(safeInt(legacy.totalPointsEarned, 0) / 10);
+      const fishSpent = restoreSpent(legacy.pointsSpent, unlocked,
+        Math.floor(safeInt(legacy.totalPointsEarned, -10) / 10),
+        Math.floor(safeInt(legacy.pointsBalance, -10) / 10), 10);
+      const totalFishEarned = Math.max(rawTotal, rawBalance + fishSpent);
       const fishBalance = Math.max(0, totalFishEarned - fishSpent);
       const bestFish = Math.floor(safeInt(legacy.bestScore, 0) / 10);
+      const normalizedLegacySelected = normalizeCatId(legacy.selectedCat);
       const selectedCat: CatId =
-        isCatId(legacy.selectedCat) && unlocked.includes(legacy.selectedCat)
-          ? legacy.selectedCat
+        normalizedLegacySelected && unlocked.includes(normalizedLegacySelected)
+          ? normalizedLegacySelected
           : DEFAULT_CAT_ID;
       return {
         fishBalance,

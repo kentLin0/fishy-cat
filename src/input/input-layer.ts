@@ -284,18 +284,28 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
           ? logical.logicH + mobile.y - safeBottomLogic
           : mobile.y;
 
-      // 节奏键独占左手区：左、右为底边，跳跃在中间上方。小屏放大热区时一起撑开三角形。
+      // 墙头四向节奏键（← ↑ → ↓）统一归入左下角菱形方向键组；小屏放大热区时同步撑开间距，绝不重叠。
       const slot = el.dataset.action;
-      if (slot === 'wallLeft' || slot === 'wallRight' || slot === 'wallUp') {
-        const left = mobileButtons.get('wallLeft')?.mobile;
-        const right = mobileButtons.get('wallRight')?.mobile;
-        const up = mobileButtons.get('wallUp')?.mobile;
-        if (left && right && up) {
-          const gap = Math.max(14, Math.ceil(4 / scale));
-          const halfSpan = Math.max((right.x - left.x) / 2, radius + gap / 2);
-          centerX = Math.max(left.x, radius + 24) + safeLeftLogic + (slot === 'wallLeft' ? 0 : slot === 'wallRight' ? 2 : 1) * halfSpan;
-          centerY = logical.logicH - safeBottomLogic - Math.max(-left.y, radius + 24);
-          if (slot === 'wallUp') centerY -= Math.max(left.y - up.y, 1.76 * radius + gap);
+      const isWallArrow =
+        slot === 'wallLeft' || slot === 'wallRight' || slot === 'wallUp' || slot === 'dropWall';
+      if (isWallArrow) {
+        const gap = Math.max(12, Math.ceil(4 / scale));
+        const pad = 28;
+        const arm = Math.max(114, Math.round(radius * 1.44 + gap * 0.55));
+        const dpadCenterX = safeLeftLogic + pad + radius + arm;
+        const dpadCenterY = logical.logicH - safeBottomLogic - pad - radius - arm;
+        if (slot === 'wallLeft') {
+          centerX = dpadCenterX - arm;
+          centerY = dpadCenterY;
+        } else if (slot === 'wallRight') {
+          centerX = dpadCenterX + arm;
+          centerY = dpadCenterY;
+        } else if (slot === 'wallUp') {
+          centerX = dpadCenterX;
+          centerY = dpadCenterY - arm;
+        } else {
+          centerX = dpadCenterX;
+          centerY = dpadCenterY + arm;
         }
       }
 
@@ -330,7 +340,7 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
       el.style.top = `${centerY - radius}px`;
       el.style.right = '';
       el.style.bottom = '';
-      el.style.fontSize = `${Math.max(28, Math.round(radius * (slot?.startsWith('wall') ? 0.93 : 0.42)))}px`;
+      el.style.fontSize = `${Math.max(28, Math.round(radius * (isWallArrow ? 0.93 : 0.42)))}px`;
     }
   };
 

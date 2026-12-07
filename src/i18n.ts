@@ -279,7 +279,7 @@ const CAT_EN_COPY: Record<CatId, LocalizedCatCopy> = {
   fantuan: {
     name: 'Onigiri',
     breedLabel: 'Tuxedo Cat',
-    tagline: 'Side-swept bangs, emerald eyes, and a cool mole by the smirk.',
+    tagline: 'Side-swept bangs, emerald eyes, and a dark lightning streak across the lane!',
   },
   yuyuan: {
     name: 'Taro',

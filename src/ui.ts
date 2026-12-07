@@ -49,15 +49,17 @@ export interface UiHandlers {
   onReload?: () => void;
   /** 切换静音，返回切换后的静音状态 */
   onToggleSound?: () => boolean;
-  onShopShowcaseChange?: (open: boolean, previewCatId: CatId) => void;
-  onShopSpinPreview?: () => void;
   onSelectCat?: (catId: CatId) => boolean;
   onRedeemCat?: (catId: CatId) => RedeemResult;
   onEndingVideoState?: (playing: boolean) => void;
+  /** 局内点击右上角「退出」或恢复游玩时切换用户暂停态 */
+  onUserPauseChange?: (paused: boolean) => void;
+  /** 局内结算弹窗点击「确认退出」时触发（先结算当前局鱼数/无限纪录，再返回封面） */
+  onConfirmExitRun?: () => void;
 }
 
-/** 是否开放猫舍换猫入口（暂屏蔽，保留全部底层代码与存档字段以便后续随时恢复） */
-export const CAT_SHOP_ENABLED = false;
+/** 开放猫舍兑换与切换角色。 */
+export const CAT_SHOP_ENABLED = true;
 
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 
@@ -72,18 +74,20 @@ export class GameUiController {
   private readonly container: HTMLElement;
   private readonly uiStage: UiStageHandle;
   private readonly safeArea: SafeAreaManager;
+  private readonly platform: InputPlatform;
   private readonly hudLayer: HTMLDivElement;
   private readonly panelLayer: HTMLDivElement;
   private readonly modalLayer: HTMLDivElement;
   private readonly toastLayer: HTMLDivElement;
   private readonly handlers: UiHandlers;
 
-  // ── 顶部 HUD（关卡/无限模式 + 鱼数进度 + 限时/倍速胶囊 + 商贩仇恨） ──
+  // ── 顶部 HUD（关卡/无限模式 + 鱼数进度 + 限时/倍速胶囊 + 右上角退出按钮 + 商贩仇恨） ──
   private readonly hudBar: HTMLDivElement;
   private readonly hudStatsCard: HTMLDivElement;
   private readonly hudTimerPill: HTMLDivElement;
   private readonly hudTimerIcon: HTMLSpanElement;
   private readonly hudTimerVal: HTMLSpanElement;
+  private readonly hudExitBtn: HTMLButtonElement;
   private readonly hudAggroCard: HTMLDivElement;
   private readonly hudLevelBadge: HTMLSpanElement;
   private readonly hudFishLabel: HTMLSpanElement;
@@ -176,7 +180,20 @@ export class GameUiController {
 
   private readonly contextLostModal: HTMLDivElement;
   private readonly contextLostCard: HTMLDivElement;
+  private readonly pauseExitModal: HTMLDivElement;
+  private readonly pauseExitCard: HTMLDivElement;
+  private readonly pauseExitSubtitle: HTMLSpanElement;
+  private readonly pauseExitFishLabel: HTMLSpanElement;
+  private readonly pauseExitFishVal: HTMLElement;
+  private readonly pauseExitTimeVal: HTMLElement;
+  private readonly pauseExitDistVal: HTMLElement;
+  private readonly pauseExitExtraLabel: HTMLSpanElement;
+  private readonly pauseExitExtraVal: HTMLElement;
+  private readonly pauseExitTip: HTMLParagraphElement;
+  private readonly pauseExitCancelBtn: HTMLButtonElement;
+  private readonly pauseExitConfirmBtn: HTMLButtonElement;
   private readonly toastEl: HTMLDivElement;
+  private pauseExitVisible = false;
 
   private progressState: PlayerProgressState = {
     fishBalance: 0,
@@ -246,6 +263,7 @@ export class GameUiController {
     this.container = container;
     this.uiStage = uiStage;
     this.safeArea = safeArea;
+    this.platform = platform;
     this.hudLayer = uiStage.layer('hud');
     this.panelLayer = uiStage.layer('panel');
     this.modalLayer = uiStage.layer('modal');
@@ -296,6 +314,14 @@ export class GameUiController {
         <span class="hud-timer-val" data-role="hud-timer-val">${formatClockSeconds(getLevelConfig(1).timeLimitSec)}</span>
       </div>
 
+      <button type="button" class="hud-exit-btn" data-qa="hud-exit" aria-label="暂停并退出本局" title="退出（Esc）">
+        <svg class="hud-exit-ico" viewBox="0 0 28 28" aria-hidden="true">
+          <path d="M12 5H7.5A2.5 2.5 0 0 0 5 7.5v13A2.5 2.5 0 0 0 7.5 23H12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M17.5 9.5L22.5 14l-5 4.5M10.5 14h11.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        <span data-role="hud-exit-label">退出</span>
+      </button>
+
       <div class="hud-card hud-aggro" data-role="hud-aggro">
         <div class="aggro-row">
           <span class="aggro-head-left">
@@ -322,7 +348,16 @@ export class GameUiController {
     this.hudTimerPill = this.hudBar.querySelector('[data-role="hud-timer"]')!;
     this.hudTimerIcon = this.hudBar.querySelector('[data-role="hud-timer-icon"]')!;
     this.hudTimerVal = this.hudBar.querySelector('[data-role="hud-timer-val"]')!;
+    this.hudExitBtn = this.hudBar.querySelector<HTMLButtonElement>('[data-qa="hud-exit"]')!;
     this.hudAggroCard = this.hudBar.querySelector('[data-role="hud-aggro"]')!;
+    this.hudExitBtn.addEventListener('pointerdown', (event) => {
+      event.stopPropagation();
+    });
+    this.hudExitBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.hudExitBtn.blur();
+      this.openPauseExitModal();
+    });
     this.hudLevelBadge = this.hudBar.querySelector('[data-role="hud-level"]')!;
     this.hudFishLabel = this.hudBar.querySelector('[data-role="hud-fish-title"]')!;
     this.carriedFishLabel = this.hudBar.querySelector('[data-role="carried-fish"]')!;
@@ -386,6 +421,10 @@ export class GameUiController {
         </div>
 
         <div class="home-corner-actions" data-role="title-meta-bar" aria-label="快捷入口">
+          <button type="button" class="home-wood-icon-btn home-shop-icon-btn" data-qa="home-open-shop" aria-label="猫舍换猫" title="猫舍换猫">
+            ${stallCircleIconSvg('shop')}
+            <span class="home-icon-tag" data-i18n="home-shop-tag">猫舍</span>
+          </button>
           <button type="button" class="home-wood-icon-btn" data-qa="open-leaderboard" aria-label="排行榜" title="排行榜">
             <img src="${HOME_UI_ART.btnRankWood}" alt="" draggable="false" />
             <span class="home-icon-tag" data-i18n="home-rank-tag">排行</span>
@@ -612,14 +651,8 @@ export class GameUiController {
     });
     this.titleModal.dataset.homeView = this.homeView;
 
-    // ── 活封面 3D 猫舍预览与鲜鱼兑换抽屉 ──
+    // ── 猫舍高清立绘展示与鲜鱼兑换抽屉 ──
     this.catShop = new CatShopOverlay(this.panelLayer, {
-      onShowcaseChange: (open, previewCatId) => {
-        this.handlers.onShopShowcaseChange?.(open, previewCatId);
-      },
-      onSpinPreview: () => {
-        this.handlers.onShopSpinPreview?.();
-      },
       onSelectCat: (catId) => this.handlers.onSelectCat?.(catId) ?? false,
       onRedeemCat: (catId) =>
         this.handlers.onRedeemCat?.(catId) ?? { ok: false, reason: 'not_for_sale', catId },
@@ -632,6 +665,9 @@ export class GameUiController {
       onNotice: (text, tone) => {
         this.showToast({ id: Date.now(), text, tone });
       },
+    });
+    this.titleModal.querySelector<HTMLButtonElement>('[data-qa="home-open-shop"]')!.addEventListener('click', () => {
+      if (CAT_SHOP_ENABLED) this.catShop.open();
     });
 
     // ── 普通关卡过关结算界面（第 1~9 关，3D 软黏土透明分片 1:1 拼装 + 招牌外侧悬浮功能条） ──
@@ -991,6 +1027,67 @@ export class GameUiController {
     this.speedFx.className = 'fx-speed';
     fxLayer.append(this.dangerFx, this.speedFx);
 
+    // ── 局内暂停退出结算确认弹窗（暖木雕框 + 松石绿雨棚，与全局 3D 软黏土风格统一） ──
+    this.pauseExitModal = document.createElement('div');
+    this.pauseExitModal.className = 'modal-wrap pause-exit-wrap hidden';
+    this.pauseExitModal.innerHTML = `
+      <div class="modal-card pause-exit-card" data-role="pause-exit-card" role="dialog" aria-modal="true" aria-labelledby="pause-exit-title">
+        <div class="pause-exit-awning" aria-hidden="true"></div>
+        <div class="pause-exit-head">
+          ${subtitleSproutSvg('left')}
+          <h2 class="pause-exit-title" id="pause-exit-title" data-role="pause-exit-title" data-text="本局结算">本局结算</h2>
+          ${subtitleSproutSvg('right')}
+        </div>
+        <div class="pause-exit-sub">
+          <span data-role="pause-exit-subtitle">游戏已暂停</span>
+        </div>
+        <div class="pause-exit-grid">
+          <div class="pause-exit-stat">
+            <span class="pause-exit-stat-head">${hudIconHtml('fish', 'pause-stat-ico')}<span data-role="pause-fish-label">本局鲜鱼</span></span>
+            <strong class="pause-exit-stat-val is-accent" data-role="pause-fish-val">0</strong>
+          </div>
+          <div class="pause-exit-stat">
+            <span class="pause-exit-stat-head">${hudIconHtml('clock', 'pause-stat-ico')}<span data-role="pause-time-label">已用时间</span></span>
+            <strong class="pause-exit-stat-val" data-role="pause-time-val">0.0s</strong>
+          </div>
+          <div class="pause-exit-stat">
+            <span class="pause-exit-stat-head">${hudIconHtml('paw', 'pause-stat-ico')}<span data-role="pause-dist-label">奔跑距离</span></span>
+            <strong class="pause-exit-stat-val" data-role="pause-dist-val">0m</strong>
+          </div>
+          <div class="pause-exit-stat">
+            <span class="pause-exit-stat-head">${hudIconHtml('trophy', 'pause-stat-ico')}<span data-role="pause-extra-label">当前鲜鱼</span></span>
+            <strong class="pause-exit-stat-val" data-role="pause-extra-val">0</strong>
+          </div>
+        </div>
+        <p class="pause-exit-tip" data-role="pause-exit-tip">确认退出将结算本局鲜鱼并返回首页，取消可继续当前进度。</p>
+        <div class="pause-exit-actions">
+          <button type="button" class="pause-exit-btn is-cancel" data-qa="pause-exit-cancel">继续游玩</button>
+          <button type="button" class="pause-exit-btn is-confirm" data-qa="pause-exit-confirm">确认退出</button>
+        </div>
+      </div>
+    `;
+    this.modalLayer.append(this.pauseExitModal);
+    this.pauseExitCard = this.pauseExitModal.querySelector('[data-role="pause-exit-card"]')!;
+    this.pauseExitSubtitle = this.pauseExitModal.querySelector('[data-role="pause-exit-subtitle"]')!;
+    this.pauseExitFishLabel = this.pauseExitModal.querySelector('[data-role="pause-fish-label"]')!;
+    this.pauseExitFishVal = this.pauseExitModal.querySelector('[data-role="pause-fish-val"]')!;
+    this.pauseExitTimeVal = this.pauseExitModal.querySelector('[data-role="pause-time-val"]')!;
+    this.pauseExitDistVal = this.pauseExitModal.querySelector('[data-role="pause-dist-val"]')!;
+    this.pauseExitExtraLabel = this.pauseExitModal.querySelector('[data-role="pause-extra-label"]')!;
+    this.pauseExitExtraVal = this.pauseExitModal.querySelector('[data-role="pause-extra-val"]')!;
+    this.pauseExitTip = this.pauseExitModal.querySelector('[data-role="pause-exit-tip"]')!;
+    this.pauseExitCancelBtn = this.pauseExitModal.querySelector<HTMLButtonElement>('[data-qa="pause-exit-cancel"]')!;
+    this.pauseExitConfirmBtn = this.pauseExitModal.querySelector<HTMLButtonElement>('[data-qa="pause-exit-confirm"]')!;
+
+    this.pauseExitCancelBtn.addEventListener('click', () => {
+      this.pauseExitCancelBtn.blur();
+      this.closePauseExitModal(true);
+    });
+    this.pauseExitConfirmBtn.addEventListener('click', () => {
+      this.pauseExitConfirmBtn.blur();
+      this.confirmExitRun();
+    });
+
     // ── WebGL 上下文丢失恢复弹窗 ──
     this.contextLostModal = document.createElement('div');
     this.contextLostModal.className = 'modal-wrap hidden';
@@ -1302,6 +1399,7 @@ export class GameUiController {
       'wall-right-pc': 'D →',
       'wall-drop-pc': L('S 下墙', 'S Drop'),
       'home-rank-tag': L('排行', 'Ranks'),
+      'home-shop-tag': L('猫舍', 'Cats'),
       'clear-record-text': L('新纪录', 'NEW BEST'),
       'clear-fish-label': L('已送回', 'Banked'),
       'clear-time-label': L('本关用时', 'Clear Time'),
@@ -1433,6 +1531,26 @@ export class GameUiController {
     this.backToModesBtn.setAttribute('aria-label', backTip);
     this.backToModesBtn.setAttribute('title', backTip);
 
+    const hudExitLabel = this.hudExitBtn.querySelector<HTMLElement>('[data-role="hud-exit-label"]');
+    if (hudExitLabel) hudExitLabel.textContent = L('退出', 'Exit');
+    this.hudExitBtn.setAttribute('aria-label', L('暂停并退出本局', 'Pause & Exit Run'));
+    this.hudExitBtn.setAttribute('title', L('退出（Esc）', 'Exit (Esc)'));
+    const pauseTitle = this.pauseExitModal.querySelector<HTMLElement>('[data-role="pause-exit-title"]');
+    if (pauseTitle) {
+      const t = L('本局结算', 'Run Summary');
+      pauseTitle.textContent = t;
+      pauseTitle.setAttribute('data-text', t);
+    }
+    const pauseTimeLabel = this.pauseExitModal.querySelector<HTMLElement>('[data-role="pause-time-label"]');
+    if (pauseTimeLabel) pauseTimeLabel.textContent = L('已用时间', 'Time');
+    const pauseDistLabel = this.pauseExitModal.querySelector<HTMLElement>('[data-role="pause-dist-label"]');
+    if (pauseDistLabel) pauseDistLabel.textContent = L('奔跑距离', 'Distance');
+    this.pauseExitCancelBtn.textContent = L('继续游玩', 'Resume');
+    this.pauseExitConfirmBtn.textContent = L('确认退出', 'Confirm Exit');
+    if (this.pauseExitVisible) {
+      this.refreshPauseExitContent();
+    }
+
     this.setSoundMuted(this.soundMuted);
 
     // 级联刷新各子模块
@@ -1484,6 +1602,11 @@ export class GameUiController {
     if (target && /^(INPUT|TEXTAREA|SELECT|BUTTON|VIDEO)$/.test(target.tagName)) return;
 
     if (event.code === 'Escape') {
+      if (this.pauseExitVisible) {
+        event.preventDefault();
+        this.closePauseExitModal(true);
+        return;
+      }
       if (this.leaderboard.isVisible()) {
         event.preventDefault();
         this.leaderboard.close();
@@ -1504,6 +1627,11 @@ export class GameUiController {
         }
         return;
       }
+      if (this.currentPhase === 'playing') {
+        event.preventDefault();
+        this.openPauseExitModal();
+        return;
+      }
       if (this.currentPhase === 'title' && this.homeView === 'stage') {
         event.preventDefault();
         this.setHomeView('mode');
@@ -1515,7 +1643,7 @@ export class GameUiController {
       this.toggleSound(true);
       return;
     }
-    if (this.catShop.isVisible() || this.leaderboard.isVisible() || this.endingVisible) {
+    if (this.pauseExitVisible || this.catShop.isVisible() || this.leaderboard.isVisible() || this.endingVisible) {
       return;
     }
     if (this.currentPhase === 'title' && (event.code === 'Space' || event.code === 'Enter')) {
@@ -1545,6 +1673,86 @@ export class GameUiController {
       this.handlers.onRestart();
     }
   };
+
+  isPauseExitVisible(): boolean {
+    return this.pauseExitVisible;
+  }
+
+  openPauseExitModal(): void {
+    if (this.pauseExitVisible || this.currentPhase !== 'playing' || this.lastHud?.inFinaleCutscene) return;
+    this.pauseExitVisible = true;
+    this.refreshPauseExitContent();
+    this.pauseExitModal.classList.remove('hidden');
+    this.handlers.onUserPauseChange?.(true);
+    if (this.lastViewportW > 0 && this.lastViewportH > 0) {
+      this.updateLayout(this.lastViewportW, this.lastViewportH);
+    }
+    this.pauseExitCancelBtn.focus();
+  }
+
+  closePauseExitModal(resumeGame = true): void {
+    if (!this.pauseExitVisible) return;
+    this.pauseExitVisible = false;
+    this.pauseExitModal.classList.add('hidden');
+    if (resumeGame) {
+      this.handlers.onUserPauseChange?.(false);
+    }
+  }
+
+  private confirmExitRun(): void {
+    if (!this.pauseExitVisible) return;
+    this.pauseExitVisible = false;
+    this.pauseExitModal.classList.add('hidden');
+    this.handlers.onUserPauseChange?.(false);
+    if (this.handlers.onConfirmExitRun) {
+      this.handlers.onConfirmExitRun();
+    } else {
+      this.handlers.onReturnTitle();
+    }
+  }
+
+  private refreshPauseExitContent(): void {
+    const hud = this.lastHud;
+    const isEndless = (hud?.mode ?? this.lastHudMode) === 'endless';
+    const level = hud?.level ?? this.lastHudLevel;
+    const runFish = hud?.levelFishEaten ?? 0;
+    const bankedFish = hud?.bankedFish ?? 0;
+    const targetFish = hud?.targetFish ?? 1;
+    const elapsedMs = hud?.elapsedMs ?? 0;
+    const distance = hud?.distance ?? 0;
+
+    this.pauseExitSubtitle.textContent = isEndless
+      ? L('无限模式 · 游戏已暂停', 'Endless Mode · Paused')
+      : L(`第 ${level} 关 · 游戏已暂停`, `Stage ${level} · Paused`);
+    this.pauseExitFishLabel.textContent = isEndless
+      ? L('本局偷鱼', 'Run Fish')
+      : L('已送回 / 净鱼', 'Banked / Net');
+    this.pauseExitFishVal.textContent = isEndless
+      ? L(`${runFish} 条`, `${runFish}`)
+      : `${bankedFish}/${targetFish} (${runFish})`;
+    this.pauseExitTimeVal.textContent =
+      elapsedMs >= 60000 ? formatClockSeconds(elapsedMs / 1000) : `${(elapsedMs / 1000).toFixed(1)}s`;
+    this.pauseExitDistVal.textContent = `${distance}m`;
+    if (isEndless) {
+      const best = Math.max(this.progressState.endlessBestFish, hud?.endlessBestFish ?? 0, runFish);
+      this.pauseExitExtraLabel.textContent = L('无限最高', 'Endless Best');
+      this.pauseExitExtraVal.textContent = L(`${best} 条`, `${best}`);
+      this.pauseExitTip.textContent = L(
+        '确认退出将立即结算本局鱼数并保存无限模式纪录，取消可继续游玩。',
+        'Confirming will bank this run and save your Endless record. Cancel to resume.',
+      );
+    } else {
+      this.pauseExitExtraLabel.textContent = L('退出后鲜鱼', 'Wallet After');
+      this.pauseExitExtraVal.textContent = L(
+        `${this.progressState.fishBalance + runFish} 条`,
+        `${this.progressState.fishBalance + runFish}`,
+      );
+      this.pauseExitTip.textContent = L(
+        '确认退出将结算本局鲜鱼并返回首页，取消可继续当前关卡。',
+        'Confirming will bank your fish and return home. Cancel to resume.',
+      );
+    }
+  }
 
   setContextLost(lost: boolean): void {
     this.contextLostModal.classList.toggle('hidden', !lost);
@@ -1608,21 +1816,23 @@ export class GameUiController {
         ? `${hudIconHtml('bolt', 'pill-ico')}<span>∞</span>`
         : `<span>Lv.${hud.level}</span>`;
     }
-    const fishTitle = isEndless ? L('鲜鱼', 'Fish') : L('已送回', 'Banked');
+    const fishTitle = L('已送回', 'Banked');
     if (fishTitle !== this.lastHudFishLabelText) {
       this.lastHudFishLabelText = fishTitle;
       this.hudFishLabel.textContent = fishTitle;
     }
-    this.carriedFishLabel.classList.toggle('hidden', isEndless);
-    if (isEndless && hud.levelFishEaten > this.lastFishEaten) this.replayAnimation(this.fishProgressVal, 'bump');
-    this.lastFishEaten = hud.levelFishEaten;
+    this.carriedFishLabel.classList.remove('hidden');
+    const carriedText = L(`嘴里 ${hud.carriedFish} 条`, `Carrying ${hud.carriedFish}`);
+    if (this.carriedFishLabel.textContent !== carriedText) this.carriedFishLabel.textContent = carriedText;
+    if (isEndless && hud.bankedFish > this.lastFishEaten) this.replayAnimation(this.fishProgressVal, 'bump');
+    this.lastFishEaten = hud.bankedFish;
     if (isEndless) {
-      const fishText = String(hud.levelFishEaten);
+      const fishText = String(hud.bankedFish);
       if (fishText !== this.lastFishProgressText) {
         this.lastFishProgressText = fishText;
         this.fishProgressVal.textContent = fishText;
       }
-      const bestFish = Math.max(hud.endlessBestFish, this.progressState.endlessBestFish, hud.levelFishEaten);
+      const bestFish = Math.max(hud.endlessBestFish, this.progressState.endlessBestFish, hud.bankedFish);
       const multStr = hud.speedMultiplier.toFixed(2);
       const dotsKey = `endless|${multStr}|${bestFish}|${hud.isNewEndlessRecord ? 1 : 0}`;
       if (dotsKey !== this.lastFishDotsKey) {
@@ -1634,8 +1844,6 @@ export class GameUiController {
         this.fishGoalDots.innerHTML = `<span class="endless-hud-chip is-mint">${hudIconHtml('bolt', 'pill-ico')}<span>${multStr}x</span></span>${bestBadge}`;
       }
     } else {
-      const carriedText = L(`嘴里 ${hud.carriedFish} 条`, `Carrying ${hud.carriedFish}`);
-      if (this.carriedFishLabel.textContent !== carriedText) this.carriedFishLabel.textContent = carriedText;
       if (hud.bankedFish < this.lastDeliveryTotal) this.resetDelivery();
       const delivery = hud.bankDelivery;
       if (isPlaying && delivery && delivery.total > this.lastDeliveryTotal) {
@@ -1802,8 +2010,8 @@ export class GameUiController {
       let reasonHtml: string;
       if (isTimeout) {
         reasonHtml = `${hudIconHtml('clock', 'reason-ico')}${hudIconHtml('anger', 'reason-ico')}<span>${L(`时间到，还差 ${Math.max(0, hud.targetFish - hud.bankedFish)} 条送回`, `Time’s up · Bank ${Math.max(0, hud.targetFish - hud.bankedFish)} more`)}</span>`;
-      } else if (kind === 'pushed') {
-        reasonHtml = `${hudIconHtml('paw', 'reason-ico')}${hudIconHtml('anger', 'reason-ico')}<span>${L('被挤出', 'Pushed')}</span>`;
+      } else if (kind === 'patrol' || kind === 'pushed') {
+        reasonHtml = `${hudIconHtml('paw', 'reason-ico')}<span>${L('撞到挑担阿姨', 'Peddler collision')}</span>`;
       } else if (kind === 'wrong_stall') {
         reasonHtml = `${hudIconHtml('broom', 'reason-ico')}${hudIconHtml('anger', 'reason-ico')}<span>${L('踩错摊', 'Wrong stall')}</span>`;
       } else if (kind === 'wall_stun') {
@@ -1891,7 +2099,7 @@ export class GameUiController {
       this.speedFx.classList.toggle('is-active', speed > 0.04);
     }
 
-    const layoutKey = `${hud.phase}|${hud.mode}|${chasing ? 1 : 0}|${hud.mouthItem ? 1 : 0}|${hud.onWall ? 1 : 0}|${showTimer ? 1 : 0}|${hud.guide.active ? 1 : 0}|${this.catShop.isVisible() ? 1 : 0}|${this.leaderboard.isVisible() ? 1 : 0}|${this.endingVisible ? 1 : 0}`;
+    const layoutKey = `${hud.phase}|${hud.mode}|${chasing ? 1 : 0}|${hud.mouthItem ? 1 : 0}|${hud.onWall ? 1 : 0}|${showTimer ? 1 : 0}|${hud.guide.active ? 1 : 0}|${this.catShop.isVisible() ? 1 : 0}|${this.leaderboard.isVisible() ? 1 : 0}|${this.pauseExitVisible ? 1 : 0}|${this.endingVisible ? 1 : 0}`;
     if (layoutKey !== this.lastLayoutKey && this.lastViewportW > 0 && this.lastViewportH > 0) {
       this.lastLayoutKey = layoutKey;
       this.updateLayout(this.lastViewportW, this.lastViewportH);
@@ -2012,6 +2220,8 @@ export class GameUiController {
     this.hudStatsCard.style.left = '';
     this.hudStatsCard.style.right = '';
     this.hudTimerPill.style.top = '';
+    this.hudExitBtn.style.top = '';
+    this.hudExitBtn.style.right = '';
     this.hudAggroCard.style.top = '';
     this.hudAggroCard.style.left = '';
     this.hudAggroCard.style.right = '';
@@ -2032,20 +2242,25 @@ export class GameUiController {
       const minTopLogic = -Math.floor(logical.offsetY / scale) + 24;
       const statsTopLogic = Math.max(minTopLogic, topTargetLogic);
 
-      // 竖屏顶部左右并排：左（鲜鱼进度） + 右（商贩仇恨）；倒计时空间充足时同排居中，大号移动端字体时紧贴下沿居中
+      // 竖屏顶部：左上（得分面板） + 右上（退出按钮置于商贩怒气上方，不重叠）
       this.hudStatsCard.style.top = `${statsTopLogic}px`;
-      this.hudAggroCard.style.top = `${statsTopLogic}px`;
+      const exitRightLogic = Math.max(20, Math.ceil((insets.right + 12 - logical.offsetX) / scale));
+      this.hudExitBtn.style.top = `${statsTopLogic}px`;
+      this.hudExitBtn.style.right = `${exitRightLogic}px`;
+      const exitHeightLogic = Math.max(66, this.hudExitBtn.offsetHeight || 72);
+      const aggroTopLogic = statsTopLogic + exitHeightLogic + 12;
+      this.hudAggroCard.style.top = `${aggroTopLogic}px`;
       const statsHeightLogic = Math.max(92, this.hudStatsCard.offsetHeight || 100);
       const aggroHeightLogic = Math.max(82, this.hudAggroCard.offsetHeight || 96);
-      let maxTopBottom = statsTopLogic + Math.max(statsHeightLogic, aggroHeightLogic);
+      let maxTopBottom = Math.max(statsTopLogic + statsHeightLogic, aggroTopLogic + aggroHeightLogic);
 
       if (!this.hudTimerPill.classList.contains('hidden')) {
         const timerH = Math.max(50, this.hudTimerPill.offsetHeight || 56);
         const timerW = Math.max(150, this.hudTimerPill.offsetWidth || 180);
         const statsRight = (this.hudStatsCard.offsetLeft || 20) + (this.hudStatsCard.offsetWidth || 416);
-        const aggroLeft = logical.logicW - 20 - (this.hudAggroCard.offsetWidth || 416);
-        if (aggroLeft - statsRight >= timerW + 16) {
-          const timerTop = statsTopLogic + Math.max(0, Math.round((Math.min(statsHeightLogic, aggroHeightLogic) - timerH) * 0.5));
+        const exitLeft = logical.logicW - exitRightLogic - (this.hudExitBtn.offsetWidth || 180);
+        if (exitLeft - statsRight >= timerW + 16) {
+          const timerTop = statsTopLogic + Math.max(0, Math.round((Math.min(statsHeightLogic, exitHeightLogic) - timerH) * 0.5));
           this.hudTimerPill.style.top = `${timerTop}px`;
         } else {
           const timerTop = maxTopBottom + 10;
@@ -2059,84 +2274,56 @@ export class GameUiController {
       const topLeftExclusions = exclusions.filter(
         (ex) => ex.y <= 4 && ex.x <= 4 && ex.width < viewportW * 0.6,
       );
-      const topRightExclusions = exclusions.filter(
-        (ex) => ex.y <= 4 && ex.x + ex.width >= viewportW - 4 && ex.width < viewportW * 0.6,
-      );
       const fullTopExclusions = exclusions.filter(
         (ex) => ex.y <= 4 && ex.width >= viewportW * 0.6,
       );
 
-      let statsTopLogic = 32;
-      let statsLeftLogic = 32;
+      let baseTopLogic = 32;
       for (const ex of fullTopExclusions) {
-        statsTopLogic = Math.max(statsTopLogic, Math.ceil((ex.y + ex.height + 8 - logical.offsetY) / scale));
+        baseTopLogic = Math.max(baseTopLogic, Math.ceil((ex.y + ex.height + 8 - logical.offsetY) / scale));
       }
+
+      // 得分面板：PC 保持左上角原位不动；移动端固定放左上角并离顶部多留距离，给返回/全屏按钮让出位置
+      let statsTopLogic = baseTopLogic;
+      let statsLeftLogic = 32;
       if (insets.left > 0) {
         statsLeftLogic = Math.max(statsLeftLogic, Math.ceil((insets.left + 8 - logical.offsetX) / scale));
+      }
+      if (this.platform === 'mobile') {
+        let leftClearBottomCss = Math.max(insets.top, 84);
+        for (const ex of topLeftExclusions) {
+          leftClearBottomCss = Math.max(leftClearBottomCss, ex.y + ex.height);
+        }
+        statsTopLogic = Math.max(
+          statsTopLogic,
+          Math.ceil((leftClearBottomCss + 18 - logical.offsetY) / scale),
+        );
       }
       this.hudStatsCard.style.top = `${statsTopLogic}px`;
       this.hudStatsCard.style.left = `${statsLeftLogic}px`;
 
-      let statsCss = this.elementToContainerCss(this.hudStatsCard);
-      for (const ex of topLeftExclusions) {
-        if (rectsIntersect(statsCss, ex)) {
-          const shiftRightCss = ex.x + ex.width + 10 - statsCss.x;
-          statsLeftLogic += Math.ceil(shiftRightCss / scale);
-          this.hudStatsCard.style.left = `${statsLeftLogic}px`;
-          statsCss = this.elementToContainerCss(this.hudStatsCard);
-        }
-      }
-
       // 横屏中间计时器胶囊：贴齐顶部中间安全带
-      this.hudTimerPill.style.top = `${statsTopLogic}px`;
+      this.hudTimerPill.style.top = `${baseTopLogic}px`;
 
-      let aggroTopLogic = 32;
-      let aggroRightLogic = 32;
-      for (const ex of fullTopExclusions) {
-        aggroTopLogic = Math.max(aggroTopLogic, Math.ceil((ex.y + ex.height + 8 - logical.offsetY) / scale));
-      }
-      if (insets.right > 0) {
-        aggroRightLogic = Math.max(aggroRightLogic, Math.ceil((insets.right + 8 - logical.offsetX) / scale));
-      }
+      // 右上角退出按钮：紧贴右上角安全位置；商贩怒气面板排在退出按钮正下方，绝不遮挡
+      const exitRightLogic =
+        insets.right > 0
+          ? Math.max(32, Math.ceil((insets.right + 10 - logical.offsetX) / scale))
+          : 32;
+      const exitTopLogic = baseTopLogic;
+      this.hudExitBtn.style.top = `${exitTopLogic}px`;
+      this.hudExitBtn.style.right = `${exitRightLogic}px`;
+      const exitHeightLogic = Math.max(66, this.hudExitBtn.offsetHeight || 72);
+
+      const aggroTopLogic = exitTopLogic + exitHeightLogic + 14;
+      const aggroRightLogic = exitRightLogic;
       this.hudAggroCard.style.top = `${aggroTopLogic}px`;
       this.hudAggroCard.style.right = `${aggroRightLogic}px`;
-
-      let aggroCss = this.elementToContainerCss(this.hudAggroCard);
-      let aggroIntersectsRight = false;
-      let rightExclusionBottomCss = 0;
-      let rightExclusionLeftCss = viewportW;
-      for (const ex of topRightExclusions) {
-        if (rectsIntersect(aggroCss, ex)) {
-          aggroIntersectsRight = true;
-          rightExclusionBottomCss = Math.max(rightExclusionBottomCss, ex.y + ex.height);
-          rightExclusionLeftCss = Math.min(rightExclusionLeftCss, ex.x);
-        }
-      }
-      if (aggroIntersectsRight) {
-        const candidateRightLogic = Math.ceil((viewportW - rightExclusionLeftCss + 10 - logical.offsetX) / scale);
-        this.hudAggroCard.style.right = `${Math.max(aggroRightLogic, candidateRightLogic)}px`;
-        aggroCss = this.elementToContainerCss(this.hudAggroCard);
-        const timerCss = !this.hudTimerPill.classList.contains('hidden')
-          ? this.elementToContainerCss(this.hudTimerPill)
-          : null;
-        if (
-          rectsIntersect(statsCss, aggroCss) ||
-          aggroCss.x < statsCss.x + statsCss.width + 12 ||
-          (timerCss && rectsIntersect(timerCss, aggroCss))
-        ) {
-          this.hudAggroCard.style.right = `${aggroRightLogic}px`;
-          aggroTopLogic = Math.max(
-            aggroTopLogic,
-            Math.ceil((rightExclusionBottomCss + 10 - logical.offsetY) / scale),
-          );
-          this.hudAggroCard.style.top = `${aggroTopLogic}px`;
-        }
-      }
 
       const statsBottom = statsTopLogic + Math.max(108, this.hudStatsCard.offsetHeight || 118);
       const aggroBottom = aggroTopLogic + Math.max(92, this.hudAggroCard.offsetHeight || 104);
       const timerBottom = !this.hudTimerPill.classList.contains('hidden')
-        ? statsTopLogic + Math.max(58, this.hudTimerPill.offsetHeight || 64)
+        ? baseTopLogic + Math.max(58, this.hudTimerPill.offsetHeight || 64)
         : 0;
       hudBottomLogic = Math.max(statsBottom, aggroBottom, timerBottom);
     }
@@ -2169,6 +2356,7 @@ export class GameUiController {
     );
     this.applyModalSafePadding(this.overModal, this.overCard, viewportW, viewportH, exclusions, insets, isPortrait);
     this.applyModalSafePadding(this.leaderboard.root, this.leaderboard.card, viewportW, viewportH, exclusions, insets, isPortrait);
+    this.applyModalSafePadding(this.pauseExitModal, this.pauseExitCard, viewportW, viewportH, exclusions, insets, isPortrait);
     this.applyModalSafePadding(this.contextLostModal, this.contextLostCard, viewportW, viewportH, exclusions, insets, isPortrait);
 
     // 5. 全屏结局视频右上角「跳过」按钮避让系统刘海与右上胶囊区
@@ -2322,19 +2510,43 @@ export class GameUiController {
     const logical = this.uiStage.logical;
     const scale = Math.max(0.05, logical.scale);
     let topClearCss = insets.top;
-    for (const ex of exclusions) {
-      if (ex.y <= 4) {
-        topClearCss = Math.max(topClearCss, ex.y + ex.height);
+    let headingShiftLeftLogic = 0;
+    if (isPortrait) {
+      for (const ex of exclusions) {
+        if (ex.y <= 4) {
+          topClearCss = Math.max(topClearCss, ex.y + ex.height);
+        }
+      }
+    } else {
+      for (const ex of exclusions) {
+        if (ex.y <= 4 && ex.width >= viewportW * 0.6) {
+          topClearCss = Math.max(topClearCss, ex.y + ex.height);
+        }
+      }
+      // 移动端横屏：左上角「返回 + 猫舍」横向右移让出宿主返回/全屏按钮，把全部纵向空间留给猫咪立绘
+      if (this.platform === 'mobile') {
+        let maxLeftRightEdgeCss = 0;
+        for (const ex of exclusions) {
+          if (ex.y <= 4 && ex.x <= 4 && ex.width < viewportW * 0.5) {
+            maxLeftRightEdgeCss = Math.max(maxLeftRightEdgeCss, ex.x + ex.width);
+          }
+        }
+        if (maxLeftRightEdgeCss > 0) {
+          const padLeftBase = Math.max(26, Math.ceil((insets.left + 12 - logical.offsetX) / scale));
+          const neededLeftLogic = Math.ceil((maxLeftRightEdgeCss + 14 - logical.offsetX) / scale);
+          headingShiftLeftLogic = Math.max(0, neededLeftLogic - padLeftBase);
+        }
       }
     }
-    const padTop = Math.max(isPortrait ? 42 : 24, Math.ceil((topClearCss + 10 - logical.offsetY) / scale));
-    const padBottom = Math.max(isPortrait ? 38 : 26, Math.ceil((insets.bottom + 16 - logical.offsetY) / scale));
+    const padTop = Math.max(isPortrait ? 42 : 20, Math.ceil((topClearCss + 10 - logical.offsetY) / scale));
+    const padBottom = Math.max(isPortrait ? 38 : 20, Math.ceil((insets.bottom + 14 - logical.offsetY) / scale));
     const padLeft = Math.max(26, Math.ceil((insets.left + 12 - logical.offsetX) / scale));
     const padRight = Math.max(26, Math.ceil((insets.right + 12 - logical.offsetX) / scale));
     this.catShop.root.style.paddingTop = `${padTop}px`;
     this.catShop.root.style.paddingBottom = `${padBottom}px`;
     this.catShop.root.style.paddingLeft = `${padLeft}px`;
     this.catShop.root.style.paddingRight = `${padRight}px`;
+    this.catShop.headingEl.style.marginLeft = headingShiftLeftLogic > 0 ? `${headingShiftLeftLogic}px` : '';
     void viewportW;
     void viewportH;
   }
@@ -2484,6 +2696,9 @@ export class GameUiController {
 
   private onPhaseChanged(prev: GamePhase, next: GamePhase, hud: HudSnapshot): void {
     this.resetDelivery();
+    if (next !== 'playing' && this.pauseExitVisible) {
+      this.closePauseExitModal(false);
+    }
     // 原生 lazy 在部分浏览器中仍会预取已隐藏的结算图；首局开始后才交给浏览器。
     const resultPanels = next === 'playing' ? [this.clearModal, this.overModal]
       : next === 'gameover' ? [this.overModal] : next === 'levelclear' ? [this.clearModal] : [];
@@ -2589,6 +2804,7 @@ export class GameUiController {
     this.clearModal.remove();
     this.endingModal.remove();
     this.overModal.remove();
+    this.pauseExitModal.remove();
     this.contextLostModal.remove();
   }
 }

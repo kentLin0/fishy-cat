@@ -49,6 +49,8 @@ export interface BurstOptions {
   sizeScale?: number;
   /** 出生点随机散布半径 */
   jitter?: number;
+  /** 粒子的专属颜色。 */
+  color?: string;
 }
 
 export class ParticlePool {
@@ -66,6 +68,8 @@ export class ParticlePool {
   private readonly maxLife: Float32Array;
   private readonly size: Float32Array;
   private readonly kind: Uint8Array;
+  private readonly colors: Uint32Array;
+  private readonly particleColor = new THREE.Color();
   private count = 0;
   private readonly matrix = new THREE.Matrix4();
 
@@ -93,6 +97,7 @@ export class ParticlePool {
     this.maxLife = new Float32Array(capacity);
     this.size = new Float32Array(capacity);
     this.kind = new Uint8Array(capacity);
+    this.colors = new Uint32Array(capacity);
   }
 
   get activeCount(): number {
@@ -105,6 +110,7 @@ export class ParticlePool {
     const speedScale = options.speedScale ?? 1;
     const sizeScale = options.sizeScale ?? 1;
     const jitter = options.jitter ?? 0;
+    const color = options.color ? this.particleColor.set(options.color).getHex() : spec.color.getHex();
     for (let i = 0; i < count; i++) {
       if (this.count >= this.capacity) this.kill(0);
       const idx = this.count++;
@@ -120,6 +126,7 @@ export class ParticlePool {
       this.maxLife[idx] = rand(spec.life);
       this.size[idx] = rand(spec.size) * sizeScale;
       this.kind[idx] = kindIndex;
+      this.colors[idx] = color;
     }
   }
 
@@ -152,7 +159,7 @@ export class ParticlePool {
       this.matrix.makeScale(s, s, s);
       this.matrix.setPosition(this.px[i], this.py[i], this.pz[i]);
       this.mesh.setMatrixAt(i, this.matrix);
-      this.mesh.setColorAt(i, spec.color);
+      this.mesh.setColorAt(i, this.particleColor.setHex(this.colors[i]));
     }
     const shouldUpload = this.count > 0 || this.mesh.count > 0;
     this.mesh.count = this.count;
@@ -186,6 +193,7 @@ export class ParticlePool {
       this.maxLife[i] = this.maxLife[last];
       this.size[i] = this.size[last];
       this.kind[i] = this.kind[last];
+      this.colors[i] = this.colors[last];
     }
     this.count = last;
   }
