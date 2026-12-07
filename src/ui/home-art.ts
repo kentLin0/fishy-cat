@@ -16,6 +16,7 @@ import modeStageCardUrl from '../assets/ui/cards/mode-stage-card.webp';
 import modeEndlessCardUrl from '../assets/ui/cards/mode-endless-card.webp';
 
 import hudFishBadgeUrl from '../assets/ui/home/hud-fish-badge.webp';
+import btnShopWoodUrl from '../assets/ui/home/btn-shop-wood.webp';
 import btnRankWoodUrl from '../assets/ui/home/btn-rank-wood.webp';
 import btnLangWoodUrl from '../assets/ui/home/btn-lang-wood.webp';
 import btnReplayWoodUrl from '../assets/ui/home/btn-replay-wood.webp';
@@ -130,6 +131,7 @@ export const LEVEL_CARD_THEMES: Readonly<Record<number, LevelCardTheme>> = {
 
 export const HOME_UI_ART = {
   fishBadge: hudFishBadgeUrl,
+  btnShopWood: btnShopWoodUrl,
   btnRankWood: btnRankWoodUrl,
   btnLangWood: btnLangWoodUrl,
   btnReplayWood: btnReplayWoodUrl,
@@ -160,6 +162,7 @@ export const RANK_UI_ART = {
 export const HOME_BOOT_IMAGES: readonly string[] = [
   ...Object.values(MODE_CARD_ART),
   HOME_UI_ART.fishBadge,
+  HOME_UI_ART.btnShopWood,
   HOME_UI_ART.btnRankWood,
   HOME_UI_ART.btnLangWood,
   HOME_UI_ART.btnGreenWood,

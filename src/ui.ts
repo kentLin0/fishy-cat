@@ -422,7 +422,7 @@ export class GameUiController {
 
         <div class="home-corner-actions" data-role="title-meta-bar" aria-label="快捷入口">
           <button type="button" class="home-wood-icon-btn home-shop-icon-btn" data-qa="home-open-shop" aria-label="猫舍换猫" title="猫舍换猫">
-            ${stallCircleIconSvg('shop')}
+            <img src="${HOME_UI_ART.btnShopWood}" alt="" draggable="false" />
             <span class="home-icon-tag" data-i18n="home-shop-tag">猫舍</span>
           </button>
           <button type="button" class="home-wood-icon-btn" data-qa="open-leaderboard" aria-label="排行榜" title="排行榜">
@@ -676,11 +676,11 @@ export class GameUiController {
     this.clearModal.innerHTML = `
       <div class="modal-card stall-modal-card stall-art-card stall-theme-clear" data-role="clear-card">
         <div class="stall-art-stage">
-          <img class="stall-frame-bg" loading="lazy" data-src="${STALL_ART.frame}" alt="" draggable="false" />
-          <img class="stall-crate-img" loading="lazy" data-src="${STALL_ART.crateClear}" alt="" draggable="false" />
+          <img class="stall-frame-bg" decoding="sync" data-src="${STALL_ART.frame}" alt="" draggable="false" />
+          <img class="stall-crate-img" decoding="sync" data-src="${STALL_ART.crateClear}" alt="" draggable="false" />
           <h2 class="stall-title-img-wrap" data-role="clear-title" aria-label="本关过关啦！">
             <span class="sr-only" data-role="title-sr">本关过关啦！</span>
-            <img class="stall-title-img art-title-zh" loading="lazy" data-src="${STALL_ART.titleClear}" alt="" draggable="false" />
+            <img class="stall-title-img art-title-zh" decoding="sync" data-src="${STALL_ART.titleClear}" alt="" draggable="false" />
             <span class="stall-title-img art-title-en">${clayTitleEnSvg('clearTitle', 'LEVEL CLEAR!', 'clear')}</span>
           </h2>
           <div class="stall-art-subtitle">
@@ -891,11 +891,11 @@ export class GameUiController {
     this.overModal.innerHTML = `
       <div class="modal-card stall-modal-card stall-art-card stall-theme-gameover" data-role="over-card">
         <div class="stall-art-stage">
-          <img class="stall-frame-bg" loading="lazy" data-src="${STALL_ART.frame}" alt="" draggable="false" />
-          <img class="stall-crate-img" loading="lazy" data-src="${STALL_ART.crateGameover}" alt="" draggable="false" />
+          <img class="stall-frame-bg" decoding="sync" data-src="${STALL_ART.frame}" alt="" draggable="false" />
+          <img class="stall-crate-img" decoding="sync" data-src="${STALL_ART.crateGameover}" alt="" draggable="false" />
           <h2 class="stall-title-img-wrap" data-role="over-title" aria-label="偷鱼翻车啦！">
             <span class="sr-only" data-role="title-sr">偷鱼翻车啦！</span>
-            <img class="stall-title-img art-title-zh" loading="lazy" data-src="${STALL_ART.titleGameover}" alt="" draggable="false" />
+            <img class="stall-title-img art-title-zh" decoding="sync" data-src="${STALL_ART.titleGameover}" alt="" draggable="false" />
             <span class="stall-title-img art-title-en">${clayTitleEnSvg('overTitle', 'BUSTED!', 'gameover')}</span>
           </h2>
           <div class="stall-art-subtitle">
@@ -2437,35 +2437,69 @@ export class GameUiController {
         logical,
       );
 
-      if (topLeftExclusions.length > 0) {
+      if (topLeftExclusions.length > 0 || this.platform === 'mobile') {
         const fishW = this.homeFishBadge.offsetWidth || 300;
         const fishH = this.homeFishBadge.offsetHeight || 132;
         const origFishCss = logicalRectToCss(
           { x: padLeft, y: padTop, width: fishW, height: fishH },
           logical,
         );
-        let shiftRightCss = 0;
+        let maxTopLeftRightCss = 0;
         let maxLeftBottomCss = 0;
         for (const ex of topLeftExclusions) {
+          maxTopLeftRightCss = Math.max(maxTopLeftRightCss, ex.x + ex.width);
           if (rectsIntersect(origFishCss, ex)) {
-            shiftRightCss = Math.max(shiftRightCss, ex.x + ex.width + 12 - origFishCss.x);
             maxLeftBottomCss = Math.max(maxLeftBottomCss, ex.y + ex.height);
           }
         }
-        if (shiftRightCss > 0) {
-          const shiftRightLogic = Math.ceil(shiftRightCss / scale);
+        if (this.platform === 'mobile') {
+          // 移动端横屏：让鱼数角标尽量贴近左侧边缘，同时仍为真实宿主按钮留出清爽安全间隙
+          const minSafeLeftCss = insets.left + 8;
+          const targetLeftCss =
+            topLeftExclusions.length > 0
+              ? Math.max(minSafeLeftCss, Math.min(maxTopLeftRightCss, insets.left + 96) + 8)
+              : insets.left + 12;
+          const minShiftLogic = Math.ceil((minSafeLeftCss - origFishCss.x) / scale);
+          const shiftLogic = Math.max(
+            minShiftLogic,
+            Math.round((targetLeftCss - origFishCss.x) / scale),
+          );
           const shiftedFishCss = logicalRectToCss(
-            { x: padLeft + shiftRightLogic, y: padTop, width: fishW, height: fishH },
+            { x: padLeft + shiftLogic, y: padTop, width: fishW, height: fishH },
             logical,
           );
           if (
             rectsIntersect(shiftedFishCss, logoCss) ||
             shiftedFishCss.x + shiftedFishCss.width + 10 > logoCss.x
           ) {
-            const shiftDownLogic = Math.ceil(Math.max(0, maxLeftBottomCss + 12 - origFishCss.y) / scale);
+            const fallbackBottom = Math.max(maxLeftBottomCss, insets.top + 88);
+            const shiftDownLogic = Math.ceil(Math.max(0, fallbackBottom + 12 - origFishCss.y) / scale);
             this.homeFishBadge.style.marginTop = `${shiftDownLogic}px`;
-          } else {
-            this.homeFishBadge.style.marginLeft = `${shiftRightLogic}px`;
+          } else if (shiftLogic !== 0) {
+            this.homeFishBadge.style.marginLeft = `${shiftLogic}px`;
+          }
+        } else {
+          let shiftRightCss = 0;
+          for (const ex of topLeftExclusions) {
+            if (rectsIntersect(origFishCss, ex)) {
+              shiftRightCss = Math.max(shiftRightCss, ex.x + ex.width + 12 - origFishCss.x);
+            }
+          }
+          if (shiftRightCss > 0) {
+            const shiftRightLogic = Math.ceil(shiftRightCss / scale);
+            const shiftedFishCss = logicalRectToCss(
+              { x: padLeft + shiftRightLogic, y: padTop, width: fishW, height: fishH },
+              logical,
+            );
+            if (
+              rectsIntersect(shiftedFishCss, logoCss) ||
+              shiftedFishCss.x + shiftedFishCss.width + 10 > logoCss.x
+            ) {
+              const shiftDownLogic = Math.ceil(Math.max(0, maxLeftBottomCss + 12 - origFishCss.y) / scale);
+              this.homeFishBadge.style.marginTop = `${shiftDownLogic}px`;
+            } else {
+              this.homeFishBadge.style.marginLeft = `${shiftRightLogic}px`;
+            }
           }
         }
       }

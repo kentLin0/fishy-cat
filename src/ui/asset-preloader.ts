@@ -1,8 +1,71 @@
-import { HOME_BOOT_IMAGES } from './home-art';
+import { HOME_BOOT_IMAGES, HOME_UI_ART, LEVEL_CARD_ART, RANK_UI_ART } from './home-art';
 import { HUD_ICONS } from './hud-art';
+import { STALL_ART } from './stall-modal';
 
 // 模式卡上的小图标也属于首屏；结算、排行榜、实战 HUD 不应抢这批资源的带宽或解码时间。
 const BOOT_IMAGES = [...HOME_BOOT_IMAGES, HUD_ICONS.paw, HUD_ICONS.clock, HUD_ICONS.bolt, HUD_ICONS.trophy];
+
+// 首屏揭幕后高优先级预加载结算框、按钮与 HUD 图标，杜绝弹出瞬间短暂空白。
+const SECONDARY_URGENT_IMAGES: readonly string[] = [
+  ...Object.values(STALL_ART),
+  ...Object.values(HUD_ICONS),
+  HOME_UI_ART.btnOrangeWood,
+  HOME_UI_ART.btnReplayWood,
+  HOME_UI_ART.btnCloseWood,
+  HOME_UI_ART.btnArrowLeft,
+  HOME_UI_ART.badgeLock,
+  HOME_UI_ART.badgeCleared,
+];
+
+const SECONDARY_IDLE_IMAGES: readonly string[] = [
+  ...Object.values(RANK_UI_ART),
+  ...Object.values(LEVEL_CARD_ART),
+];
+
+// 常驻持有已解码图片实例，避免浏览器在未打开弹窗前把离屏解码缓存回收。
+const preloadedSecondaryImages: HTMLImageElement[] = [];
+let secondaryPreloadPromise: Promise<void> | null = null;
+
+function warmUrlList(urls: readonly string[]): Promise<void> {
+  return Promise.allSettled(
+    urls.map((url) => {
+      const img = new Image();
+      img.decoding = 'sync';
+      img.src = url;
+      preloadedSecondaryImages.push(img);
+      return waitImageDecoded(img);
+    }),
+  ).then(() => undefined);
+}
+
+/**
+ * 在首屏渲染就绪后立即激活结算弹窗的 data-src 并预解码二级界面资源，
+ * 保证玩家在过关、翻车、打开选关或排行榜时零白屏、零闪烁。
+ */
+export function preloadSecondaryUiAssets(uiRoot: HTMLElement): Promise<void> {
+  if (secondaryPreloadPromise) return secondaryPreloadPromise;
+
+  const pendingDomTasks: Promise<unknown>[] = [];
+  for (const img of uiRoot.querySelectorAll<HTMLImageElement>('img[data-src]')) {
+    const src = img.dataset.src;
+    if (!src) continue;
+    img.removeAttribute('loading');
+    img.decoding = 'sync';
+    img.src = src;
+    delete img.dataset.src;
+    preloadedSecondaryImages.push(img);
+    pendingDomTasks.push(waitImageDecoded(img));
+  }
+
+  secondaryPreloadPromise = Promise.allSettled([
+    ...pendingDomTasks,
+    warmUrlList(SECONDARY_URGENT_IMAGES),
+  ])
+    .then(() => warmUrlList(SECONDARY_IDLE_IMAGES))
+    .then(() => undefined);
+
+  return secondaryPreloadPromise;
+}
 
 export interface AssetPreloadOptions {
   uiRoot: HTMLElement;

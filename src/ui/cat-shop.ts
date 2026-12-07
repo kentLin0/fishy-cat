@@ -90,11 +90,13 @@ export class CatShopOverlay {
   private readonly detailName: HTMLSpanElement;
   private readonly detailTagline: HTMLSpanElement;
   private readonly actionBtn: HTMLButtonElement;
+  private readonly shadowEl: HTMLDivElement;
   private readonly cardMap = new Map<CatId, HTMLButtonElement>();
   private readonly figureMap = new Map<CatId, HTMLImageElement>();
 
   private visible = false;
   private previewCatId: CatId = DEFAULT_CAT_ID;
+  private switchTimer = 0;
   private progress: PlayerProgressState = {
     fishBalance: 0,
     totalFishEarned: 0,
@@ -146,6 +148,7 @@ export class CatShopOverlay {
     this.headingEl = this.root.querySelector<HTMLDivElement>('[data-role="shop-heading"]')!;
     this.walletPillsEl = this.root.querySelector<HTMLDivElement>('[data-role="shop-wallet-pills"]')!;
     const figureStage = this.root.querySelector<HTMLDivElement>('[data-role="shop-figure-stage"]')!;
+    this.shadowEl = figureStage.querySelector<HTMLDivElement>('.shop-figure-shadow')!;
     this.gridEl = this.root.querySelector<HTMLDivElement>('[data-role="shop-grid"]')!;
     this.detailName = this.root.querySelector<HTMLSpanElement>('[data-role="shop-detail-name"]')!;
     this.detailTagline = this.root.querySelector<HTMLSpanElement>('[data-role="shop-detail-tagline"]')!;
@@ -226,6 +229,7 @@ export class CatShopOverlay {
     if (this.visible) return;
     void preloadCatShopAssets();
     this.visible = true;
+    this.clearFigureTransition();
     this.previewCatId = SHOP_CAT_LIST.some((c) => c.id === this.progress.selectedCat)
       ? this.progress.selectedCat
       : DEFAULT_CAT_ID;
@@ -236,14 +240,42 @@ export class CatShopOverlay {
 
   close(): void {
     if (!this.visible) return;
+    this.clearFigureTransition();
     this.visible = false;
     this.root.classList.add('hidden');
     this.handlers.onVisibilityChange();
   }
 
+  private clearFigureTransition(): void {
+    if (this.switchTimer) {
+      window.clearTimeout(this.switchTimer);
+      this.switchTimer = 0;
+    }
+    for (const fig of this.figureMap.values()) {
+      fig.classList.remove('is-leaving', 'is-entering');
+    }
+    this.shadowEl.classList.remove('is-switching');
+  }
+
   private previewCat(catId: CatId): void {
+    if (catId === this.previewCatId) return;
+    const prevId = this.previewCatId;
+    this.clearFigureTransition();
     this.previewCatId = catId;
     this.renderState();
+
+    const prevFig = this.figureMap.get(prevId);
+    const nextFig = this.figureMap.get(catId);
+    if (prevFig && nextFig && prevFig !== nextFig) {
+      // 强制回流以支持连续点击不同猫咪时重播动画
+      void nextFig.offsetWidth;
+      prevFig.classList.add('is-leaving');
+      nextFig.classList.add('is-entering');
+      this.shadowEl.classList.add('is-switching');
+      this.switchTimer = window.setTimeout(() => {
+        this.clearFigureTransition();
+      }, 310);
+    }
   }
 
   private handlePrimaryAction(): void {
@@ -383,6 +415,7 @@ export class CatShopOverlay {
   }
 
   dispose(): void {
+    this.clearFigureTransition();
     this.root.remove();
   }
 }

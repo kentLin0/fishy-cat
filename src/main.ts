@@ -18,7 +18,7 @@ import { preloadCatGlb, preloadYuziGlb } from './yuzi-glb';
 import { preloadCoreVendorGlbs, preloadRemainingVendorGlbs } from './vendor-glb';
 import { CAT_SHOP_ENABLED, GameUiController } from './ui';
 import { preloadCatShopAssets } from './ui/cat-shop';
-import { preloadGameVisualAssets } from './ui/asset-preloader';
+import { preloadGameVisualAssets, preloadSecondaryUiAssets } from './ui/asset-preloader';
 import { failLoadingScreen, finishLoadingScreen, getLoadingState, setLoadingStage } from './loading';
 import patrolPush from './assets/video/patrol-push.mp4?url';
 import patrolDrop from './assets/video/patrol-drop.mp4?url';
@@ -655,6 +655,7 @@ function renderLoop(now: number): void {
 
   if (backgroundVendorsPending && !getLoadingState().visible) {
     backgroundVendorsPending = false;
+    void preloadSecondaryUiAssets(uiStage.root);
     void preloadCatShopAssets();
     preloadAllPatrolVideos();
     void game!.preloadMarketProps(maxAnisotropy);
@@ -798,6 +799,7 @@ void assetPreload.ready.then(() => {
   rafId = requestAnimationFrame(renderLoop);
   if (!headlessShotMode) {
     backgroundVendorsPending = true;
+    void preloadSecondaryUiAssets(uiStage.root);
     void preloadCatShopAssets();
     preloadAllPatrolVideos();
     game?.startTitleMusic();
