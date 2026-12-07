@@ -125,6 +125,8 @@ export interface HudSnapshot {
   escapedCount: number;
   onWall: boolean;
   wallSide: WallSide;
+  electrifiedWallSide: WallSide;
+  electrocuted: boolean;
   wallBoost: boolean;
   wallCombo: number;
   lightningLevel: number; // 0..1 速度越快越白越像闪电
@@ -202,6 +204,8 @@ export interface GameProbeSnapshot {
     escapedCount: number;
     onWall: boolean;
     wallSide: WallSide;
+    electrifiedWallSide: WallSide;
+    electrocuted: boolean;
     wallBoost: boolean;
     wallCombo: number;
     wallTapRate: number;

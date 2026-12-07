@@ -1,14 +1,13 @@
 import { HOME_BOOT_IMAGES, HOME_UI_ART, LEVEL_CARD_ART, RANK_UI_ART } from './home-art';
-import { HUD_ICONS } from './hud-art';
+import { HUD_ICONS, HUD_PRELOAD_URLS } from './hud-art';
 import { STALL_ART } from './stall-modal';
 
-// 模式卡上的小图标也属于首屏；结算、排行榜、实战 HUD 不应抢这批资源的带宽或解码时间。
-const BOOT_IMAGES = [...HOME_BOOT_IMAGES, HUD_ICONS.paw, HUD_ICONS.clock, HUD_ICONS.bolt, HUD_ICONS.trophy];
+// 模式卡与实战 HUD 卡片底框、图标、进度条在首屏加载期间即完成下载与同步解码，保证首次进关零透明延迟。
+const BOOT_IMAGES = [...HOME_BOOT_IMAGES, ...HUD_PRELOAD_URLS];
 
-// 首屏揭幕后高优先级预加载结算框、按钮与 HUD 图标，杜绝弹出瞬间短暂空白。
+// 首屏揭幕后高优先级预加载结算框、按钮资源，杜绝弹出瞬间短暂空白。
 const SECONDARY_URGENT_IMAGES: readonly string[] = [
   ...Object.values(STALL_ART),
-  ...Object.values(HUD_ICONS),
   HOME_UI_ART.btnOrangeWood,
   HOME_UI_ART.btnReplayWood,
   HOME_UI_ART.btnCloseWood,
@@ -100,10 +99,14 @@ export function preloadGameVisualAssets({ uiRoot, extraTasks = [], timeoutMs = 1
   const nodes = new Map(Array.from(uiRoot.querySelectorAll<HTMLImageElement>('img[src]'), img => [img.src, img]));
   const tasks: Promise<unknown>[] = BOOT_IMAGES.map(url => {
     const existing = nodes.get(new URL(url, document.baseURI).href);
-    if (existing) return waitImageDecoded(existing);
+    if (existing) {
+      preloadedSecondaryImages.push(existing);
+      return waitImageDecoded(existing);
+    }
     const img = new Image();
-    img.decoding = 'async';
+    img.decoding = 'sync';
     img.src = url;
+    preloadedSecondaryImages.push(img);
     return waitImageDecoded(img);
   });
   if (document.fonts) tasks.push(document.fonts.ready);

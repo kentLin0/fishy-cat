@@ -1023,6 +1023,34 @@ export class GameAudio {
     this.playTone(220, 120, 0.28, 'triangle', 0.09, 0.26);
   }
 
+  /** 下墙时围墙通电合闸声 */
+  playWallElectrify(): void {
+    const o = this.sfxOut();
+    if (!o) return;
+    const now = o.ctx.currentTime;
+    spark(o.ctx, o.bus, now + 0.002, 0.045, 1.15);
+    this.playTone(320, 960, 0.09, 'sawtooth', 0.075, 0);
+    this.playTone(980, 520, 0.12, 'triangle', 0.07, 0.045);
+    this.countSfx('wall-electrify');
+  }
+
+  /** 跳上通电围墙被电击时的卡通高频高压滋啦颤音 */
+  playElectrocute(): void {
+    this.duckMusic(0.42, 0.25, 0.55);
+    const o = this.sfxOut();
+    if (o) {
+      const now = o.ctx.currentTime;
+      for (let i = 0; i < 6; i++) {
+        spark(o.ctx, o.bus, now + i * 0.085, 0.052, 1.35);
+      }
+    }
+    for (let i = 0; i < 6; i++) {
+      this.playTone(135 + (i % 2) * 55, 185 + (i % 2) * 70, 0.085, 'sawtooth', 0.11, i * 0.085);
+      this.playTone(620 + (i % 2) * 290, 440 + (i % 2) * 210, 0.08, 'square', 0.055, i * 0.085);
+    }
+    this.countSfx('wall-electrocute');
+  }
+
   playEscapeSuccess(): void {
     this.duckMusic(0.45, 0.35, 0.7);
     this.playTone(523.25, 523.25, 0.12, 'triangle', 0.13, 0);

@@ -5151,11 +5151,11 @@ html, body {
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .stall-art-stage {
-  width: 820px;
+  width: 760px;
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .stall-img-btn-label {
-  font-size: 33px;
+  font-size: 31px;
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .stall-external-dock {

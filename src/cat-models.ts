@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { getCatDefinition, getCatLightningColor, type CatId } from './cats';
 import { createCatTextureBundle } from './cat-textures';
 import { CatPawRig } from './cat-gait';
+import { CatSkeletonRig, ElectrocuteCoatController } from './cat-skeleton';
 import { createYuziGlbCatRig } from './yuzi-glb';
 import {
   GeometryTracker,
@@ -1196,6 +1197,10 @@ export function createDetailedCatModel(catId: CatId, mats: MaterialLibrary): Cat
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
+  const skeleton = new CatSkeletonRig();
+  bodyGroup.add(skeleton.root);
+  const electrocuteExclude = new Set<THREE.Material>([boostTrailMat]);
+
   const shadowDisc = createContactShadowMesh(mats, geo, spec.shadowSize[0], spec.shadowSize[1]);
   root.add(shadowDisc);
 
@@ -1783,6 +1788,7 @@ export function createDetailedCatModel(catId: CatId, mats: MaterialLibrary): Cat
   };
 
   const mouthItems = createMouthItems(mats, headGroup, spec.mouthFishPos, 1.26);
+  const electrocuteCoat = new ElectrocuteCoatController(ownedMaterials, electrocuteExclude);
   return {
     catId,
     root,
@@ -1811,6 +1817,7 @@ export function createDetailedCatModel(catId: CatId, mats: MaterialLibrary): Cat
     shadowDisc,
     pose: spec.pose,
     applyLightning,
+    setElectrocute: (intensity, phase) => electrocuteCoat.apply(intensity, phase, skeleton),
     setMouthOpen: dynamicMouthGroup
       ? (rawOpen: number) => {
           const open = Math.max(0, Math.min(1, Number.isFinite(rawOpen) ? rawOpen : 0));
@@ -1819,6 +1826,7 @@ export function createDetailedCatModel(catId: CatId, mats: MaterialLibrary): Cat
         }
       : undefined,
     disposeCoat() {
+      skeleton.dispose();
       snakeBody.dispose();
       textures.dispose();
       for (const m of ownedMaterials) m.dispose();

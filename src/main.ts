@@ -24,6 +24,7 @@ import patrolPush from './assets/video/patrol-push.mp4?url';
 import patrolDrop from './assets/video/patrol-drop.mp4?url';
 import patrolStun from './assets/video/patrol-stun.mp4?url';
 import patrolEnd from './assets/video/patrol-end.mp4?url';
+import wallElectric from './assets/video/wall-electric.mp4?url';
 import type { GameConfig, GameProbeSnapshot } from './types';
 
 // 必须在任何 markReady() 之前初始化平台桥接服务与自动双语引擎（绝不 await 阻塞首帧）
@@ -136,6 +137,7 @@ let currentDpr = 1;
 let isPageHidden = document.hidden;
 let isHostPaused = false;
 let isUserPaused = false;
+let isRuleDemoPaused = false;
 let isContextLost = false;
 let rafId = 0;
 let lastTs = performance.now();
@@ -148,8 +150,8 @@ let lastVendorUpgrade = -Infinity;
 let backgroundVendorsPending = false;
 let finaleWarmRequested = false;
 
-// 关卡前挑担阿姨规则演示视频：首屏揭幕后后台预加载为 Blob URL，确保切关弹窗秒播；若尚未缓存完则在视频框内展示清晰 Loading。
-const PATROL_VIDEO_URLS = [patrolPush, patrolDrop, patrolStun, patrolEnd] as const;
+// 关卡前规则演示视频：首屏揭幕后后台预加载为 Blob URL，确保切关弹窗秒播；若尚未缓存完则在视频框内展示清晰 Loading。
+const PATROL_VIDEO_URLS = [wallElectric, patrolPush, patrolDrop, patrolStun, patrolEnd] as const;
 const patrolVideoBlobUrls = new Map<string, string>();
 const patrolVideoLoads = new Map<string, Promise<string>>();
 
@@ -179,21 +181,112 @@ function preloadAllPatrolVideos(): void {
   }
 }
 
-// 新规则先播放预录二维演示；关闭前尚未开始关卡，也不会消耗游戏时间。
+// 新规则先播放预录二维演示：进关前仅首次自动弹出，看过/关闭后记忆；局内点击右上角问号可随时暂停回看。
+const SEEN_RULE_DEMOS_STORAGE_KEY = 'fishy_hajimi_seen_rule_demos_v1';
+
+interface RuleDemoSpec {
+  key: string;
+  video: string;
+  title: string;
+  text: string;
+}
+
+function loadSeenRuleDemos(): Set<string> {
+  const seen = new Set<string>();
+  try {
+    const raw = window.localStorage.getItem(SEEN_RULE_DEMOS_STORAGE_KEY);
+    if (!raw) return seen;
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (typeof item === 'string' && item) seen.add(item);
+      }
+    }
+  } catch {
+    /* 无痕模式或受限环境忽略本地读取错误 */
+  }
+  return seen;
+}
+
+const seenRuleDemos = loadSeenRuleDemos();
+
+function markRuleDemoSeen(key: string): void {
+  if (!key || seenRuleDemos.has(key)) return;
+  seenRuleDemos.add(key);
+  try {
+    window.localStorage.setItem(SEEN_RULE_DEMOS_STORAGE_KEY, JSON.stringify([...seenRuleDemos]));
+  } catch {
+    /* 无痕模式或受限环境忽略本地写入错误 */
+  }
+}
+
+function getRuleDemoSpec(level: number, matchStageRange = false): RuleDemoSpec | null {
+  if (level === 0) {
+    return {
+      key: 'endless',
+      video: patrolEnd,
+      title: L('无限模式注意', 'Endless mode'),
+      text: L('无限模式：碰到挑担阿姨，本局立即结束。', 'Endless: a collision ends the run.'),
+    };
+  }
+  if (level === 1) {
+    return {
+      key: 'lv1',
+      video: wallElectric,
+      title: L('小心通电围墙', 'Watch the electrified wall'),
+      text: L('从围墙下来后该侧栏杆会通蓝电，去另一边上墙才能断电！', 'Dropping from a wall electrifies it. Climb the opposite wall to discharge it!'),
+    };
+  }
+  if (matchStageRange ? level >= 2 && level <= 3 : level === 2) {
+    return {
+      key: 'lv2',
+      video: patrolPush,
+      title: L('小心挑担阿姨', 'Watch the peddler'),
+      text: L('第 2—3 关：碰到会被往后推，左右绕开或上墙。', 'Stages 2–3: she pushes you back. Dodge or climb.'),
+    };
+  }
+  if (matchStageRange ? level >= 4 && level <= 6 : level === 4) {
+    return {
+      key: 'lv4',
+      video: patrolDrop,
+      title: L('挑担阿姨升级了', 'A new peddler hazard'),
+      text: L('第 4—6 关：碰到会掉落嘴里最后一件鱼或面包。', 'Stages 4–6: a collision drops your last fish or bread.'),
+    };
+  }
+  if (matchStageRange ? level >= 7 && level <= 9 : level === 7) {
+    return {
+      key: 'lv7',
+      video: patrolStun,
+      title: L('碰撞会眩晕', 'Collisions now stun'),
+      text: L('第 7—9 关：碰到会掉落最后一件货，还会眩晕。', 'Stages 7–9: a collision drops your last item and stuns you.'),
+    };
+  }
+  if (matchStageRange ? level >= 10 : level === 10) {
+    return {
+      key: 'lv10',
+      video: patrolEnd,
+      title: L('最后一关要小心', 'The final stage'),
+      text: L('第 10 关：碰到挑担阿姨，本局立即结束。', 'Stage 10: a collision ends the run.'),
+    };
+  }
+  return null;
+}
+
 let patrolDemoOpen = false;
-function showPatrolDemo(level: number, start: () => void): void {
+let dismissActivePatrolDemo: (() => void) | null = null;
+
+function openPatrolDemoModal(
+  spec: RuleDemoSpec,
+  mode: 'pre-start' | 'manual-review',
+  onDone: () => void,
+): void {
   if (patrolDemoOpen) return;
-  const demo = level === 2 ? { video: patrolPush, title: L('小心挑担阿姨', 'Watch the peddler'), text: L('第 2—3 关：碰到会被往后推，左右绕开或上墙。', 'Stages 2–3: she pushes you back. Dodge or climb.') }
-    : level === 4 ? { video: patrolDrop, title: L('挑担阿姨升级了', 'A new peddler hazard'), text: L('第 4—6 关：碰到会掉落嘴里最后一件鱼或面包。', 'Stages 4–6: a collision drops your last fish or bread.') }
-      : level === 7 ? { video: patrolStun, title: L('碰撞会眩晕', 'Collisions now stun'), text: L('第 7—9 关：碰到会掉落最后一件货，还会眩晕。', 'Stages 7–9: a collision drops your last item and stuns you.') }
-        : level === 10 ? { video: patrolEnd, title: L('最后一关要小心', 'The final stage'), text: L('第 10 关：碰到挑担阿姨，本局立即结束。', 'Stage 10: a collision ends the run.') }
-          : level === 0 ? { video: patrolEnd, title: L('无限模式注意', 'Endless mode'), text: L('无限模式：碰到挑担阿姨，本局立即结束。', 'Endless: a collision ends the run.') } : null;
-  if (!demo) { start(); return; }
   patrolDemoOpen = true;
   const overlay = document.createElement('div');
   overlay.className = 'patrol-demo';
   overlay.dataset.qa = 'patrol-demo';
-  const cachedUrl = patrolVideoBlobUrls.get(demo.video);
+  overlay.dataset.mode = mode === 'manual-review' ? 'review' : 'pre-start';
+  const cachedUrl = patrolVideoBlobUrls.get(spec.video);
   overlay.innerHTML = `
     <div class="patrol-demo-card" role="dialog" aria-modal="true" aria-labelledby="patrol-demo-title">
       <div class="patrol-demo-title" id="patrol-demo-title"></div>
@@ -214,11 +307,14 @@ function showPatrolDemo(level: number, start: () => void): void {
   video.muted = true;
   video.defaultMuted = true;
   video.playsInline = true;
+  video.loop = mode === 'manual-review';
   const close = overlay.querySelector('button')!;
-  overlay.querySelector('.patrol-demo-title')!.textContent = demo.title;
+  overlay.querySelector('.patrol-demo-title')!.textContent = spec.title;
   loadingText.textContent = L('正在加载演示画面…', 'Loading preview…');
-  overlay.querySelector('p')!.textContent = demo.text;
-  close.textContent = L('知道了，开始', 'Got it, start');
+  overlay.querySelector('p')!.textContent = spec.text;
+  close.textContent = mode === 'manual-review'
+    ? L('知道了，继续', 'Got it, resume')
+    : L('知道了，开始', 'Got it, start');
 
   const setMediaLoading = (loading: boolean): void => {
     mediaWrap.classList.toggle('is-loading', loading);
@@ -241,15 +337,32 @@ function showPatrolDemo(level: number, start: () => void): void {
       loadingDelayTimer = 0;
     }
   };
-  const finish = () => {
-    if (finished) return;
-    finished = true;
+  const cleanupOverlay = () => {
     clearTimers();
     video.pause();
     window.removeEventListener('keydown', onKey, true);
     overlay.remove();
     patrolDemoOpen = false;
-    start();
+    if (dismissActivePatrolDemo === forceDismiss) {
+      dismissActivePatrolDemo = null;
+    }
+  };
+  const forceDismiss = () => {
+    if (finished) return;
+    finished = true;
+    cleanupOverlay();
+    if (mode === 'manual-review') {
+      isRuleDemoPaused = false;
+    }
+  };
+  dismissActivePatrolDemo = forceDismiss;
+
+  const finish = () => {
+    if (finished) return;
+    finished = true;
+    markRuleDemoSeen(spec.key);
+    cleanupOverlay();
+    onDone();
   };
   const markVideoReady = () => {
     clearTimers();
@@ -265,11 +378,13 @@ function showPatrolDemo(level: number, start: () => void): void {
   video.addEventListener('waiting', () => {
     if (!finished && video.readyState < 3) setMediaLoading(true);
   });
-  video.addEventListener('ended', finish, { once: true });
+  if (mode === 'pre-start') {
+    video.addEventListener('ended', finish, { once: true });
+  }
   video.addEventListener('error', () => {
-    if (!triedRawFallback && video.src !== demo.video) {
+    if (!triedRawFallback && video.src !== spec.video) {
       triedRawFallback = true;
-      video.src = demo.video;
+      video.src = spec.video;
       video.load();
       void video.play().catch(() => setMediaLoading(false));
       return;
@@ -292,11 +407,11 @@ function showPatrolDemo(level: number, start: () => void): void {
         if (!finished && video.readyState < 2) setMediaLoading(true);
       }, 140);
     }
-    if (srcUrl !== demo.video) {
+    if (srcUrl !== spec.video) {
       fallbackTimer = window.setTimeout(() => {
         if (!finished && !triedRawFallback && video.readyState < 2) {
           triedRawFallback = true;
-          video.src = demo.video;
+          video.src = spec.video;
           video.load();
           void video.play().catch(() => setMediaLoading(false));
         }
@@ -304,15 +419,45 @@ function showPatrolDemo(level: number, start: () => void): void {
     }
     void video.play().catch(() => {
       markVideoReady();
-      /* 手动关闭仍可进入游戏。 */
+      /* 手动关闭仍可进入/继续游戏。 */
     });
   };
   if (cachedUrl) {
     startPlayback(cachedUrl);
   } else {
-    void ensurePatrolVideoUrl(demo.video).then(startPlayback);
+    void ensurePatrolVideoUrl(spec.video).then(startPlayback);
   }
   close.focus();
+}
+
+function showPatrolDemo(level: number, start: () => void): void {
+  if (patrolDemoOpen) return;
+  const spec = getRuleDemoSpec(level, false);
+  if (!spec || seenRuleDemos.has(spec.key)) {
+    start();
+    return;
+  }
+  openPatrolDemoModal(spec, 'pre-start', start);
+}
+
+function openRuleDemoFromHud(): void {
+  if (patrolDemoOpen || !game || isUserPaused) return;
+  const snap = game.getProbeSnapshot(viewportW, viewportH, currentDpr).game;
+  if (snap.phase !== 'playing') return;
+  const demoLevel = snap.mode === 'endless' ? 0 : snap.level;
+  const spec = getRuleDemoSpec(demoLevel, true);
+  if (!spec) return;
+  isRuleDemoPaused = true;
+  game.setUserPaused(true);
+  openPatrolDemoModal(spec, 'manual-review', () => {
+    isRuleDemoPaused = false;
+    lastTs = performance.now();
+    renderQuality.restartWarmup();
+    if (!isPageHidden && !isHostPaused && !isUserPaused && !isContextLost) {
+      game?.setUserPaused(false);
+      applyViewSize();
+    }
+  });
 }
 
 // 只预热猫洞自己的材质，不渲染隐藏的门，也不为整条街编译第二套光照程序。
@@ -371,12 +516,23 @@ uiController = new GameUiController(container, uiStage, safeArea, platform, inpu
   onPreviewLevel: (level) => {
     game?.setSelectedLevel(level);
   },
-  onRestart: () => game?.restartRun(),
+  onRestart: () => {
+    dismissActivePatrolDemo?.();
+    isRuleDemoPaused = false;
+    game?.setUserPaused(false);
+    game?.restartRun();
+  },
   onNextLevel: () => {
     const level = Math.min(10, (game?.getProbeSnapshot(viewportW, viewportH, currentDpr).game.level ?? 0) + 1);
     showPatrolDemo(level, () => game?.startNextLevel());
   },
-  onReturnTitle: () => game?.returnToTitle(),
+  onReturnTitle: () => {
+    dismissActivePatrolDemo?.();
+    isRuleDemoPaused = false;
+    game?.setUserPaused(false);
+    game?.returnToTitle();
+  },
+  onOpenRuleDemo: () => openRuleDemoFromHud(),
   onReload: () => window.location.reload(),
   onToggleSound: () => game?.toggleMuted() ?? false,
   onSelectCat: (catId) => {
@@ -399,13 +555,15 @@ uiController = new GameUiController(container, uiStage, safeArea, platform, inpu
     } else {
       lastTs = performance.now();
       renderQuality.restartWarmup();
-      if (!isPageHidden && !isHostPaused && !isContextLost) {
+      if (!isPageHidden && !isHostPaused && !isRuleDemoPaused && !isContextLost) {
         game?.setUserPaused(false);
         applyViewSize();
       }
     }
   },
   onConfirmExitRun: () => {
+    dismissActivePatrolDemo?.();
+    isRuleDemoPaused = false;
     isUserPaused = false;
     lastTs = performance.now();
     game?.exitRunWithSettlement();
@@ -503,7 +661,7 @@ const unsubHostPause = platformBridge.onHostPause?.((paused) => {
   } else {
     lastTs = performance.now();
     renderQuality.restartWarmup();
-    if (!isPageHidden && !isContextLost && !isUserPaused) {
+    if (!isPageHidden && !isContextLost && !isUserPaused && !isRuleDemoPaused) {
       game?.resumeFromBackground();
       applyViewSize();
     }
@@ -539,7 +697,7 @@ const onVisibilityChange = (): void => {
   } else {
     lastTs = performance.now();
     renderQuality.restartWarmup();
-    if (!isHostPaused && !isUserPaused) {
+    if (!isHostPaused && !isUserPaused && !isRuleDemoPaused && !isContextLost) {
       game?.resumeFromBackground();
       applyViewSize();
     }
@@ -567,7 +725,9 @@ const onContextRestored = (): void => {
   renderQuality.restartWarmup();
   uiController?.setContextLost(false);
   applyViewSize();
-  game?.resumeFromBackground();
+  if (!isPageHidden && !isHostPaused && !isUserPaused && !isRuleDemoPaused) {
+    game?.resumeFromBackground();
+  }
 };
 
 document.addEventListener('visibilitychange', onVisibilityChange);
@@ -642,7 +802,7 @@ window.__GAME_PROBE__ = {
 };
 
 function renderLoop(now: number): void {
-  if (isPageHidden || isHostPaused || isUserPaused || isContextLost) {
+  if (isPageHidden || isHostPaused || isUserPaused || isRuleDemoPaused || isContextLost) {
     lastTs = now;
     rafId = requestAnimationFrame(renderLoop);
     return;
@@ -810,6 +970,7 @@ if (import.meta.hot) {
   import.meta.hot.accept();
   import.meta.hot.dispose(() => {
     isDisposed = true;
+    dismissActivePatrolDemo?.();
     for (const url of patrolVideoBlobUrls.values()) {
       URL.revokeObjectURL(url);
     }

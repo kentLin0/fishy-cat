@@ -54,6 +54,8 @@ export interface UiHandlers {
   onEndingVideoState?: (playing: boolean) => void;
   /** 局内点击右上角「退出」或恢复游玩时切换用户暂停态 */
   onUserPauseChange?: (paused: boolean) => void;
+  /** 局内点击右上角「?」问号按钮手动回看当前关卡规则演示 */
+  onOpenRuleDemo?: () => void;
   /** 局内结算弹窗点击「确认退出」时触发（先结算当前局鱼数/无限纪录，再返回封面） */
   onConfirmExitRun?: () => void;
 }
@@ -87,6 +89,8 @@ export class GameUiController {
   private readonly hudTimerPill: HTMLDivElement;
   private readonly hudTimerIcon: HTMLSpanElement;
   private readonly hudTimerVal: HTMLSpanElement;
+  private readonly hudTopActions: HTMLDivElement;
+  private readonly hudHelpBtn: HTMLButtonElement;
   private readonly hudExitBtn: HTMLButtonElement;
   private readonly hudAggroCard: HTMLDivElement;
   private readonly hudLevelBadge: HTMLSpanElement;
@@ -314,13 +318,21 @@ export class GameUiController {
         <span class="hud-timer-val" data-role="hud-timer-val">${formatClockSeconds(getLevelConfig(1).timeLimitSec)}</span>
       </div>
 
-      <button type="button" class="hud-exit-btn" data-qa="hud-exit" aria-label="暂停并退出本局" title="退出（Esc）">
-        <svg class="hud-exit-ico" viewBox="0 0 28 28" aria-hidden="true">
-          <path d="M12 5H7.5A2.5 2.5 0 0 0 5 7.5v13A2.5 2.5 0 0 0 7.5 23H12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-          <path d="M17.5 9.5L22.5 14l-5 4.5M10.5 14h11.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-        <span data-role="hud-exit-label">退出</span>
-      </button>
+      <div class="hud-top-actions" data-role="hud-top-actions">
+        <button type="button" class="hud-help-btn" data-qa="hud-rule-help" aria-label="查看本关规则演示" title="查看本关规则演示">
+          <svg class="hud-help-ico" viewBox="0 0 28 28" aria-hidden="true">
+            <path d="M10.3 10.4a3.85 3.85 0 0 1 7.5 1.1c0 2.2-3.8 2.6-3.8 5v.6" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="14" cy="21.5" r="1.85" fill="currentColor"/>
+          </svg>
+        </button>
+        <button type="button" class="hud-exit-btn" data-qa="hud-exit" aria-label="暂停并退出本局" title="退出（Esc）">
+          <svg class="hud-exit-ico" viewBox="0 0 28 28" aria-hidden="true">
+            <path d="M12 5H7.5A2.5 2.5 0 0 0 5 7.5v13A2.5 2.5 0 0 0 7.5 23H12" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M17.5 9.5L22.5 14l-5 4.5M10.5 14h11.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <span data-role="hud-exit-label">退出</span>
+        </button>
+      </div>
 
       <div class="hud-card hud-aggro" data-role="hud-aggro">
         <div class="aggro-row">
@@ -348,8 +360,19 @@ export class GameUiController {
     this.hudTimerPill = this.hudBar.querySelector('[data-role="hud-timer"]')!;
     this.hudTimerIcon = this.hudBar.querySelector('[data-role="hud-timer-icon"]')!;
     this.hudTimerVal = this.hudBar.querySelector('[data-role="hud-timer-val"]')!;
+    this.hudTopActions = this.hudBar.querySelector<HTMLDivElement>('[data-role="hud-top-actions"]')!;
+    this.hudHelpBtn = this.hudBar.querySelector<HTMLButtonElement>('[data-qa="hud-rule-help"]')!;
     this.hudExitBtn = this.hudBar.querySelector<HTMLButtonElement>('[data-qa="hud-exit"]')!;
     this.hudAggroCard = this.hudBar.querySelector('[data-role="hud-aggro"]')!;
+    this.hudHelpBtn.addEventListener('pointerdown', (event) => {
+      event.stopPropagation();
+    });
+    this.hudHelpBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.hudHelpBtn.blur();
+      if (this.currentPhase !== 'playing' || this.lastHud?.inFinaleCutscene || this.pauseExitVisible) return;
+      this.handlers.onOpenRuleDemo?.();
+    });
     this.hudExitBtn.addEventListener('pointerdown', (event) => {
       event.stopPropagation();
     });
@@ -1531,6 +1554,10 @@ export class GameUiController {
     this.backToModesBtn.setAttribute('aria-label', backTip);
     this.backToModesBtn.setAttribute('title', backTip);
 
+    const helpTip = L('查看本关规则演示', 'Watch Stage Rule Demo');
+    this.hudHelpBtn.setAttribute('aria-label', helpTip);
+    this.hudHelpBtn.setAttribute('title', helpTip);
+
     const hudExitLabel = this.hudExitBtn.querySelector<HTMLElement>('[data-role="hud-exit-label"]');
     if (hudExitLabel) hudExitLabel.textContent = L('退出', 'Exit');
     this.hudExitBtn.setAttribute('aria-label', L('暂停并退出本局', 'Pause & Exit Run'));
@@ -2220,8 +2247,8 @@ export class GameUiController {
     this.hudStatsCard.style.left = '';
     this.hudStatsCard.style.right = '';
     this.hudTimerPill.style.top = '';
-    this.hudExitBtn.style.top = '';
-    this.hudExitBtn.style.right = '';
+    this.hudTopActions.style.top = '';
+    this.hudTopActions.style.right = '';
     this.hudAggroCard.style.top = '';
     this.hudAggroCard.style.left = '';
     this.hudAggroCard.style.right = '';
@@ -2242,12 +2269,12 @@ export class GameUiController {
       const minTopLogic = -Math.floor(logical.offsetY / scale) + 24;
       const statsTopLogic = Math.max(minTopLogic, topTargetLogic);
 
-      // 竖屏顶部：左上（得分面板） + 右上（退出按钮置于商贩怒气上方，不重叠）
+      // 竖屏顶部：左上（得分面板） + 右上（问号规则回看 + 退出按钮置于商贩怒气上方，不重叠）
       this.hudStatsCard.style.top = `${statsTopLogic}px`;
       const exitRightLogic = Math.max(20, Math.ceil((insets.right + 12 - logical.offsetX) / scale));
-      this.hudExitBtn.style.top = `${statsTopLogic}px`;
-      this.hudExitBtn.style.right = `${exitRightLogic}px`;
-      const exitHeightLogic = Math.max(66, this.hudExitBtn.offsetHeight || 72);
+      this.hudTopActions.style.top = `${statsTopLogic}px`;
+      this.hudTopActions.style.right = `${exitRightLogic}px`;
+      const exitHeightLogic = Math.max(66, this.hudTopActions.offsetHeight || 72);
       const aggroTopLogic = statsTopLogic + exitHeightLogic + 12;
       this.hudAggroCard.style.top = `${aggroTopLogic}px`;
       const statsHeightLogic = Math.max(92, this.hudStatsCard.offsetHeight || 100);
@@ -2258,7 +2285,7 @@ export class GameUiController {
         const timerH = Math.max(50, this.hudTimerPill.offsetHeight || 56);
         const timerW = Math.max(150, this.hudTimerPill.offsetWidth || 180);
         const statsRight = (this.hudStatsCard.offsetLeft || 20) + (this.hudStatsCard.offsetWidth || 416);
-        const exitLeft = logical.logicW - exitRightLogic - (this.hudExitBtn.offsetWidth || 180);
+        const exitLeft = logical.logicW - exitRightLogic - (this.hudTopActions.offsetWidth || 256);
         if (exitLeft - statsRight >= timerW + 16) {
           const timerTop = statsTopLogic + Math.max(0, Math.round((Math.min(statsHeightLogic, exitHeightLogic) - timerH) * 0.5));
           this.hudTimerPill.style.top = `${timerTop}px`;
@@ -2305,15 +2332,15 @@ export class GameUiController {
       // 横屏中间计时器胶囊：贴齐顶部中间安全带
       this.hudTimerPill.style.top = `${baseTopLogic}px`;
 
-      // 右上角退出按钮：紧贴右上角安全位置；商贩怒气面板排在退出按钮正下方，绝不遮挡
+      // 右上角操作区（问号规则演示 + 退出按钮）：紧贴右上角安全位置；商贩怒气面板排在其正下方，绝不遮挡
       const exitRightLogic =
         insets.right > 0
           ? Math.max(32, Math.ceil((insets.right + 10 - logical.offsetX) / scale))
           : 32;
       const exitTopLogic = baseTopLogic;
-      this.hudExitBtn.style.top = `${exitTopLogic}px`;
-      this.hudExitBtn.style.right = `${exitRightLogic}px`;
-      const exitHeightLogic = Math.max(66, this.hudExitBtn.offsetHeight || 72);
+      this.hudTopActions.style.top = `${exitTopLogic}px`;
+      this.hudTopActions.style.right = `${exitRightLogic}px`;
+      const exitHeightLogic = Math.max(66, this.hudTopActions.offsetHeight || 72);
 
       const aggroTopLogic = exitTopLogic + exitHeightLogic + 14;
       const aggroRightLogic = exitRightLogic;
@@ -2615,16 +2642,9 @@ export class GameUiController {
         }
       }
     } else {
-      const centeredTopCss = logical.offsetY + ((logical.logicH - cardHLogic) / 2) * scale;
-      const centeredLeftCss = logical.offsetX + ((logical.logicW - cardWLogic) / 2) * scale;
-      const centeredRect: ExclusionRect = {
-        x: centeredLeftCss,
-        y: centeredTopCss,
-        width: cardWLogic * scale,
-        height: cardHLogic * scale,
-      };
+      // 横屏非全屏下，左右边角的宿主按钮回退框不应把居中的结算大弹窗整块压到底部；仅避让顶部通栏遮挡
       for (const ex of exclusions) {
-        if (ex.y <= 4 && rectsIntersect(centeredRect, ex)) {
+        if (ex.y <= 4 && ex.width >= viewportW * 0.5) {
           reqTopCss = Math.max(reqTopCss, ex.y + ex.height);
         }
       }
@@ -2642,8 +2662,8 @@ export class GameUiController {
 
     const symPadV = Math.max(needTop, needBottom);
     const canKeepSymmetricV = logical.logicH - symPadV * 2 >= cardHLogic;
-    const padTop = canKeepSymmetricV ? symPadV : needTop;
-    const padBottom = canKeepSymmetricV ? symPadV : needBottom;
+    const padTop = canKeepSymmetricV ? symPadV : isPortrait ? needTop : basePadV;
+    const padBottom = canKeepSymmetricV ? symPadV : isPortrait ? needBottom : basePadV;
 
     const symPadH = Math.max(needLeft, needRight);
     const canKeepSymmetricH = logical.logicW - symPadH * 2 >= cardWLogic;

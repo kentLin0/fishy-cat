@@ -11,6 +11,7 @@ import {
 } from './auto-rig';
 import { getCatDefinition, getCatLightningColor, type CatId } from './cats';
 import { CatPawRig } from './cat-gait';
+import { CatSkeletonRig, ElectrocuteCoatController } from './cat-skeleton';
 import {
   GeometryTracker,
   SnakeBody,
@@ -106,6 +107,9 @@ export function createYuziGlbCatRig(mats: MaterialLibrary, catId: GlbCatId = 'yu
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
 
+  const skeleton = new CatSkeletonRig();
+  bodyGroup.add(skeleton.root);
+
   // ── 1. 柔焦脚底接触阴影 ──
   const shadowDisc = createContactShadowMesh(mats, geo, 1.38, 1.72);
   shadowDisc.position.set(0, 0.025, 0.02);
@@ -168,6 +172,8 @@ export function createYuziGlbCatRig(mats: MaterialLibrary, catId: GlbCatId = 'yu
 
   const boostTrailMat = mats.boostTrail.clone();
   clonedMaterials.push(boostTrailMat);
+  const electrocuteExclude = new Set<THREE.Material>([boostTrailMat]);
+  const electrocuteCoat = new ElectrocuteCoatController(clonedMaterials, electrocuteExclude);
   const boostTrail = new THREE.Group();
   boostTrail.position.set(0, 0.44, 1.35);
   boostTrail.visible = false;
@@ -427,9 +433,11 @@ export function createYuziGlbCatRig(mats: MaterialLibrary, catId: GlbCatId = 'yu
     shadowDisc,
     pose: YUZI_GLB_POSE,
     applyLightning,
+    setElectrocute: (intensity, phase) => electrocuteCoat.apply(intensity, phase, skeleton),
     updateGlbAnimation,
     setMouthOpen,
     disposeCoat: () => {
+      skeleton.dispose();
       geo.dispose();
       for (const m of clonedMaterials) m.dispose();
     },

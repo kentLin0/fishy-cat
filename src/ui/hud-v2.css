@@ -800,18 +800,23 @@
   font-size: 32px;
 }
 
-/* ── 10. 局内右上角暖木雕框「退出」按钮（与全站 3D 软黏土胶囊风格一致，带立体木质边缘） ── */
-.cat-hud .hud-exit-btn {
+/* ── 10. 局内右上角操作区（规则问号按钮 + 暖木雕框「退出」按钮，与全站 3D 软黏土风格一致） ── */
+.cat-hud .hud-top-actions {
   position: absolute;
   top: 32px;
   right: 32px;
   z-index: 8;
   display: inline-flex;
   align-items: center;
+  gap: 12px;
+  pointer-events: none;
+}
+
+.cat-hud .hud-help-btn,
+.cat-hud .hud-exit-btn {
+  display: inline-flex;
+  align-items: center;
   justify-content: center;
-  gap: 8px;
-  min-height: 62px;
-  padding: 8px 22px;
   border: 3.5px solid #d59643;
   border-radius: 999px;
   background: linear-gradient(180deg, #fffaf0 0%, #f8e5c2 100%);
@@ -822,21 +827,36 @@
     0 8px 16px rgba(68, 38, 12, 0.26);
   color: #5d3616;
   font-family: var(--ui-font-art);
-  font-size: 24px;
-  font-weight: 700;
-  line-height: 1;
-  white-space: nowrap;
   cursor: pointer;
   pointer-events: auto;
   touch-action: manipulation;
   transition: transform 110ms cubic-bezier(0.34, 1.56, 0.64, 1), filter 120ms ease, box-shadow 110ms ease;
 }
 
+.cat-hud .hud-help-btn {
+  width: 62px;
+  height: 62px;
+  padding: 0;
+  flex: none;
+}
+
+.cat-hud .hud-exit-btn {
+  gap: 8px;
+  min-height: 62px;
+  padding: 8px 22px;
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.cat-hud .hud-help-btn:hover,
 .cat-hud .hud-exit-btn:hover {
   transform: translateY(-2px) scale(1.03);
   filter: brightness(1.03);
 }
 
+.cat-hud .hud-help-btn:active,
 .cat-hud .hud-exit-btn:active {
   transform: translateY(2px) scale(0.95);
   box-shadow:
@@ -845,9 +865,17 @@
     0 4px 10px rgba(68, 38, 12, 0.22);
 }
 
+.cat-hud .hud-help-btn:focus-visible,
 .cat-hud .hud-exit-btn:focus-visible {
   outline: 4px solid #fff8e2;
   outline-offset: 4px;
+}
+
+.hud-help-ico {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  color: #a94f23;
 }
 
 .hud-exit-ico {
@@ -857,17 +885,35 @@
   color: #a94f23;
 }
 
+#game[data-platform='mobile'] .cat-hud .hud-top-actions {
+  gap: 14px;
+}
+
+#game[data-platform='mobile'] .cat-hud .hud-help-btn,
 #game[data-platform='mobile'] .cat-hud .hud-exit-btn {
-  min-height: max(108px, calc(var(--touch-min-design-px, 124px) * 0.88));
-  padding: 12px 30px;
   border-width: 4.5px;
-  font-size: 32px;
-  gap: 10px;
   box-shadow:
     inset 0 3px 2px #fffdf6,
     inset 0 0 0 2px rgba(255, 232, 184, 0.88),
     0 6px 0 #a66531,
     0 10px 20px rgba(68, 38, 12, 0.3);
+}
+
+#game[data-platform='mobile'] .cat-hud .hud-help-btn {
+  width: var(--touch-min-design-px, 124px);
+  height: var(--touch-min-design-px, 124px);
+}
+
+#game[data-platform='mobile'] .cat-hud .hud-exit-btn {
+  min-height: var(--touch-min-design-px, 124px);
+  padding: 12px 30px;
+  font-size: 32px;
+  gap: 10px;
+}
+
+#game[data-platform='mobile'] .hud-help-ico {
+  width: 42px;
+  height: 42px;
 }
 
 #game[data-platform='mobile'] .hud-exit-ico {

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { CatGait, CatPawRig } from './cat-gait';
 import type { ProceduralTextureSet } from './textures';
-import type { StallKind } from './types';
+import type { StallKind, WallSide } from './types';
 import type { HumanoidBoneSet } from './auto-rig';
 import { MarketProps } from './market-props';
 
@@ -612,6 +612,8 @@ export interface CatRig {
   updateGlbAnimation?: (params: GlbCatAnimParams) => void;
   /** 动态控制主角嘴巴张合度（0 = 闭合微笑，1 = 喵叫大张口） */
   setMouthOpen?: (open: number) => void;
+  /** 动画片式触电 X 光透视猫骨闪烁（intensity > 0 激活，0 无损还原材质） */
+  setElectrocute?: (intensity: number, phase: number) => void;
   disposeCoat: () => void;
 }
 
@@ -2125,4 +2127,183 @@ export function createFinaleCatDoorModel(mats: MaterialLibrary, geo: GeometryTra
       glowTex.dispose();
     },
   };
+}
+
+/**
+ * 围墙栏杆头蓝色高压电流系统：
+ * - 单次实例化绘制整排通电侧栏杆头电晕球 + 相邻栏杆头间双层蓝白高压锯齿电弧；
+ * - 精准对准街景栏杆头世界坐标 (sign * WALL_CENTER_X, 3.27, n * 1.8 + 0.9)，零每帧分配。
+ */
+export class WallElectricArcSystem {
+  readonly root = new THREE.Group();
+  private readonly postCount = 56;
+  private readonly segsPerSpan = 3;
+  private readonly arcsPerSpan = 2;
+  private readonly capGlowInst: THREE.InstancedMesh;
+  private readonly capCoreInst: THREE.InstancedMesh;
+  private readonly arcGlowInst: THREE.InstancedMesh;
+  private readonly arcCoreInst: THREE.InstancedMesh;
+  private readonly capGlowMat: THREE.MeshBasicMaterial;
+  private readonly capCoreMat: THREE.MeshBasicMaterial;
+  private readonly arcGlowMat: THREE.MeshBasicMaterial;
+  private readonly arcCoreMat: THREE.MeshBasicMaterial;
+  private readonly geometries: THREE.BufferGeometry[] = [];
+  private readonly mat4 = new THREE.Matrix4();
+  private readonly pos = new THREE.Vector3();
+  private readonly posA = new THREE.Vector3();
+  private readonly posB = new THREE.Vector3();
+  private readonly dir = new THREE.Vector3();
+  private readonly mid = new THREE.Vector3();
+  private readonly quat = new THREE.Quaternion();
+  private readonly scale = new THREE.Vector3();
+  private readonly up = new THREE.Vector3(0, 1, 0);
+
+  constructor() {
+    this.root.visible = false;
+    const capGeo = new THREE.SphereGeometry(1, 10, 8);
+    const segGeo = new THREE.CylinderGeometry(1, 1, 1, 6);
+    this.geometries.push(capGeo, segGeo);
+
+    this.capGlowMat = new THREE.MeshBasicMaterial({
+      color: '#18ccff',
+      transparent: true,
+      opacity: 0.62,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.capCoreMat = new THREE.MeshBasicMaterial({
+      color: '#ebfcff',
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false,
+    });
+    this.arcGlowMat = new THREE.MeshBasicMaterial({
+      color: '#00b4ff',
+      transparent: true,
+      opacity: 0.66,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    this.arcCoreMat = new THREE.MeshBasicMaterial({
+      color: '#f2feff',
+      transparent: true,
+      opacity: 0.96,
+      depthWrite: false,
+    });
+
+    const segCount = (this.postCount - 1) * this.arcsPerSpan * this.segsPerSpan;
+    this.capGlowInst = new THREE.InstancedMesh(capGeo, this.capGlowMat, this.postCount);
+    this.capCoreInst = new THREE.InstancedMesh(capGeo, this.capCoreMat, this.postCount);
+    this.arcGlowInst = new THREE.InstancedMesh(segGeo, this.arcGlowMat, segCount);
+    this.arcCoreInst = new THREE.InstancedMesh(segGeo, this.arcCoreMat, segCount);
+
+    for (const inst of [this.capGlowInst, this.capCoreInst, this.arcGlowInst, this.arcCoreInst]) {
+      inst.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      inst.frustumCulled = false;
+      inst.castShadow = false;
+      inst.receiveShadow = false;
+      inst.renderOrder = 6;
+      this.root.add(inst);
+    }
+  }
+
+  update(side: WallSide, cameraAnchorZ: number, time: number, reducedMotion: boolean): void {
+    if (side === 'none') {
+      this.root.visible = false;
+      return;
+    }
+    this.root.visible = true;
+
+    const sign = side === 'left' ? -1 : 1;
+    const wallX = sign * WORLD_METRICS.WALL_CENTER_X;
+    const capY = WORLD_METRICS.WALL_TOP_Y + 0.04 + WORLD_METRICS.WALL_BAR_HEIGHT + 0.04;
+    const spacing = WORLD_METRICS.WALL_BAR_SPACING;
+    const halfSpan = spacing * 0.5;
+    const nStart = Math.floor((cameraAnchorZ - 88 - halfSpan) / spacing);
+
+    const pulseTick = reducedMotion ? Math.floor(time * 4) : Math.floor(time * 24);
+    const pulse = 1 + (reducedMotion ? 0.06 : 0.16) * Math.sin(time * 26);
+    this.capGlowMat.opacity = 0.48 + 0.22 * Math.abs(Math.sin(time * 21));
+    this.arcGlowMat.opacity = 0.54 + 0.24 * Math.abs(Math.cos(time * 25));
+
+    const hash = (seed: number): number => {
+      const s = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+      return (s - Math.floor(s)) * 2 - 1;
+    };
+
+    for (let k = 0; k < this.postCount; k++) {
+      const n = nStart + k;
+      const z = n * spacing + halfSpan;
+      const glowR = 0.19 * pulse * (0.9 + 0.18 * hash(n * 19 + pulseTick));
+      this.pos.set(wallX, capY, z);
+      this.quat.identity();
+
+      this.scale.setScalar(glowR);
+      this.mat4.compose(this.pos, this.quat, this.scale);
+      this.capGlowInst.setMatrixAt(k, this.mat4);
+
+      this.scale.setScalar(0.098 * (0.92 + 0.12 * hash(n * 7 + pulseTick)));
+      this.mat4.compose(this.pos, this.quat, this.scale);
+      this.capCoreInst.setMatrixAt(k, this.mat4);
+    }
+
+    let arcSegIdx = 0;
+    const jitterAmp = reducedMotion ? 0.07 : 0.17;
+    for (let k = 0; k < this.postCount - 1; k++) {
+      const n = nStart + k;
+      const z0 = n * spacing + halfSpan;
+      const z1 = z0 + spacing;
+
+      for (let arc = 0; arc < this.arcsPerSpan; arc++) {
+        const amp = arc === 0 ? jitterAmp : jitterAmp * 1.35;
+        const yOff = arc === 0 ? 0.02 : -0.04;
+        for (let s = 0; s < this.segsPerSpan; s++) {
+          const t0 = s / this.segsPerSpan;
+          const t1 = (s + 1) / this.segsPerSpan;
+          if (s === 0) {
+            this.posA.set(wallX, capY, z0);
+          } else {
+            const seedA = n * 131 + arc * 37 + s * 13 + pulseTick * 17;
+            this.posA.set(wallX + hash(seedA) * amp, capY + yOff + hash(seedA + 3) * amp * 0.72, THREE.MathUtils.lerp(z0, z1, t0));
+          }
+          if (s === this.segsPerSpan - 1) {
+            this.posB.set(wallX, capY, z1);
+          } else {
+            const seedB = n * 131 + arc * 37 + (s + 1) * 13 + pulseTick * 17;
+            this.posB.set(wallX + hash(seedB) * amp, capY + yOff + hash(seedB + 3) * amp * 0.72, THREE.MathUtils.lerp(z0, z1, t1));
+          }
+
+          this.dir.subVectors(this.posB, this.posA);
+          const len = Math.max(0.001, this.dir.length());
+          this.mid.addVectors(this.posA, this.posB).multiplyScalar(0.5);
+          this.quat.setFromUnitVectors(this.up, this.dir.divideScalar(len));
+
+          const glowR = arc === 0 ? 0.074 : 0.048;
+          const coreR = arc === 0 ? 0.026 : 0.017;
+
+          this.scale.set(glowR, len * 1.04, glowR);
+          this.mat4.compose(this.mid, this.quat, this.scale);
+          this.arcGlowInst.setMatrixAt(arcSegIdx, this.mat4);
+
+          this.scale.set(coreR, len * 1.03, coreR);
+          this.mat4.compose(this.mid, this.quat, this.scale);
+          this.arcCoreInst.setMatrixAt(arcSegIdx, this.mat4);
+          arcSegIdx++;
+        }
+      }
+    }
+
+    this.capGlowInst.instanceMatrix.needsUpdate = true;
+    this.capCoreInst.instanceMatrix.needsUpdate = true;
+    this.arcGlowInst.instanceMatrix.needsUpdate = true;
+    this.arcCoreInst.instanceMatrix.needsUpdate = true;
+  }
+
+  dispose(): void {
+    for (const g of this.geometries) g.dispose();
+    this.capGlowMat.dispose();
+    this.capCoreMat.dispose();
+    this.arcGlowMat.dispose();
+    this.arcCoreMat.dispose();
+  }
 }

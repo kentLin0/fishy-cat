@@ -56,6 +56,7 @@ import {
   createCloudMesh,
   createWallObstacleModel,
   createFinaleCatDoorModel,
+  WallElectricArcSystem,
   type MaterialLibrary,
   type CatRig,
   type FinaleCatDoorRig,
@@ -234,6 +235,7 @@ export class CatGoingOutGame {
   private readonly wallObstacles: WallObstacleEntity[] = [];
   private readonly clouds: CloudEntity[] = [];
   private readonly finaleCatDoor: FinaleCatDoorRig;
+  private readonly wallElectricArcs: WallElectricArcSystem;
   /** 全部粒子共用一个实例化网格（一次绘制调用），对象池复用 */
   private readonly fx: ParticlePool;
   private readonly floatScore: FloatingScore;
@@ -301,6 +303,7 @@ export class CatGoingOutGame {
   // 围墙防盗网蛇形穿梭、按速加速与变白闪电状态
   private onWall = false;
   private wallSide: WallSide = 'none';
+  private electrifiedWallSide: WallSide = 'none';
   private wallVisits = 0;
   private wallRun: { hud: WallRhythmHud; notes: WallNote[]; tickSeconds: number; cursor: number; time: number; jumpAt: number; goAt: number; cueStage: number } | null = null;
   private wallCombo = 0;
@@ -351,6 +354,13 @@ export class CatGoingOutGame {
 
   private stunned = false;
   private stunRemaining = 0;
+  private electrocuted = false;
+  private electrocuteTimer = 0;
+  private electrocuteSide: 'left' | 'right' = 'left';
+  private electrocuteShockPhase = 0;
+  private pendingElectrocuteSide: 'left' | 'right' | null = null;
+  private wallElectricSparkTimer = 0;
+  private electrocuteSparkTimer = 0;
   private caught = false;
   private caughtKind: CaughtKind | undefined = undefined;
   private caughtReason = '';
@@ -534,6 +544,10 @@ export class CatGoingOutGame {
     // 第 10 关终章死胡同白光猫洞（平时隐藏，通关第 10 关时现身在道路尽头）
     this.finaleCatDoor = createFinaleCatDoorModel(this.mats, this.geo);
     this.scene.add(this.finaleCatDoor.root);
+
+    // 围墙栏杆头蓝色高压电流系统
+    this.wallElectricArcs = new WallElectricArcSystem();
+    this.scene.add(this.wallElectricArcs.root);
 
     this.resetWorld('title');
   }
@@ -1043,8 +1057,9 @@ export class CatGoingOutGame {
     }
 
     this.input.setControlsVisible(true);
-    const canUseGround = !this.onWall && !this.stunned;
-    const canUseWall = this.onWall && !this.stunned;
+    const controlLocked = this.stunned || this.electrocuted || this.pendingElectrocuteSide !== null;
+    const canUseGround = !this.onWall && !controlLocked;
+    const canUseWall = this.onWall && !controlLocked;
     const canJumpNow = canUseGround && (!this.transitionActive || this.tableLeapStage === 'down');
     this.input.setAxisControlVisible('move', canUseGround);
     this.input.setActionButtonVisible('jumpWall', canJumpNow);
@@ -1274,7 +1289,7 @@ export class CatGoingOutGame {
 
   triggerJumpOrDrop(): void {
     this.audio.unlock();
-    if (this.phase !== 'playing' || this.stunned || this.levelClearPending) return;
+    if (this.phase !== 'playing' || this.stunned || this.electrocuted || this.pendingElectrocuteSide !== null || this.levelClearPending) return;
     if (this.onWall) {
       this.handleWallKey('down', this.audio.wallTime());
     } else if (!this.transitionActive || this.tableLeapStage === 'down') {
@@ -1286,7 +1301,7 @@ export class CatGoingOutGame {
 
   triggerWallKey(dir: WallKey): void {
     this.audio.unlock();
-    if (this.phase !== 'playing' || this.stunned || !this.onWall || this.levelClearPending) return;
+    if (this.phase !== 'playing' || this.stunned || this.electrocuted || this.pendingElectrocuteSide !== null || !this.onWall || this.levelClearPending) return;
     this.handleWallKey(dir, this.audio.wallTime());
   }
 
@@ -1330,6 +1345,7 @@ export class CatGoingOutGame {
 
     this.onWall = false;
     this.wallSide = 'none';
+    this.electrifiedWallSide = 'none';
     this.wallCombo = 0;
     this.wallBoost = false;
     this.wallBoostTimer = 0;
@@ -1348,6 +1364,14 @@ export class CatGoingOutGame {
 
     this.stunned = false;
     this.stunRemaining = 0;
+    this.electrocuted = false;
+    this.electrocuteTimer = 0;
+    this.electrocuteShockPhase = 0;
+    this.pendingElectrocuteSide = null;
+    this.wallElectricSparkTimer = 0;
+    this.electrocuteSparkTimer = 0;
+    this.cat.setElectrocute?.(0, 0);
+    this.wallElectricArcs.update('none', 0, 0, this.reducedMotion);
     this.caught = false;
     this.caughtKind = undefined;
     this.caughtReason = '';
@@ -1635,6 +1659,41 @@ export class CatGoingOutGame {
       moveDir < -0.2 ? 'left' : moveDir > 0.2 ? 'right' : this.catX <= 0 ? 'left' : 'right';
 
     const sign = side === 'left' ? -1 : 1;
+
+    // 跳向已通电的围墙时：扑到带电栏杆处立即触电变身卡通猫骨并摔落眩晕
+    if (side === this.electrifiedWallSide) {
+      this.pendingElectrocuteSide = side;
+      this.transitionActive = true;
+      this.transitionTimer = 0;
+      this.transitionDuration = 0.2;
+      this.transStartX = this.catX;
+      this.transStartY = this.catY;
+      this.transEndX = sign * (WORLD_METRICS.WALL_CENTER_X - 0.36);
+      this.transEndY = WORLD_METRICS.WALL_TOP_Y + 0.38;
+      this.transArcHeight = 0.85;
+      this.audio.playJumpWall();
+      this.kickSquash(-0.15, 5.8);
+      this.spawnBurst(this.catX, this.catY + 0.35, this.catZ, 'boost', 6);
+      this.syncControlsForState();
+      this.emitHud();
+      return;
+    }
+
+    // 上墙到另一边安全围墙时，原带电围墙电流立刻消失
+    if (this.electrifiedWallSide !== 'none') {
+      const oldSign = this.electrifiedWallSide === 'left' ? -1 : 1;
+      this.electrifiedWallSide = 'none';
+      this.wallElectricArcs.update('none', this.cameraAnchorZ, this.idleTime, this.reducedMotion);
+      this.spawnBurst(
+        oldSign * WORLD_METRICS.WALL_CENTER_X,
+        WORLD_METRICS.WALL_TOP_Y + WORLD_METRICS.WALL_BAR_HEIGHT,
+        this.catZ - 4,
+        'lightning',
+        8,
+      );
+      this.emitToast(L('⚡ 对侧围墙已断电！', '⚡ Opposite wall discharged!'), 'boost');
+    }
+
     this.onWall = true;
     this.wallSide = side;
     this.wallCombo = 0;
@@ -1673,10 +1732,61 @@ export class CatGoingOutGame {
     this.emitHud();
   }
 
+  private electrifyWallOnDepart(departedSide: WallSide): void {
+    if (departedSide === 'none' || this.phase !== 'playing') return;
+    this.electrifiedWallSide = departedSide;
+    this.wallElectricSparkTimer = 0.08;
+    const sign = departedSide === 'left' ? -1 : 1;
+    this.audio.playWallElectrify();
+    this.spawnBurst(
+      sign * WORLD_METRICS.WALL_CENTER_X,
+      WORLD_METRICS.WALL_TOP_Y + WORLD_METRICS.WALL_BAR_HEIGHT + 0.04,
+      this.catZ - 1.2,
+      'lightning',
+      10,
+    );
+  }
+
+  private triggerWallElectrocution(side: 'left' | 'right'): void {
+    const sign = side === 'left' ? -1 : 1;
+    this.pendingElectrocuteSide = null;
+    this.transitionActive = false;
+    this.transitionTimer = 0;
+    this.onWall = false;
+    this.wallSide = 'none';
+    this.electrifiedWallSide = side;
+
+    this.electrocuted = true;
+    this.electrocuteTimer = 0.58;
+    this.electrocuteSide = side;
+    this.electrocuteShockPhase = 0;
+    this.electrocuteSparkTimer = 0;
+    this.speed = 1.8;
+
+    this.catX = sign * (WORLD_METRICS.WALL_CENTER_X - 0.44);
+    this.catY = WORLD_METRICS.WALL_TOP_Y + 0.36;
+    this.cat.setElectrocute?.(1, 0);
+    this.audio.playElectrocute();
+    this.shake.add(0.55);
+    this.spawnBurst(this.catX, this.catY + 0.48, this.catZ, 'lightning', 16);
+    this.emitToast(
+      L('⚡ 这边围墙通电了！去另一边上墙才能断电！', '⚡ Wall electrified! Climb the other wall to discharge it!'),
+      'danger',
+    );
+    this.syncControlsForState();
+    this.emitHud();
+  }
+
   private dropFromWall(delivery: HudSnapshot['bankDelivery']): void {
+    const departedSide = this.wallSide;
     const sign = this.wallSide === 'left' ? -1 : 1;
     this.onWall = false;
     this.wallSide = 'none';
+    this.electrifiedWallSide = 'none';
+    this.pendingElectrocuteSide = null;
+    this.electrocuted = false;
+    this.electrocuteTimer = 0;
+    this.cat.setElectrocute?.(0, 0);
     this.wallCombo = 0;
     this.wallBoost = false;
     this.wallBoostTimer = 0;
@@ -1695,6 +1805,7 @@ export class CatGoingOutGame {
 
     this.audio.playDropWall();
     this.kickSquash(0.06, 2.4);
+    this.electrifyWallOnDepart(departedSide);
     this.syncControlsForState();
     this.emitHud(delivery);
   }
@@ -1861,9 +1972,15 @@ export class CatGoingOutGame {
 
   /** 撞到墙头横栏时弹落路面并短暂眩晕 */
   private triggerWallObstacleHit(): void {
+    const departedSide = this.wallSide;
     const sign = this.wallSide === 'left' ? -1 : 1;
     this.onWall = false;
     this.wallSide = 'none';
+    this.electrifiedWallSide = 'none';
+    this.pendingElectrocuteSide = null;
+    this.electrocuted = false;
+    this.electrocuteTimer = 0;
+    this.cat.setElectrocute?.(0, 0);
     this.wallCombo = 0;
     this.wallBoost = false;
     this.wallBoostTimer = 0;
@@ -1889,6 +2006,7 @@ export class CatGoingOutGame {
     this.shake.add(0.42);
     this.kickSquash(0.12, 4.2);
     this.spawnBurst(this.catX, WORLD_METRICS.WALL_TOP_Y + 0.55, this.catZ, 'star', 12);
+    this.electrifyWallOnDepart(departedSide);
     this.emitToast(
       L(
         '撞上横栏！等 ↑ 到线时跳过去。',
@@ -1901,9 +2019,15 @@ export class CatGoingOutGame {
   }
 
   private triggerWallStun(reason: 'earlyDrop' | 'missedDrop' | 'wrongBeat'): void {
+    const departedSide = this.wallSide;
     const sign = this.wallSide === 'left' ? -1 : 1;
     this.onWall = false;
     this.wallSide = 'none';
+    this.electrifiedWallSide = 'none';
+    this.pendingElectrocuteSide = null;
+    this.electrocuted = false;
+    this.electrocuteTimer = 0;
+    this.cat.setElectrocute?.(0, 0);
     this.wallCombo = 0;
     this.wallBoost = false;
     this.wallBoostTimer = 0;
@@ -1929,6 +2053,7 @@ export class CatGoingOutGame {
     this.shake.add(0.45);
     this.kickSquash(0.1, 4);
     this.spawnBurst(this.catX, WORLD_METRICS.WALL_TOP_Y + 0.5, this.catZ, 'star', 12);
+    this.electrifyWallOnDepart(departedSide);
 
     const messages = {
       earlyDrop: L('下墙太早！等最后的 ↓ 到线。', 'Too early! Wait for the final ↓.'),
@@ -2020,6 +2145,10 @@ export class CatGoingOutGame {
     this.speed = 0;
     this.wallBoost = false;
     this.wallTapRate = 0;
+    this.pendingElectrocuteSide = null;
+    this.electrocuted = false;
+    this.electrocuteTimer = 0;
+    this.cat.setElectrocute?.(0, 0);
     this.tableLeapStage = 'none';
     this.tableLeapStall = null;
     this.guideState = { ...EMPTY_GUIDE };
@@ -2096,6 +2225,11 @@ export class CatGoingOutGame {
     this.levelClearDelay = 3.85;
     this.onWall = false;
     this.wallSide = 'none';
+    this.electrifiedWallSide = 'none';
+    this.pendingElectrocuteSide = null;
+    this.electrocuted = false;
+    this.electrocuteTimer = 0;
+    this.cat.setElectrocute?.(0, 0);
     this.wallCombo = 0;
     this.wallBoost = false;
     this.wallBoostTimer = 0;
@@ -2285,6 +2419,8 @@ export class CatGoingOutGame {
       escapedCount: this.escapedCount,
       onWall: this.onWall,
       wallSide: this.wallSide,
+      electrifiedWallSide: this.electrifiedWallSide,
+      electrocuted: this.electrocuted,
       wallBoost: this.wallBoost,
       wallCombo: this.wallCombo,
       lightningLevel: Number(this.lightningLevel.toFixed(2)),
@@ -2531,6 +2667,7 @@ export class CatGoingOutGame {
     this.updateClouds(dt);
     this.updateCatMouth(realDt);
     this.fx.update(dt);
+    this.wallElectricArcs.update(this.electrifiedWallSide, this.cameraAnchorZ, this.idleTime, this.reducedMotion);
     this.floatScore.update(realDt);
     this.shake.update(realDt);
     this.updateCamera(dt, this.cameraAnchorZ - previousAnchorZ);
@@ -2602,7 +2739,10 @@ export class CatGoingOutGame {
       weaveAmp: 0,
     });
     this.cat.root.position.set(this.catX, this.catY, this.catZ);
-    if (this.titleYawBlend > 0) {
+    if (this.electrocuted) {
+      this.cat.root.rotation.y =
+        (this.electrocuteSide === 'left' ? 1 : -1) * 0.56 + Math.sin(this.electrocuteShockPhase * 92) * 0.12;
+    } else if (this.titleYawBlend > 0) {
       this.titleYawBlend = Math.max(0, this.titleYawBlend - dt / 0.28);
       this.cat.root.rotation.y = -2.42 * (this.titleYawBlend * this.titleYawBlend);
     } else if (this.cat.root.rotation.y !== 0) {
@@ -2616,7 +2756,7 @@ export class CatGoingOutGame {
     let dir: DirectionKey | null = null;
     let scale = 1;
     let message = '';
-    if (this.currentLevelConfig.isTutorial && !this.stunned && !this.onWall) {
+    if (this.currentLevelConfig.isTutorial && !this.stunned && !this.electrocuted && !this.pendingElectrocuteSide && !this.onWall) {
       if (this.fishStolen === 0) {
         let nearest = Infinity;
         for (const stall of this.stalls) {
@@ -2666,6 +2806,11 @@ export class CatGoingOutGame {
     this.catYaw = THREE.MathUtils.lerp(this.catYaw, -dirSign * 0.25, Math.min(1, dt * 12));
     this.catRoll = THREE.MathUtils.lerp(this.catRoll, -dirSign * 0.16, Math.min(1, dt * 12));
 
+    if (this.pendingElectrocuteSide && t >= 0.72) {
+      this.triggerWallElectrocution(this.pendingElectrocuteSide);
+      return;
+    }
+
     if (t >= 1) {
       this.catX = this.transEndX;
       this.catY = this.transEndY;
@@ -2708,7 +2853,51 @@ export class CatGoingOutGame {
       this.peakSpeedMultiplier = 1;
     }
 
-    if (this.stunned) {
+    if (this.electrocuted) {
+      this.electrocuteTimer -= dt;
+      this.electrocuteShockPhase += dt;
+      this.wallTapRate = 0;
+      this.speed = THREE.MathUtils.lerp(this.speed, 1.8, Math.min(1, dt * 10));
+      const sign = this.electrocuteSide === 'left' ? -1 : 1;
+      this.electrocuteSparkTimer -= dt;
+      if (this.electrocuteSparkTimer <= 0) {
+        this.electrocuteSparkTimer = 0.075;
+        this.spawnBurst(
+          sign * (WORLD_METRICS.WALL_CENTER_X - 0.35),
+          WORLD_METRICS.WALL_TOP_Y + 0.55,
+          this.catZ,
+          'lightning',
+          4,
+        );
+      }
+      if (this.electrocuteTimer <= 0) {
+        this.electrocuted = false;
+        this.electrocuteTimer = 0;
+        this.cat.setElectrocute?.(0, 0);
+        this.cat.root.rotation.y = 0;
+
+        this.stunned = true;
+        this.stunRemaining = this.config.stunDuration;
+        this.speed = 1.6;
+
+        this.transitionActive = true;
+        this.transitionTimer = 0;
+        this.transitionDuration = 0.34;
+        this.transStartX = this.catX;
+        this.transStartY = this.catY;
+        this.transEndX = sign * 3.55;
+        this.transEndY = 0;
+        this.transArcHeight = 0.45;
+
+        this.audio.playStun();
+        this.audio.musicStun(this.config.stunDuration);
+        this.shake.add(0.4);
+        this.kickSquash(0.1, 4);
+        this.spawnBurst(this.catX, this.catY + 0.45, this.catZ, 'star', 12);
+        this.syncControlsForState();
+        this.emitHud();
+      }
+    } else if (this.stunned) {
       this.stunRemaining -= dt;
       this.wallTapRate = 0;
       this.speed = THREE.MathUtils.lerp(this.speed, 1.4, Math.min(1, dt * 8));
@@ -2727,6 +2916,12 @@ export class CatGoingOutGame {
     // 2. 更新猫咪横向位置与跳跃/跳桌/围墙姿态
     if (this.transitionActive) {
       this.advanceCatTransition(dt);
+    } else if (this.electrocuted) {
+      const sign = this.electrocuteSide === 'left' ? -1 : 1;
+      this.catX = sign * (WORLD_METRICS.WALL_CENTER_X - 0.44) + Math.sin(this.electrocuteShockPhase * 120) * 0.05;
+      this.catY = WORLD_METRICS.WALL_TOP_Y + 0.34 + Math.cos(this.electrocuteShockPhase * 145) * 0.05;
+      this.catYaw = 0;
+      this.catRoll = Math.sin(this.electrocuteShockPhase * 92) * 0.14;
     } else if (this.onWall) {
       const sign = this.wallSide === 'left' ? -1 : 1;
       const baseWallX = sign * WORLD_METRICS.WALL_CENTER_X;
@@ -2744,7 +2939,7 @@ export class CatGoingOutGame {
       this.catYaw = THREE.MathUtils.lerp(this.catYaw, clamp(-vx * 0.055, -0.48, 0.48), Math.min(1, dt * 15));
       this.catRoll = THREE.MathUtils.lerp(this.catRoll, clamp(-vx * 0.04, -0.34, 0.34), Math.min(1, dt * 15));
     } else {
-      const moveDir = this.stunned ? 0 : this.input.horizontal('move');
+      const moveDir = this.stunned || this.electrocuted || this.pendingElectrocuteSide ? 0 : this.input.horizontal('move');
       // 慢动作等玩家靠拢鱼摊时仍用 realDt 驱动横向挪动，手感顺滑不粘手；无限模式高速时同步增强横向响应
       const lateralDt = this.guideState.active && !this.onWall ? realDt : dt;
       const lateralScale = this.isEndlessMode()
@@ -2782,7 +2977,7 @@ export class CatGoingOutGame {
           this.emitToast(L('被挑担阿姨挡住了！左右绕开或上墙！', 'The peddler is pushing you back! Dodge or climb!'), 'warn');
         }
       }
-    } else if (blockingPatrol && previousContact !== blockingPatrol && !this.stunned) {
+    } else if (blockingPatrol && previousContact !== blockingPatrol && !this.stunned && !this.electrocuted) {
       this.triggerPatrolBump(blockingPatrol);
       if (this.phase !== 'playing') return;
     }
@@ -2846,7 +3041,7 @@ export class CatGoingOutGame {
         );
         this.audio.playLightningSpark(this.lightningLevel);
       }
-    } else if (!this.onWall && !this.transitionActive && !this.stunned && this.speed > 6) {
+    } else if (!this.onWall && !this.transitionActive && !this.stunned && !this.electrocuted && this.speed > 6) {
       this.runDustTimer -= dt;
       if (this.runDustTimer <= 0) {
         this.runDustTimer = 0.16 + Math.random() * 0.08;
@@ -2857,6 +3052,22 @@ export class CatGoingOutGame {
           'dust',
           1,
           { speedScale: 0.42, sizeScale: 0.52 },
+        );
+      }
+    }
+
+    // 通电侧围墙栏杆头间歇迸发蓝色高压电火花
+    if (this.electrifiedWallSide !== 'none' && this.phase === 'playing') {
+      this.wallElectricSparkTimer -= dt;
+      if (this.wallElectricSparkTimer <= 0) {
+        this.wallElectricSparkTimer = 0.16 + Math.random() * 0.08;
+        const eSign = this.electrifiedWallSide === 'left' ? -1 : 1;
+        this.spawnBurst(
+          eSign * WORLD_METRICS.WALL_CENTER_X,
+          WORLD_METRICS.WALL_TOP_Y + WORLD_METRICS.WALL_BAR_HEIGHT + 0.04,
+          this.catZ - 6 - Math.random() * 16,
+          'lightning',
+          2,
         );
       }
     }
@@ -3201,6 +3412,8 @@ export class CatGoingOutGame {
         stall.intact &&
         !this.onWall &&
         !this.stunned &&
+        !this.electrocuted &&
+        !this.pendingElectrocuteSide &&
         !this.transitionActive &&
         this.tableLeapStage === 'none'
       ) {
@@ -3539,7 +3752,16 @@ export class CatGoingOutGame {
       this.cat.legs.br.scale.setScalar(legKeep);
     }
 
+    if (this.electrocuted) {
+      this.cat.boostTrail.visible = false;
+      this.cat.lightningGroup.visible = false;
+      this.cat.snakeBody.update(0, this.catZ, 0, 0, this.cat.applyLightning(0));
+      this.cat.setElectrocute?.(1, this.electrocuteShockPhase);
+      return;
+    }
+
     // 2. 速度越快猫的颜色越白，并点亮电光自发光（五只猫共用统一变白闪电材质接口）
+    this.cat.setElectrocute?.(0, 0);
     const snakeCoat = this.cat.applyLightning(lt);
 
     // 3. 闪电光轨尾迹与 3D 锯齿电弧
@@ -3660,7 +3882,7 @@ export class CatGoingOutGame {
     this.applyCatMorphAndLightning(this.snakeMorph, this.lightningLevel);
     this.cat.updateGlbAnimation?.({
       dt,
-      mode: this.stunned ? 'stunned' : 'run',
+      mode: this.stunned || this.electrocuted ? 'stunned' : 'run',
       gait: this.gait,
       speed: this.speed,
       airborne,
@@ -3689,7 +3911,10 @@ export class CatGoingOutGame {
     );
 
     this.cat.root.position.set(this.catX, this.catY, this.catZ);
-    if (this.titleYawBlend > 0) {
+    if (this.electrocuted) {
+      this.cat.root.rotation.y =
+        (this.electrocuteSide === 'left' ? 1 : -1) * 0.56 + Math.sin(this.electrocuteShockPhase * 92) * 0.12;
+    } else if (this.titleYawBlend > 0) {
       this.titleYawBlend = Math.max(0, this.titleYawBlend - dt / 0.28);
       this.cat.root.rotation.y = -2.42 * (this.titleYawBlend * this.titleYawBlend);
     } else if (this.cat.root.rotation.y !== 0) {
@@ -4315,6 +4540,8 @@ export class CatGoingOutGame {
         escapedCount: this.escapedCount,
         onWall: this.onWall,
         wallSide: this.wallSide,
+        electrifiedWallSide: this.electrifiedWallSide,
+        electrocuted: this.electrocuted,
         wallBoost: this.wallBoost,
         wallCombo: this.wallCombo,
         wallTapRate: Number(this.wallTapRate.toFixed(2)),
@@ -4355,6 +4582,7 @@ export class CatGoingOutGame {
     this.fx.dispose();
     this.floatScore.dispose();
     this.finaleCatDoor.dispose();
+    this.wallElectricArcs.dispose();
     this.clearStallModels();
     this.geo.dispose();
   }
