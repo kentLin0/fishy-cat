@@ -72,6 +72,10 @@ export interface MaterialLibrary {
   roofRidge: THREE.MeshStandardMaterial;
   windowWood: THREE.MeshStandardMaterial;
   windowPane: THREE.MeshStandardMaterial;
+  lanternGlow: THREE.MeshStandardMaterial;
+  buntingRed: THREE.MeshStandardMaterial;
+  buntingGold: THREE.MeshStandardMaterial;
+  buntingTeal: THREE.MeshStandardMaterial;
   treeTrunk: THREE.MeshStandardMaterial;
   treeCanopy: Record<'dark' | 'mid' | 'light' | 'blossom' | 'blossomLight', THREE.MeshStandardMaterial>;
   fenceWood: THREE.MeshStandardMaterial;
@@ -170,6 +174,10 @@ export function createMaterialLibrary(textures: ProceduralTextureSet): MaterialL
     roofRidge: mat({ color: '#a25140', roughness: 0.76, metalness: 0.02 }),
     windowWood: mat({ color: '#9c6e46', roughness: 0.78, metalness: 0 }),
     windowPane: mat({ color: '#f5dc9e', roughness: 0.38, metalness: 0.02, emissive: '#664a1a', emissiveIntensity: 0.16 }),
+    lanternGlow: mat({ color: '#fff5d8', roughness: 0.35, metalness: 0.02, emissive: '#ffcf6b', emissiveIntensity: 0.25 }),
+    buntingRed: mat({ color: '#eb7460', roughness: 0.78, metalness: 0 }),
+    buntingGold: mat({ color: '#f6c854', roughness: 0.78, metalness: 0 }),
+    buntingTeal: mat({ color: '#5faec9', roughness: 0.78, metalness: 0 }),
     treeTrunk: mat({ color: '#9c6b3d', roughness: 0.86, metalness: 0 }),
     fenceWood: mat({ color: '#c89b65', roughness: 0.86, metalness: 0 }),
     canopyDark: mat({ color: '#538834', roughness: 0.9, metalness: 0 }),
@@ -504,7 +512,7 @@ export function createMouthItems(
   scale: number,
 ): Pick<CatRig, 'mouthFish' | 'mouthBread' | 'setMouthItem'> {
   const { root: mouthFish, setGoldenFish } = createFishVariants(mats, 1.12);
-  const mouthBread = mats.marketProps.create('bread', 0.68);
+  const mouthBread = mats.marketProps.create('bread', 1.16);
   for (const item of [mouthFish, mouthBread]) {
     item.position.set(...position);
     item.rotation.y = Math.PI / 2;
@@ -512,12 +520,13 @@ export function createMouthItems(
     parent.add(item);
   }
   mouthFish.scale.setScalar(scale);
-  // 横叼时露出刀纹，面包上沿贴嘴，给两侧脸颊留出空间。
-  mouthBread.scale.setScalar(scale * 0.86);
-  mouthBread.position.y -= 0.035;
-  mouthBread.rotation.x = -0.5;
+  // 俯拍追尾视角下需适度前探、微仰角度并放大尺寸，确保金黄面包两端清晰露出脸颊外侧不被猫头遮挡
+  mouthBread.scale.setScalar(scale * 0.96);
+  mouthBread.position.y += 0.02;
+  mouthBread.position.z -= 0.14;
+  mouthBread.rotation.set(0.22, Math.PI / 2, 0);
   enableShadows(mouthFish, true, true);
-  mouthBread.receiveShadow = true;
+  enableShadows(mouthBread, true, true);
   return {
     mouthFish,
     mouthBread,
@@ -613,7 +622,7 @@ export interface CatRig {
   /** 动态控制主角嘴巴张合度（0 = 闭合微笑，1 = 喵叫大张口） */
   setMouthOpen?: (open: number) => void;
   /** 动画片式触电 X 光透视猫骨闪烁（intensity > 0 激活，0 无损还原材质） */
-  setElectrocute?: (intensity: number, phase: number) => void;
+  setElectrocute?: (intensity: number, phase: number, reduceFlashing?: boolean) => void;
   disposeCoat: () => void;
 }
 
@@ -1926,8 +1935,66 @@ export function createStreetSegment(
     });
   }
 
-  // 整段街景（地面、围墙、民房、树、栅栏、花丛）全部静止：按材质 + 阴影标记合并，
-  // 防盗网三组 InstancedMesh 保持实例化。每段从约 220 个网格降到约 30 个绘制批次。
+  // 街巷上空跨街彩旗与暖色灯串（高悬于 y = 4.9~5.6m，远高于防盗网 3.19m，丰富天际线且零挡视野）
+  const spanHalfX = 7.45;
+  const anchorY = 5.55;
+  const sagDip = 0.68;
+  const poleGeo = geo.track(new THREE.CylinderGeometry(0.055, 0.072, anchorY + 0.15, 6));
+  const ropeSegGeo = geo.track(new THREE.BoxGeometry(1.18, 0.028, 0.028));
+  const flagGeo = geo.track(new THREE.ConeGeometry(0.19, 0.36, 3));
+  const bulbGeo = geo.track(new THREE.SphereGeometry(0.125, 8, 8));
+  const flagMats = [mats.buntingRed, mats.buntingGold, mats.buntingTeal];
+
+  for (const [spanIdx, zPos] of [-9.5, 8.5].entries()) {
+    for (const sign of [-1, 1] as const) {
+      const pole = new THREE.Mesh(poleGeo, mats.fenceWood);
+      pole.position.set(sign * spanHalfX, (anchorY + 0.15) * 0.5, zPos);
+      pole.castShadow = false;
+      pole.receiveShadow = false;
+      g.add(pole);
+    }
+
+    const ropeSteps = 14;
+    for (let s = 0; s < ropeSteps; s++) {
+      const t0 = s / ropeSteps;
+      const t1 = (s + 1) / ropeSteps;
+      const x0 = THREE.MathUtils.lerp(-spanHalfX, spanHalfX, t0);
+      const x1 = THREE.MathUtils.lerp(-spanHalfX, spanHalfX, t1);
+      const y0 = anchorY - 4 * sagDip * t0 * (1 - t0);
+      const y1 = anchorY - 4 * sagDip * t1 * (1 - t1);
+      const seg = new THREE.Mesh(ropeSegGeo, mats.windowWood);
+      seg.position.set((x0 + x1) * 0.5, (y0 + y1) * 0.5, zPos);
+      seg.rotation.z = Math.atan2(y1 - y0, x1 - x0);
+      seg.castShadow = false;
+      seg.receiveShadow = false;
+      g.add(seg);
+    }
+
+    const itemCount = 11;
+    for (let k = 1; k < itemCount; k++) {
+      const t = k / itemCount;
+      const ix = THREE.MathUtils.lerp(-spanHalfX, spanHalfX, t);
+      const iy = anchorY - 4 * sagDip * t * (1 - t);
+      if (k % 2 === 1) {
+        const flag = new THREE.Mesh(flagGeo, flagMats[(k + spanIdx + segmentIndex) % flagMats.length]);
+        flag.position.set(ix, iy - 0.19, zPos);
+        flag.rotation.x = Math.PI;
+        flag.scale.set(1, 1, 0.25);
+        flag.castShadow = false;
+        flag.receiveShadow = false;
+        g.add(flag);
+      } else {
+        const bulb = new THREE.Mesh(bulbGeo, mats.lanternGlow);
+        bulb.position.set(ix, iy - 0.11, zPos);
+        bulb.castShadow = false;
+        bulb.receiveShadow = false;
+        g.add(bulb);
+      }
+    }
+  }
+
+  // 整段街景（地面、围墙、民房、树、栅栏、花丛、上空彩旗与灯串）全部静止：按材质 + 阴影标记合并，
+  // 防盗网三组 InstancedMesh 保持实例化。每段合并后保持极低绘制批次。
   mergeStaticMeshes(g, geo);
   return g;
 }
@@ -2305,5 +2372,133 @@ export class WallElectricArcSystem {
     this.capCoreMat.dispose();
     this.arcGlowMat.dispose();
     this.arcCoreMat.dispose();
+  }
+}
+
+/**
+ * 嘴满引发民愤时的贴地仇恨吸引范围光环：
+ * - 按 `uWallClipX` 柔和裁剪于街道两道白墙内侧，绝不穿出围墙外；
+ * - 边缘流动虚线精确对应 `outrageAggroRadius` 真实吸引距离。
+ */
+export class OutrageAggroRing {
+  readonly root = new THREE.Group();
+  private readonly geometry: THREE.PlaneGeometry;
+  private readonly material: THREE.ShaderMaterial;
+  private readonly mesh: THREE.Mesh;
+  private alpha = 0;
+
+  constructor() {
+    this.root.visible = false;
+    this.geometry = new THREE.PlaneGeometry(1, 1);
+    this.material = new THREE.ShaderMaterial({
+      uniforms: {
+        uTime: { value: 0 },
+        uRadius: { value: 10 },
+        uCatX: { value: 0 },
+        uWallClipX: { value: WORLD_METRICS.WALL_CENTER_X - 0.56 },
+        uAlpha: { value: 0 },
+        uReduced: { value: 0 },
+      },
+      vertexShader: /* glsl */ `
+        varying vec2 vLocal;
+        uniform float uRadius;
+        void main() {
+          vLocal = position.xy * (uRadius * 2.0);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: /* glsl */ `
+        varying vec2 vLocal;
+        uniform float uTime;
+        uniform float uRadius;
+        uniform float uCatX;
+        uniform float uWallClipX;
+        uniform float uAlpha;
+        uniform float uReduced;
+
+        void main() {
+          float dist = length(vLocal);
+          float rn = dist / max(0.001, uRadius);
+          if (rn > 1.02) discard;
+
+          float worldX = uCatX + vLocal.x;
+          float wallMask = 1.0 - smoothstep(uWallClipX - 0.38, uWallClipX, abs(worldX));
+          if (wallMask <= 0.002) discard;
+
+          float edgeMask = 1.0 - smoothstep(0.992, 1.01, rn);
+          float ang = atan(vLocal.y, vLocal.x);
+          float spin = uReduced > 0.5 ? 0.0 : uTime * 2.8;
+          float dash = smoothstep(-0.08, 0.16, sin(ang * 24.0 + spin));
+          float ringBand = smoothstep(0.918, 0.946, rn) * (1.0 - smoothstep(0.990, 1.008, rn));
+          float outerGlow = exp(-pow((rn - 0.968) / 0.055, 2.0)) * 0.25 * edgeMask;
+
+          float pulse = 0.0;
+          if (uReduced < 0.5) {
+            float w1 = fract(rn - uTime * 0.62);
+            float w2 = fract(rn - uTime * 0.62 + 0.5);
+            float p1 = exp(-pow((w1 - 0.14) / 0.09, 2.0));
+            float p2 = exp(-pow((w2 - 0.14) / 0.09, 2.0));
+            pulse = (p1 + p2 * 0.62) * 0.13 * smoothstep(0.08, 0.24, rn) * (1.0 - smoothstep(0.88, 1.0, rn));
+          }
+
+          float fill = (0.04 + 0.055 * rn * rn) * edgeMask;
+          float rimAlpha = ringBand * mix(0.3, 0.92, dash);
+          float a = (fill + pulse + outerGlow + rimAlpha) * wallMask * uAlpha;
+          vec3 col = mix(vec3(0.96, 0.25, 0.17), vec3(1.0, 0.44, 0.24), clamp(ringBand * 1.4, 0.0, 1.0));
+          gl_FragColor = vec4(col, clamp(a, 0.0, 0.78));
+        }
+      `,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    });
+
+    this.mesh = new THREE.Mesh(this.geometry, this.material);
+    this.mesh.rotation.x = -Math.PI / 2;
+    this.mesh.renderOrder = 2;
+    this.mesh.frustumCulled = false;
+    this.mesh.castShadow = false;
+    this.mesh.receiveShadow = false;
+    this.root.add(this.mesh);
+  }
+
+  update(
+    active: boolean,
+    catX: number,
+    catZ: number,
+    radius: number,
+    time: number,
+    dt: number,
+    reducedMotion: boolean,
+  ): void {
+    const target = active ? 1 : 0;
+    const rate = active ? 11 : 14;
+    const step = dt >= 1 ? 1 : -Math.expm1(-dt * rate);
+    this.alpha += (target - this.alpha) * step;
+    if (!active && this.alpha < 0.005) {
+      this.alpha = 0;
+      this.root.visible = false;
+      return;
+    }
+
+    const r = Math.max(4, radius);
+    this.root.visible = true;
+    this.mesh.position.set(catX, 0.032, catZ);
+    this.mesh.scale.set(r * 2, r * 2, 1);
+
+    const u = this.material.uniforms;
+    u.uTime.value = time;
+    u.uRadius.value = r;
+    u.uCatX.value = catX;
+    u.uAlpha.value = this.alpha;
+    u.uReduced.value = reducedMotion ? 1 : 0;
+  }
+
+  dispose(): void {
+    this.geometry.dispose();
+    this.material.dispose();
   }
 }

@@ -6,8 +6,6 @@ import voiceReadyUrl from './assets/audio/voice-ready.wav?url';
 import voiceGoUrl from './assets/audio/voice-go.wav?url';
 import {
   LightningHum,
-  WALL_PHRASE_BEATS,
-  WALL_PHRASE_COUNT,
   spark,
   synthCaught,
   synthLightningCharge,
@@ -30,6 +28,8 @@ import {
 const MUSIC_PAD_SECONDS = 0.5;
 const MUSIC_LOOP_SECONDS = 60;
 const SOUND_PREF_KEY = 'craft_cat_going_out_sound';
+const WALL_LOOP_PAD = 0.5;
+const WALL_SECTION_START_BEATS = [0, 32, 96, 64] as const;
 
 const MASTER_LEVEL = 0.62;
 const SFX_LEVEL = 1.05;
@@ -47,6 +47,7 @@ export interface AudioDebugState {
   contextState: string;
   muted: boolean;
   musicLoaded: boolean;
+  chaseLoaded: boolean;
   meowLoaded: boolean;
   musicPlaying: boolean;
   musicMood: MusicMood;
@@ -60,9 +61,10 @@ export interface AudioDebugState {
 
 interface MusicVoice {
   base: AudioBufferSourceNode;
-  chase: AudioBufferSourceNode;
   baseGain: GainNode;
-  chaseGain: GainNode;
+  chase: AudioBufferSourceNode | null;
+  chaseGain: GainNode | null;
+  startedAt: number;
 }
 
 function loadMutedPref(): boolean {
@@ -85,10 +87,120 @@ function describeError(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-async function fetchAudio(url: string): Promise<ArrayBuffer> {
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`背景音乐加载失败 HTTP ${res.status}`);
-  return res.arrayBuffer();
+interface FetchRetryOptions {
+  timeoutMs?: number;
+  maxAttempts?: number;
+  baseDelayMs?: number;
+  cooldownMs?: number;
+}
+
+class HttpAudioStatusError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => window.setTimeout(resolve, ms));
+}
+
+async function fetchAudioOnce(url: string, timeoutMs: number): Promise<ArrayBuffer> {
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? window.setTimeout(() => controller.abort(), timeoutMs) : 0;
+  try {
+    const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
+    if (!res.ok) throw new HttpAudioStatusError(res.status, `背景音乐加载失败 HTTP ${res.status}`);
+    return await res.arrayBuffer();
+  } finally {
+    if (timer) window.clearTimeout(timer);
+  }
+}
+
+async function fetchAudioWithRetry(url: string, options?: FetchRetryOptions): Promise<ArrayBuffer> {
+  const timeoutMs = options?.timeoutMs ?? 9000;
+  const maxAttempts = Math.max(1, options?.maxAttempts ?? 3);
+  const baseDelayMs = options?.baseDelayMs ?? 450;
+  let lastErr: unknown = new Error('音频加载失败');
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      return await fetchAudioOnce(url, timeoutMs);
+    } catch (err) {
+      lastErr = err;
+      const status = err instanceof HttpAudioStatusError ? err.status : 0;
+      const nonRetryableClientError = status >= 400 && status < 500 && status !== 408 && status !== 429;
+      if (nonRetryableClientError || attempt >= maxAttempts) {
+        break;
+      }
+      await sleep(baseDelayMs * Math.pow(2, attempt - 1));
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error(describeError(lastErr));
+}
+
+class ResilientAudioCache {
+  private bytes: ArrayBuffer | null = null;
+  private inflight: Promise<ArrayBuffer> | null = null;
+  private lastFailAt = 0;
+  private readonly url: string;
+  private readonly options: FetchRetryOptions;
+
+  constructor(url: string, options: FetchRetryOptions = {}) {
+    this.url = url;
+    this.options = options;
+  }
+
+  load(force = false): Promise<ArrayBuffer> {
+    if (this.bytes) return Promise.resolve(this.bytes);
+    if (this.inflight) return this.inflight;
+    const cooldownMs = this.options.cooldownMs ?? 1200;
+    if (!force && this.lastFailAt > 0 && Date.now() - this.lastFailAt < cooldownMs) {
+      return Promise.reject(new Error('音频加载重试冷却中'));
+    }
+    const req = fetchAudioWithRetry(this.url, this.options)
+      .then((buf) => {
+        this.bytes = buf;
+        this.lastFailAt = 0;
+        return buf;
+      })
+      .catch((err) => {
+        this.lastFailAt = Date.now();
+        throw err;
+      })
+      .finally(() => {
+        if (this.inflight === req) this.inflight = null;
+      });
+    this.inflight = req;
+    return req;
+  }
+}
+
+const primaryMusicCache = new ResilientAudioCache(musicLoopUrl, {
+  timeoutMs: 8500,
+  maxAttempts: 3,
+  baseDelayMs: 450,
+  cooldownMs: 1200,
+});
+const chaseMusicCache = new ResilientAudioCache(musicChaseUrl, {
+  timeoutMs: 8500,
+  maxAttempts: 3,
+  baseDelayMs: 450,
+  cooldownMs: 1200,
+});
+const meowCaches = [
+  new ResilientAudioCache(meow1Url, { timeoutMs: 8000, maxAttempts: 2, baseDelayMs: 350, cooldownMs: 1200 }),
+  new ResilientAudioCache(meow2Url, { timeoutMs: 8000, maxAttempts: 2, baseDelayMs: 350, cooldownMs: 1200 }),
+] as const;
+const voiceCaches = {
+  ready: new ResilientAudioCache(voiceReadyUrl, { timeoutMs: 8000, maxAttempts: 2, baseDelayMs: 350, cooldownMs: 1200 }),
+  go: new ResilientAudioCache(voiceGoUrl, { timeoutMs: 8000, maxAttempts: 2, baseDelayMs: 350, cooldownMs: 1200 }),
+};
+
+/** 尽早发起主旋律预加载并与首屏共享字节缓存；网络异常时安全返回 null，后续可随时重拉。 */
+export function preloadPrimaryMusicBytes(force = false): Promise<ArrayBuffer | null> {
+  return primaryMusicCache.load(force).catch(() => null);
 }
 
 function decodeAudio(ctx: BaseAudioContext, data: ArrayBuffer): Promise<AudioBuffer> {
@@ -131,18 +243,20 @@ export class GameAudio {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   private sfxBus: GainNode | null = null;
+  private sfxMasterGain: GainNode | null = null;
   private musicBus: GainNode | null = null;
+  private musicMasterGain: GainNode | null = null;
   private musicFilter: BiquadFilterNode | null = null;
   private musicDuck: GainNode | null = null;
 
   private muted = loadMutedPref();
   private hostMuted = false;
-  private readonly rawMusic: Promise<ArrayBuffer[]>;
-  private readonly rawMeows: Promise<ArrayBuffer[]>;
-  private readonly rawVoices: Promise<ArrayBuffer[]>;
+  private bgmVolume = 1;
+  private sfxVolume = 1;
   private voiceBuffers: { ready: AudioBuffer; go: AudioBuffer } | null = null;
   private voicesDecoding: Promise<void> | null = null;
-  private buffers: { base: AudioBuffer; chase: AudioBuffer } | null = null;
+  private baseBuffer: AudioBuffer | null = null;
+  private chaseBuffer: AudioBuffer | null = null;
   private meowBuffers: AudioBuffer[] | null = null;
   private meowEnvelopes: Float32Array[] | null = null;
   private activeMeowVis: {
@@ -151,7 +265,8 @@ export class GameAudio {
     durationMs: number;
     scale: number;
   } | null = null;
-  private decoding: Promise<void> | null = null;
+  private baseDecoding: Promise<void> | null = null;
+  private chaseDecoding: Promise<void> | null = null;
   private meowsDecoding: Promise<void> | null = null;
   private voice: MusicVoice | null = null;
   private activeMeow: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
@@ -173,21 +288,30 @@ export class GameAudio {
   private wallDj: {
     elapsed: number; perf: number; audio: number | null; paused: boolean;
     tickSeconds: number; visit: number; nextTick: number;
-    synthOnly: boolean;
-    bus: GainNode | null; source: AudioBufferSourceNode | null;
+    freeLoop: boolean;
+    waiting: boolean;
+    bus: GainNode | null;
+    filter: BiquadFilterNode | null;
+    source: AudioBufferSourceNode | null;
   } | null = null;
   private readonly sfxCounts: Record<string, number> = {};
+  private readonly onNetworkOnline = (): void => {
+    if (this.isSilenced()) return;
+    if (!this.baseBuffer || !this.chaseBuffer) {
+      void this.ensureMusicDecoded(true);
+    }
+    this.tryStartWantedMusic();
+  };
 
   constructor() {
-    // 下载不依赖 AudioContext，开局前预取；解码在首次用户手势创建上下文后进行
-    this.rawMusic = Promise.all([fetchAudio(musicLoopUrl), fetchAudio(musicChaseUrl)]);
-    this.rawMusic.catch((err: unknown) => {
-      this.musicError = describeError(err);
-    });
-    this.rawMeows = Promise.all([fetchAudio(meow1Url), fetchAudio(meow2Url)]);
-    this.rawMeows.catch(() => undefined);
-    this.rawVoices = Promise.all([fetchAudio(voiceReadyUrl), fetchAudio(voiceGoUrl)]);
-    this.rawVoices.catch(() => undefined);
+    // 主旋律通常已由 main.ts 在首屏率先发起下载；此处再补追逐层、猫叫与语音预取（均支持失败自愈）
+    void preloadPrimaryMusicBytes();
+    void chaseMusicCache.load().catch(() => undefined);
+    void Promise.all(meowCaches.map((c) => c.load())).catch(() => undefined);
+    void Promise.all([voiceCaches.ready.load(), voiceCaches.go.load()]).catch(() => undefined);
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', this.onNetworkOnline);
+    }
   }
 
   // ───────────────────────── 生命周期 ─────────────────────────
@@ -196,11 +320,33 @@ export class GameAudio {
     return this.muted || this.hostMuted;
   }
 
+  private wakeAudioHardware(ctx: AudioContext): void {
+    if (ctx.state === 'running') return;
+    try {
+      const buf = ctx.createBuffer(1, 1, Math.max(8000, ctx.sampleRate || 22050));
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.connect(ctx.destination);
+      src.onended = () => {
+        try {
+          src.disconnect();
+        } catch {
+          /* ignore */
+        }
+      };
+      src.start(0);
+    } catch {
+      /* 部分限制态浏览器不允许在手势外 start，交给后续手势与 resume 接管 */
+    }
+  }
+
   unlock(): void {
     if (this.isSilenced()) return;
-    if (!this.ensureContext()) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    this.wakeAudioHardware(ctx);
     this.resumeContext();
-    void this.ensureMusicDecoded();
+    void this.ensureMusicDecoded(false);
     void this.ensureMeowsDecoded();
     void this.ensureVoicesDecoded();
     this.tryStartWantedMusic();
@@ -213,9 +359,11 @@ export class GameAudio {
       this.wanted = 'title';
     }
     if (this.isSilenced()) return;
-    if (!this.ensureContext()) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    this.wakeAudioHardware(ctx);
     this.resumeContext();
-    void this.ensureMusicDecoded();
+    void this.ensureMusicDecoded(true);
     void this.ensureMeowsDecoded();
     void this.ensureVoicesDecoded();
     this.tryStartWantedMusic();
@@ -251,6 +399,8 @@ export class GameAudio {
     }
     if (this.isSilenced()) return;
     this.resumeContext();
+    void this.ensureMusicDecoded(false);
+    this.tryStartWantedMusic();
   }
 
   isMuted(): boolean {
@@ -282,13 +432,13 @@ export class GameAudio {
       return;
     }
     if (!this.ensureContext()) return;
-    if (this.wallDj && !this.wallDj.synthOnly) this.prepareWallTrack(this.wallDj.tickSeconds);
+    if (this.wallDj) this.prepareWallTrack(this.wallDj.tickSeconds);
     this.resumeContext();
     if (this.master) this.rampParam(this.master.gain, MASTER_LEVEL, 0.12);
     void this.ensureMeowsDecoded();
     void this.ensureVoicesDecoded();
-    void this.ensureMusicDecoded().then(() => {
-      if (this.wanted !== 'off' && !this.voice && this.canPlayMusic()) this.startVoice(this.wanted, false);
+    void this.ensureMusicDecoded(true).then(() => {
+      if (this.wanted !== 'off' && !this.voice && this.canPlayMusic()) this.tryStartWantedMusic();
     });
   }
 
@@ -305,7 +455,24 @@ export class GameAudio {
     this.applyEffectiveSilence();
   }
 
+  setBgmVolume(volume: number): void {
+    this.bgmVolume = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 1));
+    if (this.musicMasterGain) {
+      this.rampParam(this.musicMasterGain.gain, this.bgmVolume, 0.06);
+    }
+  }
+
+  setSfxVolume(volume: number): void {
+    this.sfxVolume = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 1));
+    if (this.sfxMasterGain) {
+      this.rampParam(this.sfxMasterGain.gain, this.sfxVolume, 0.06);
+    }
+  }
+
   dispose(): void {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('online', this.onNetworkOnline);
+    }
     this.stopWallDj();
     this.clearHomeTimer();
     if (this.suspendTimer !== null) window.clearTimeout(this.suspendTimer);
@@ -319,11 +486,15 @@ export class GameAudio {
       void this.ctx.close().catch(() => undefined);
       this.ctx = null;
     }
-    this.buffers = null;
+    this.baseBuffer = null;
+    this.chaseBuffer = null;
     this.wallTrack = null;
     this.meowBuffers = null;
-    this.decoding = null;
+    this.voiceBuffers = null;
+    this.baseDecoding = null;
+    this.chaseDecoding = null;
     this.meowsDecoding = null;
+    this.voicesDecoding = null;
   }
 
   getDebugState(): AudioDebugState {
@@ -331,7 +502,8 @@ export class GameAudio {
       unlocked: Boolean(this.ctx),
       contextState: this.ctx ? String(this.ctx.state) : 'none',
       muted: this.muted,
-      musicLoaded: Boolean(this.buffers),
+      musicLoaded: Boolean(this.baseBuffer),
+      chaseLoaded: Boolean(this.chaseBuffer),
       meowLoaded: Boolean(this.meowBuffers && this.meowBuffers.length > 0),
       musicPlaying: Boolean(this.voice),
       musicMood: this.mood,
@@ -358,11 +530,12 @@ export class GameAudio {
     this.prepareWallTrack(tickSeconds);
     this.resumeContext();
     if (!this.canPlayMusic()) {
-      void this.ensureMusicDecoded();
+      void this.ensureMusicDecoded(true);
       return;
     }
     this.pendingRunReset = false;
     this.startVoice('outdoor', true);
+    void this.ensureMusicDecoded(true);
   }
 
   /** 每帧传入追逐强度（0~1），追逐叠加层平滑淡入淡出 */
@@ -371,7 +544,7 @@ export class GameAudio {
     this.chaseLevel = target;
     const v = this.voice;
     const ctx = this.ctx;
-    if (!v || !ctx) return;
+    if (!v || !v.chaseGain || !ctx) return;
     const gain = target * CHASE_LAYER_MAX;
     if (Math.abs(gain - this.chaseSent) < 0.03 && !(gain === 0 && this.chaseSent > 0)) return;
     const now = ctx.currentTime;
@@ -389,6 +562,7 @@ export class GameAudio {
     const now = ctx.currentTime;
     const d = Math.max(0.8, duration);
     for (const src of [v.base, v.chase]) {
+      if (!src) continue;
       const p = src.playbackRate;
       p.cancelScheduledValues(now);
       p.setValueAtTime(1, now);
@@ -414,6 +588,7 @@ export class GameAudio {
     if (v && ctx) {
       const now = ctx.currentTime;
       for (const src of [v.base, v.chase]) {
+        if (!src) continue;
         const p = src.playbackRate;
         p.cancelScheduledValues(now);
         p.setValueAtTime(p.value, now);
@@ -441,7 +616,7 @@ export class GameAudio {
   }
 
   private canPlayMusic(): boolean {
-    return Boolean(this.ctx && this.ctx.state === 'running' && this.buffers && !this.isSilenced());
+    return Boolean(this.ctx && this.ctx.state === 'running' && this.baseBuffer && !this.isSilenced());
   }
 
   private tryStartWantedMusic(): void {
@@ -462,29 +637,68 @@ export class GameAudio {
     }
   }
 
-  private ensureMusicDecoded(): Promise<void> {
-    if (this.buffers) return Promise.resolve();
-    if (this.decoding) return this.decoding;
+  private async decodeAndValidateMusicTrack(ctx: AudioContext, bytes: ArrayBuffer, label: string): Promise<AudioBuffer> {
+    const buf = await decodeAudio(ctx, bytes.slice(0));
+    const minSeconds = MUSIC_PAD_SECONDS * 2 + MUSIC_LOOP_SECONDS - 0.05;
+    if (buf.duration < minSeconds) {
+      throw new Error(`${label}时长异常：${buf.duration.toFixed(2)}s`);
+    }
+    return buf;
+  }
+
+  private ensureBaseMusicDecoded(forceRetry = false): Promise<void> {
+    if (this.baseBuffer) return Promise.resolve();
+    if (this.baseDecoding) return this.baseDecoding;
     const ctx = this.ctx;
     if (!ctx) return Promise.resolve();
-    this.decoding = this.rawMusic
-      .then(async ([loop, chase]) => {
-        const [base, chaseBuffer] = await Promise.all([
-          decodeAudio(ctx, loop.slice(0)),
-          decodeAudio(ctx, chase.slice(0)),
-        ]);
+    const task = primaryMusicCache
+      .load(forceRetry)
+      .then((raw) => this.decodeAndValidateMusicTrack(ctx, raw, '背景音乐'))
+      .then((base) => {
         if (this.ctx !== ctx) return;
-        const minSeconds = MUSIC_PAD_SECONDS * 2 + MUSIC_LOOP_SECONDS - 0.05;
-        if (base.duration < minSeconds || chaseBuffer.duration < minSeconds) {
-          throw new Error(`背景音乐时长异常：${base.duration.toFixed(2)}s / ${chaseBuffer.duration.toFixed(2)}s`);
-        }
-        this.buffers = { base, chase: chaseBuffer };
+        this.baseBuffer = base;
+        this.musicError = '';
         this.tryStartWantedMusic();
       })
       .catch((err: unknown) => {
-        this.musicError = describeError(err);
+        if (this.ctx === ctx) {
+          this.musicError = describeError(err);
+        }
+      })
+      .finally(() => {
+        if (this.baseDecoding === task) this.baseDecoding = null;
       });
-    return this.decoding;
+    this.baseDecoding = task;
+    return task;
+  }
+
+  private ensureChaseMusicDecoded(forceRetry = false): Promise<void> {
+    if (this.chaseBuffer) return Promise.resolve();
+    if (this.chaseDecoding) return this.chaseDecoding;
+    const ctx = this.ctx;
+    if (!ctx) return Promise.resolve();
+    const task = chaseMusicCache
+      .load(forceRetry)
+      .then((raw) => this.decodeAndValidateMusicTrack(ctx, raw, '追逐音轨'))
+      .then((chase) => {
+        if (this.ctx !== ctx) return;
+        this.chaseBuffer = chase;
+        this.attachChaseLayerIfReady();
+      })
+      .catch(() => {
+        // 追逐叠层失败绝不阻断或覆盖主旋律播放状态
+      })
+      .finally(() => {
+        if (this.chaseDecoding === task) this.chaseDecoding = null;
+      });
+    this.chaseDecoding = task;
+    return task;
+  }
+
+  private ensureMusicDecoded(forceRetry = false): Promise<void> {
+    const basePromise = this.ensureBaseMusicDecoded(forceRetry);
+    void this.ensureChaseMusicDecoded(forceRetry);
+    return basePromise;
   }
 
   private ensureMeowsDecoded(): Promise<void> {
@@ -492,7 +706,7 @@ export class GameAudio {
     if (this.meowsDecoding) return this.meowsDecoding;
     const ctx = this.ctx;
     if (!ctx) return Promise.resolve();
-    this.meowsDecoding = this.rawMeows
+    const task = Promise.all(meowCaches.map((c) => c.load()))
       .then(async (rawList) => {
         const decoded = await Promise.all(rawList.map((raw) => decodeAudio(ctx, raw.slice(0))));
         if (this.ctx !== ctx) return;
@@ -504,10 +718,12 @@ export class GameAudio {
           this.playMeow(pending.mood, 0.02);
         }
       })
-      .catch(() => {
-        this.meowsDecoding = null;
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.meowsDecoding === task) this.meowsDecoding = null;
       });
-    return this.meowsDecoding;
+    this.meowsDecoding = task;
+    return task;
   }
 
   private ensureVoicesDecoded(): Promise<void> {
@@ -515,16 +731,18 @@ export class GameAudio {
     if (this.voicesDecoding) return this.voicesDecoding;
     const ctx = this.ctx;
     if (!ctx) return Promise.resolve();
-    this.voicesDecoding = this.rawVoices
+    const task = Promise.all([voiceCaches.ready.load(), voiceCaches.go.load()])
       .then(async ([ready, go]) => {
         const [readyBuf, goBuf] = await Promise.all([decodeAudio(ctx, ready.slice(0)), decodeAudio(ctx, go.slice(0))]);
         if (this.ctx !== ctx) return;
         this.voiceBuffers = { ready: readyBuf, go: goBuf };
       })
-      .catch(() => {
-        this.voicesDecoding = null;
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.voicesDecoding === task) this.voicesDecoding = null;
       });
-    return this.voicesDecoding;
+    this.voicesDecoding = task;
+    return task;
   }
 
   private stopActiveMeow(fade: number): void {
@@ -548,33 +766,60 @@ export class GameAudio {
     }
   }
 
+  private makeMusicLayer(ctx: AudioContext, duck: GainNode, buffer: AudioBuffer): { src: AudioBufferSourceNode; gain: GainNode } {
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+    src.loop = true;
+    src.loopStart = MUSIC_PAD_SECONDS;
+    src.loopEnd = MUSIC_PAD_SECONDS + MUSIC_LOOP_SECONDS;
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    src.connect(gain);
+    gain.connect(duck);
+    return { src, gain };
+  }
+
+  /** 追逐叠层异步解码完毕后，若主旋律已在播放则按当前循环相位对齐无感并入。 */
+  private attachChaseLayerIfReady(): void {
+    const ctx = this.ctx;
+    const v = this.voice;
+    const duck = this.musicDuck;
+    const chaseBuffer = this.chaseBuffer;
+    if (!ctx || !v || v.chase || !duck || !chaseBuffer || ctx.state !== 'running' || this.isSilenced()) return;
+    const when = Math.max(ctx.currentTime + 0.02, v.startedAt);
+    const loopPos = Math.max(0, when - v.startedAt) % MUSIC_LOOP_SECONDS;
+    const chase = this.makeMusicLayer(ctx, duck, chaseBuffer);
+    chase.gain.gain.setValueAtTime(0, when);
+    chase.src.start(when, MUSIC_PAD_SECONDS + loopPos);
+    v.chase = chase.src;
+    v.chaseGain = chase.gain;
+    this.chaseSent = -1;
+    if (this.chaseLevel > 0) this.setChaseLevel(this.chaseLevel);
+  }
+
   private startVoice(mood: MusicMood, doorSweep: boolean): void {
     const ctx = this.ctx;
-    const buffers = this.buffers;
+    const baseBuffer = this.baseBuffer;
     const duck = this.musicDuck;
-    if (!ctx || !buffers || !duck) return;
+    if (!ctx || !baseBuffer || !duck) return;
     this.stopVoice(0.12);
     const when = ctx.currentTime + 0.03;
-    const makeLayer = (buffer: AudioBuffer): { src: AudioBufferSourceNode; gain: GainNode } => {
-      const src = ctx.createBufferSource();
-      src.buffer = buffer;
-      src.loop = true;
-      src.loopStart = MUSIC_PAD_SECONDS;
-      src.loopEnd = MUSIC_PAD_SECONDS + MUSIC_LOOP_SECONDS;
-      const gain = ctx.createGain();
-      gain.gain.value = 0;
-      src.connect(gain);
-      gain.connect(duck);
-      return { src, gain };
-    };
-    const base = makeLayer(buffers.base);
-    const chase = makeLayer(buffers.chase);
+    const base = this.makeMusicLayer(ctx, duck, baseBuffer);
     base.gain.gain.setValueAtTime(0, when);
     base.gain.gain.linearRampToValueAtTime(1, when + 0.35);
-    chase.gain.gain.setValueAtTime(0, when);
     base.src.start(when, MUSIC_PAD_SECONDS);
-    chase.src.start(when, MUSIC_PAD_SECONDS);
-    this.voice = { base: base.src, chase: chase.src, baseGain: base.gain, chaseGain: chase.gain };
+
+    let chaseSrc: AudioBufferSourceNode | null = null;
+    let chaseGain: GainNode | null = null;
+    if (this.chaseBuffer) {
+      const chase = this.makeMusicLayer(ctx, duck, this.chaseBuffer);
+      chase.gain.gain.setValueAtTime(0, when);
+      chase.src.start(when, MUSIC_PAD_SECONDS);
+      chaseSrc = chase.src;
+      chaseGain = chase.gain;
+    }
+
+    this.voice = { base: base.src, baseGain: base.gain, chase: chaseSrc, chaseGain, startedAt: when };
     this.chaseSent = 0;
     this.applyMood(mood, doorSweep, true);
     if (this.chaseLevel > 0) this.setChaseLevel(this.chaseLevel);
@@ -586,16 +831,12 @@ export class GameAudio {
     const ctx = this.ctx;
     if (!v || !ctx) return;
     const now = ctx.currentTime;
-    for (const g of [v.baseGain, v.chaseGain]) {
-      g.gain.cancelScheduledValues(now);
-      g.gain.setValueAtTime(g.gain.value, now);
-      g.gain.linearRampToValueAtTime(0, now + Math.max(0.01, fade));
-    }
-    const pairs: Array<[AudioBufferSourceNode, GainNode]> = [
-      [v.base, v.baseGain],
-      [v.chase, v.chaseGain],
-    ];
+    const pairs: Array<[AudioBufferSourceNode, GainNode]> = [[v.base, v.baseGain]];
+    if (v.chase && v.chaseGain) pairs.push([v.chase, v.chaseGain]);
     for (const [src, gain] of pairs) {
+      gain.gain.cancelScheduledValues(now);
+      gain.gain.setValueAtTime(gain.gain.value, now);
+      gain.gain.linearRampToValueAtTime(0, now + Math.max(0.01, fade));
       src.onended = () => {
         src.disconnect();
         gain.disconnect();
@@ -665,13 +906,19 @@ export class GameAudio {
       master.connect(glue);
       glue.connect(ctx.destination);
 
+      const sfxMasterGain = ctx.createGain();
+      sfxMasterGain.gain.value = this.sfxVolume;
+      sfxMasterGain.connect(master);
       const sfxBus = ctx.createGain();
       sfxBus.gain.value = SFX_LEVEL;
-      sfxBus.connect(master);
+      sfxBus.connect(sfxMasterGain);
 
+      const musicMasterGain = ctx.createGain();
+      musicMasterGain.gain.value = this.bgmVolume;
+      musicMasterGain.connect(master);
       const musicBus = ctx.createGain();
       musicBus.gain.value = 0;
-      musicBus.connect(master);
+      musicBus.connect(musicMasterGain);
       const musicFilter = ctx.createBiquadFilter();
       musicFilter.type = 'lowpass';
       musicFilter.frequency.value = OPEN_HZ;
@@ -683,7 +930,9 @@ export class GameAudio {
 
       this.ctx = ctx;
       this.master = master;
+      this.sfxMasterGain = sfxMasterGain;
       this.sfxBus = sfxBus;
+      this.musicMasterGain = musicMasterGain;
       this.musicBus = musicBus;
       this.musicFilter = musicFilter;
       this.musicDuck = musicDuck;
@@ -835,9 +1084,9 @@ export class GameAudio {
     if (!ctx || this.isSilenced() || this.wallTrack?.bpm === bpm) return;
     const track: NonNullable<typeof this.wallTrack> = { bpm, buffer: null };
     this.wallTrack = track;
-    const url = new URL(`./assets/audio/wall-dj-${bpm}.flac`, import.meta.url);
-    void fetchAudio(url.href)
-      .then(data => this.wallTrack === track ? decodeAudio(ctx, data) : null)
+    const url = new URL(`./assets/audio/wall-dj-${bpm}.mp3`, import.meta.url);
+    void fetchAudioWithRetry(url.href, { timeoutMs: 7000, maxAttempts: 2, baseDelayMs: 350 })
+      .then((data) => (this.wallTrack === track ? decodeAudio(ctx, data) : null))
       .then(buffer => {
         if (this.wallTrack === track && this.ctx === ctx) track.buffer = buffer;
       })
@@ -848,31 +1097,63 @@ export class GameAudio {
       });
   }
 
-  startWallDj(tickSeconds: number, visit: number, synthOnly = false): void {
+  startWallDj(tickSeconds: number, visit: number, freeLoop = false): void {
     this.stopWallDj();
-    if (synthOnly) this.wallTrack = null;
-    else this.prepareWallTrack(tickSeconds);
+    this.ensureContext();
+    this.prepareWallTrack(tickSeconds);
     const perf = performance.now();
     const audio = this.wallOutputTime(perf);
     // 第一声木击从采样 0 起播。显示和判定等同一声到达设备输出时才从 0 起算。
     const elapsed = audio === null || !this.ctx ? 0 : -Math.max(0, this.ctx.currentTime + 0.005 - audio);
-    this.wallDj = { elapsed, perf, audio, paused: false, tickSeconds, visit, nextTick: 0, synthOnly, bus: null, source: null };
+    this.wallDj = {
+      elapsed,
+      perf,
+      audio,
+      paused: false,
+      tickSeconds,
+      visit,
+      nextTick: 0,
+      freeLoop,
+      waiting: false,
+      bus: null,
+      filter: null,
+      source: null,
+    };
     if (this.musicBus) this.rampParam(this.musicBus.gain, 0, 0.12);
   }
 
-  /** 把按下时的 DOM 时间戳映射到扬声器正在播放的拍点；无声时退回前台单调时钟。 */
+  /** 第 1 关教学等键暂停期间柔和滤波蓄力，按键瞬间扫亮恢复完整频响。 */
+  setWallDjWaiting(waiting: boolean): void {
+    const w = this.wallDj;
+    if (!w || w.waiting === waiting) return;
+    w.waiting = waiting;
+    const ctx = this.ctx;
+    if (!ctx || !w.freeLoop || !w.bus || !w.filter) return;
+    const now = ctx.currentTime;
+    const dur = waiting ? 0.12 : 0.08;
+    const f = w.filter.frequency;
+    f.cancelScheduledValues(now);
+    f.setValueAtTime(Math.max(120, f.value), now);
+    f.exponentialRampToValueAtTime(waiting ? 2200 : 18000, now + dur);
+    this.rampParam(w.bus.gain, waiting ? 0.46 : 0.64, dur);
+  }
+
+  /** 把按下时的 DOM 时间戳映射到扬声器正在播放的拍点；无声或时钟异常突跳时退回前台单调时钟。 */
   wallTime(eventTime?: number): number {
     const w = this.wallDj;
     if (!w) return 0;
     if (w.paused) return w.elapsed;
     const now = performance.now();
     const output = this.wallOutputTime(now);
-    const delta = (now - w.perf) * 0.001;
-    const elapsed = w.elapsed + (w.audio !== null && output !== null ? output - w.audio : delta);
+    const delta = Math.max(0, (now - w.perf) * 0.001);
+    const audioDelta = w.audio !== null && output !== null ? output - w.audio : delta;
+    const step = Math.abs(audioDelta - delta) <= 0.08 ? audioDelta : delta;
+    const elapsed = w.elapsed + step;
     w.perf = now;
     w.elapsed = Math.max(w.elapsed, elapsed);
     w.audio = output;
-    return w.elapsed + (eventTime === undefined ? 0 : (eventTime - now) * 0.001);
+    const offset = eventTime === undefined ? 0 : Math.max(-0.08, Math.min(0.02, (eventTime - now) * 0.001));
+    return w.elapsed + offset;
   }
 
   private wallOutputTime(now: number): number | null {
@@ -891,30 +1172,68 @@ export class GameAudio {
     if (!w || w.paused || w.source || !o || !this.master) return;
     const output = this.wallOutputTime(performance.now()) ?? o.ctx.currentTime;
     const latency = Math.max(0, o.ctx.currentTime - output);
-    const buffer = w.synthOnly ? null : this.wallTrack?.buffer;
+    const buffer = this.wallTrack?.buffer;
     if (buffer) {
-      const slot = WALL_PHRASE_BEATS * 2 * w.tickSeconds;
+      const beatSec = 2 * w.tickSeconds;
+      const hasPad = buffer.duration > WALL_LOOP_PAD * 2 + 8;
+      const loopStart = hasPad ? WALL_LOOP_PAD : 0;
+      const loopEnd = hasPad ? buffer.duration - WALL_LOOP_PAD : buffer.duration;
+      const loopLen = Math.max(1, loopEnd - loopStart);
+      const sectionOffset = (WALL_SECTION_START_BEATS[w.visit % WALL_SECTION_START_BEATS.length] * beatSec) % loopLen;
+      const outBus = this.musicMasterGain ?? this.master;
+      if (w.freeLoop) {
+        this.closeWallBus();
+        const filter = o.ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.Q.value = 0.7;
+        filter.frequency.value = w.waiting ? 2200 : 18000;
+        const bus = o.ctx.createGain();
+        bus.gain.value = w.waiting ? 0.46 : 0.64;
+        filter.connect(bus);
+        bus.connect(outBus);
+        const source = o.ctx.createBufferSource();
+        source.buffer = buffer;
+        source.loop = true;
+        source.loopStart = loopStart;
+        source.loopEnd = loopEnd;
+        source.connect(filter);
+        source.onended = () => {
+          source.disconnect();
+          filter.disconnect();
+          bus.disconnect();
+        };
+        source.start(o.ctx.currentTime + 0.002, loopStart + sectionOffset);
+        w.filter = filter;
+        w.bus = bus;
+        w.source = source;
+        this.countSfx('wall-dj-phrase');
+        return;
+      }
       const when = Math.max(o.ctx.currentTime + 0.002, output - time);
       const offset = Math.max(0, time + when - output);
-      if (offset >= slot) return;
       this.closeWallBus(); // 可在加载完成的当帧接替合成拍点，保持当前拍位。
       const bus = o.ctx.createGain();
       bus.gain.value = 0.64;
-      bus.connect(this.master);
+      bus.connect(outBus);
       const source = o.ctx.createBufferSource();
       source.buffer = buffer;
+      source.loop = true;
+      source.loopStart = loopStart;
+      source.loopEnd = loopEnd;
       source.connect(bus);
       source.onended = () => { source.disconnect(); bus.disconnect(); };
-      source.start(when, (w.visit % WALL_PHRASE_COUNT) * slot + offset, slot - offset);
+      source.start(when, loopStart + ((sectionOffset + offset) % loopLen));
+      w.filter = null;
       w.bus = bus;
       w.source = source;
       this.countSfx('wall-dj-phrase');
       return;
     }
+    if (w.waiting) return;
     if (!w.bus) {
       w.bus = o.ctx.createGain();
       w.bus.gain.value = 0.84;
-      w.bus.connect(this.master);
+      w.bus.connect(this.musicMasterGain ?? this.master);
     }
     w.nextTick = Math.max(w.nextTick, Math.ceil((time - 0.045) / w.tickSeconds));
     while (w.nextTick * w.tickSeconds <= time + 0.2 + latency) {
@@ -929,12 +1248,20 @@ export class GameAudio {
     const w = this.wallDj;
     const bus = w?.bus;
     if (!w || !bus || !this.ctx) return;
+    const filter = w.filter;
     const release = this.ctx.currentTime + hold;
-    if (this.ctx.state !== 'running') bus.disconnect();
+    if (this.ctx.state !== 'running') {
+      filter?.disconnect();
+      bus.disconnect();
+    }
     bus.gain.setTargetAtTime(0, release, 0.008);
     if (w.source) w.source.stop(release + 0.06);
-    else window.setTimeout(() => bus.disconnect(), (hold + 0.08) * 1000);
+    else window.setTimeout(() => {
+      filter?.disconnect();
+      bus.disconnect();
+    }, (hold + 0.08) * 1000);
     w.source = null;
+    w.filter = null;
     w.bus = null;
   }
 
@@ -945,11 +1272,31 @@ export class GameAudio {
     if (this.musicBus) this.rampParam(this.musicBus.gain, MUSIC_LEVEL[this.mood], 0.25);
   }
 
-  playWallTap(key: WallKey): void {
+  playWallTap(key: WallKey, combo = 0): void {
     const o = this.sfxOut();
     if (!o) return;
-    synthWallTap(o.ctx, o.bus, o.ctx.currentTime + 0.002, key);
+    synthWallTap(o.ctx, o.bus, o.ctx.currentTime + 0.002, key, combo);
     this.countSfx(`wall-tap-${key}`);
+  }
+
+  /** 一趟多鱼连送赏金欢快琶音 */
+  playBigHaul(): void {
+    this.playTone(587.33, 659.25, 0.1, 'triangle', 0.13, 0);
+    this.playTone(698.46, 880, 0.12, 'triangle', 0.13, 0.07);
+    this.playTone(880, 1174.66, 0.18, 'sine', 0.14, 0.14);
+  }
+
+  /** 墙头全中完美冲刺触发音 */
+  playPerfectWall(): void {
+    this.playTone(523.25, 783.99, 0.14, 'triangle', 0.13, 0);
+    this.playTone(698.46, 1046.5, 0.22, 'sine', 0.14, 0.09);
+  }
+
+  /** 解锁技巧成就清脆提示音 */
+  playAchievement(): void {
+    this.playTone(587.33, 587.33, 0.1, 'sine', 0.11, 0);
+    this.playTone(880, 1046.5, 0.16, 'triangle', 0.12, 0.08);
+    this.playTone(1174.66, 1396.91, 0.24, 'sine', 0.12, 0.16);
   }
 
   /** 末拍下墙的收尾重音：墙头乐句正好在末拍处结束，这一下补上「落地」的鼓点。 */

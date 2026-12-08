@@ -4,9 +4,10 @@ import { GeometryTracker, type MaterialLibrary, type VendorRig } from './geometr
 import type { StallKind } from './types';
 import type { MouthItem } from './run-loot';
 import { HUD_PARTS } from './ui/hud-art';
+import { isBroomGlbReady, isVendorGlbReady, resolveVendorGlbId } from './vendor-glb';
 
 export type ChaserProp = 'orange' | 'leaf' | MouthItem;
-export interface ChaserView { kind: StallKind; rig: VendorRig; lightweight?: boolean; prop?: ChaserProp; attachment?: THREE.Group }
+export interface ChaserView { kind: StallKind; rig: VendorRig; prop?: ChaserProp; attachment?: THREE.Group }
 
 /** 骨架属于实例；几何体、材质和贴图仍由原型/几何库管理。 */
 export function releaseVendorRig(rig: VendorRig): void {
@@ -17,13 +18,10 @@ export function releaseVendorRig(rig: VendorRig): void {
   for (const skeleton of skeletons) skeleton.dispose();
 }
 
-/** 只有镜头里的人借用骨架。空闲骨架离开场景树，不参加矩阵更新或阴影绘制。 */
+/** 只有镜头里的人借用骨架；全部实例复用同一套 GLB 蒙皮几何与贴图，禁止回退球体人或隐身。 */
 export class ChaserVisuals {
   private readonly geo = new GeometryTracker();
   private readonly views: ChaserView[] = [];
-  private readonly fullCount: Record<StallKind, number> = { fish: 0, fruit: 0, veggie: 0, bakery: 0 };
-  private readonly lightSpare: Partial<Record<StallKind, ChaserView>> = {};
-  private crowdGeometry?: THREE.SphereGeometry;
   private readonly free: Record<StallKind, ChaserView[]> = { fish: [], fruit: [], veggie: [], bakery: [] };
   private readonly freeProps: Record<ChaserProp, THREE.Group[]> = { orange: [], leaf: [], bread: [], fish: [], gold: [] };
   constructor(private readonly scene: THREE.Scene, private readonly mats: MaterialLibrary,
@@ -31,14 +29,13 @@ export class ChaserVisuals {
 
   borrow(kind: StallKind): ChaserView {
     let view = this.free[kind].pop();
-    if (!view && this.fullCount[kind] < 3) {
-      view = { kind, rig: this.build(this.geo, kind) };
-      this.fullCount[kind]++; this.views.push(view);
-    }
     if (!view) {
-      // 同一摊种最多三套额外高模。极端同屏人潮仍逐人可见可碰撞，但不额外分配蒙皮/贴图/阴影。
-      view = this.lightSpare[kind] ?? { kind, rig: this.makeCrowdRig(kind), lightweight: true };
-      delete this.lightSpare[kind];
+      view = { kind, rig: this.build(this.geo, kind) };
+      this.views.push(view);
+    }
+    view.rig.root.visible = true;
+    if (view.rig.shadowMeshes) {
+      for (const mesh of view.rig.shadowMeshes) mesh.visible = true;
     }
     this.scene.add(view.rig.root);
     return view;
@@ -47,33 +44,20 @@ export class ChaserVisuals {
     this.attach(view, undefined);
     view.rig.root.removeFromParent();
     view.rig.root.rotation.set(0, 0, 0);
-    if (view.lightweight) this.lightSpare[view.kind] ??= view;
-    else this.free[view.kind].push(view);
+    this.free[view.kind].push(view);
   }
-  private makeCrowdRig(kind: StallKind): VendorRig {
-    const shape = this.crowdGeometry ??= this.geo.track(new THREE.SphereGeometry(1, 10, 8));
-    const root = new THREE.Group(), bodyGroup = new THREE.Group(); root.add(bodyGroup);
-    const m = this.mats;
-    const shirt = kind === 'fruit' ? m.apronOrange : kind === 'veggie' ? m.apronTeal : kind === 'bakery' ? m.apronBrown : m.apronBlue;
-    const part = (group: THREE.Group, mat: THREE.Material, x: number, y: number, z: number, w: number, h: number, d: number) => {
-      const mesh = new THREE.Mesh(shape, mat); mesh.position.set(x, y, z); mesh.scale.set(w, h, d); group.add(mesh);
-    };
-    part(bodyGroup, shirt, 0, 0.89, 0, 0.43, 0.49, 0.3);
-    part(bodyGroup, m.skin, 0, 1.58, 0, 0.41, 0.35, 0.37);
-    part(bodyGroup, kind === 'bakery' ? m.shirtWhite : shirt, 0, 1.91, 0, 0.46, 0.16, 0.41);
-    for (const x of [-0.15, 0.15]) part(bodyGroup, m.eyeDark, x, 1.59, 0.34, 0.044, 0.05, 0.028);
-    const limb = (x: number, y: number, mat: THREE.Material) => {
-      const g = new THREE.Group(); g.position.set(x, y, 0); bodyGroup.add(g);
-      part(g, mat, 0, -0.22, 0, 0.12, 0.25, 0.14); return g;
-    };
-    const leftLeg = limb(-0.18, 0.47, m.hatDark), rightLeg = limb(0.18, 0.47, m.hatDark);
-    const leftArm = limb(-0.44, 1.22, m.shirtWhite), rightArm = limb(0.44, 1.22, m.shirtWhite);
-    part(rightArm, m.wood, 0.03, -0.32, 0.42, 0.032, 0.036, 0.64);
-    part(rightArm, m.broomStraw, 0.03, -0.32, 1.0, 0.18, 0.09, 0.22);
-    const angryBrows = new THREE.Group(), alertMark = new THREE.Group(); root.add(alertMark);
-    part(alertMark, m.alertRed, 0, 0.13, 0, 0.078, 0.22, 0.078);
-    part(alertMark, m.alertRed, 0, -0.17, 0, 0.078, 0.078, 0.078);
-    return { root, bodyGroup, leftLeg, rightLeg, leftArm, rightArm, angryBrows, alertMark, carry: null };
+  hasPendingUpgrade(): boolean {
+    for (const view of this.views) {
+      if (!view.rig.isGlbBacked) {
+        if (isVendorGlbReady(resolveVendorGlbId(view.kind, false))) return true;
+        return true;
+      }
+      if (!view.rig.hasGlbBroom) {
+        if (isBroomGlbReady()) return true;
+        return true;
+      }
+    }
+    return false;
   }
   borrowProp(kind: ChaserProp): THREE.Group {
     const lengths = { orange: 0.54, leaf: 0.68, bread: 0.68, fish: 0.72, gold: 0.72 };

@@ -1,4 +1,5 @@
 import { formatDurationMs, getLocalizedLevelCopy, L } from '../i18n';
+import { normalizeKeyboardCode } from '../input/input-primitives';
 import { ALL_LEVELS, TOTAL_LEVELS, type LevelConfig } from '../levels';
 import type { PlayerProgressState } from '../progression';
 import { HOME_UI_ART, LEVEL_CARD_ART, LEVEL_CARD_THEMES, MODE_CARD_ART } from './home-art';
@@ -172,10 +173,13 @@ export class HomeLevelCarousel {
     slot.setAttribute('role', 'listitem');
     slot.innerHTML = `
       <div
-        class="lv3d-card${isFinale ? ' is-finale' : ''}"
+        class="lv3d-card is-art-loading${isFinale ? ' is-finale' : ''}"
         data-role="lv3d-card"
         style="--lv-accent:${theme.accent};--lv-accent-deep:${theme.accentDeep};--lv-pill-bg:${theme.pillBg};--lv-pill-border:${theme.pillBorder};--lv-pill-text:${theme.pillText};"
       >
+        <div class="lv3d-art-loader" aria-hidden="true">
+          <span class="ui-warm-spinner"></span>
+        </div>
         <img class="lv3d-art" alt="" draggable="false" decoding="async" />
         <span class="lv3d-badge-num${isFinale ? ' is-finale' : ''}" data-role="lv-num-badge">第 ${cfg.level} 关</span>
         <img class="lv3d-cleared-stamp hidden" data-role="lv-cleared-stamp" data-stage-src="${HOME_UI_ART.badgeCleared}" alt="已通关" draggable="false" />
@@ -255,7 +259,8 @@ export class HomeLevelCarousel {
   private loadCard(level: number): Promise<void> {
     const existing = this.artTasks.get(level);
     if (existing) return existing;
-    const art = this.slots.get(level)!.art;
+    const refs = this.slots.get(level)!;
+    const art = refs.art;
     const source = new Image();
     source.decoding = 'async';
     source.src = LEVEL_CARD_ART[level];
@@ -274,7 +279,10 @@ export class HomeLevelCarousel {
         await waitImageDecoded(art);
         resolve();
       });
-    }).then(() => { this.readyArt.add(level); });
+    }).then(() => {
+      this.readyArt.add(level);
+      refs.card.classList.remove('is-art-loading');
+    });
     this.artTasks.set(level, task);
     return task;
   }
@@ -583,10 +591,11 @@ export class HomeLevelCarousel {
     const target = event.target as HTMLElement | null;
     if (target && /^(INPUT|TEXTAREA|SELECT|VIDEO)$/.test(target.tagName)) return;
 
-    if (event.code === 'ArrowLeft' || event.code === 'KeyA') {
+    const code = normalizeKeyboardCode(event);
+    if (code === 'ArrowLeft' || code === 'KeyA') {
       event.preventDefault();
       this.stepBy(-1);
-    } else if (event.code === 'ArrowRight' || event.code === 'KeyD') {
+    } else if (code === 'ArrowRight' || code === 'KeyD') {
       event.preventDefault();
       this.stepBy(1);
     }

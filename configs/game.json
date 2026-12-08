@@ -8,5 +8,6 @@
   "escapeDistance": 14,
   "stunDuration": 2.2,
   "vendorBaseSpeed": 14.6,
-  "vendorCatchRadius": 1.35
+  "vendorCatchRadius": 1.35,
+  "outrageAggroRadius": 10
 }

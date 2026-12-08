@@ -6,6 +6,7 @@ import {
   type CatId,
 } from '../cats';
 import { getLocalizedCatCopy, L } from '../i18n';
+import { normalizeKeyboardCode } from '../input/input-primitives';
 import type { PlayerProgressState, RedeemResult } from '../progression';
 import { hudIconHtml } from './hud-art';
 import yuziAvatar from '../assets/ui/shop/yuzi.webp';
@@ -25,6 +26,8 @@ import { waitImageDecoded } from './asset-preloader';
 export interface CatShopHandlers {
   onSelectCat: (catId: CatId) => boolean;
   onRedeemCat: (catId: CatId) => RedeemResult;
+  onPreloadCat?: (catId: CatId) => void;
+  onEnsureCatReady?: (catId: CatId) => Promise<boolean>;
   onVisibilityChange: () => void;
   onNotice: (text: string, tone: 'score' | 'warn' | 'boost') => void;
 }
@@ -91,12 +94,14 @@ export class CatShopOverlay {
   private readonly detailTagline: HTMLSpanElement;
   private readonly actionBtn: HTMLButtonElement;
   private readonly shadowEl: HTMLDivElement;
+  private readonly figureLoader: HTMLDivElement;
   private readonly cardMap = new Map<CatId, HTMLButtonElement>();
   private readonly figureMap = new Map<CatId, HTMLImageElement>();
 
   private visible = false;
   private previewCatId: CatId = DEFAULT_CAT_ID;
   private switchTimer = 0;
+  private busyAction = false;
   private progress: PlayerProgressState = {
     fishBalance: 0,
     totalFishEarned: 0,
@@ -129,6 +134,9 @@ export class CatShopOverlay {
       </div>
       <div class="shop-viewport-hit" data-role="shop-figure-stage">
         <div class="shop-figure-shadow" aria-hidden="true"></div>
+        <div class="shop-figure-loader hidden" data-role="shop-figure-loader" aria-hidden="true">
+          <span class="ui-warm-spinner is-lg"></span>
+        </div>
       </div>
       <div class="shop-drawer" data-role="shop-drawer">
         <div class="shop-roster-title"><img src="${pawIcon}" alt=""><span data-role="shop-roster-title">选择伙伴</span></div>
@@ -149,6 +157,7 @@ export class CatShopOverlay {
     this.walletPillsEl = this.root.querySelector<HTMLDivElement>('[data-role="shop-wallet-pills"]')!;
     const figureStage = this.root.querySelector<HTMLDivElement>('[data-role="shop-figure-stage"]')!;
     this.shadowEl = figureStage.querySelector<HTMLDivElement>('.shop-figure-shadow')!;
+    this.figureLoader = figureStage.querySelector<HTMLDivElement>('[data-role="shop-figure-loader"]')!;
     this.gridEl = this.root.querySelector<HTMLDivElement>('[data-role="shop-grid"]')!;
     this.detailName = this.root.querySelector<HTMLSpanElement>('[data-role="shop-detail-name"]')!;
     this.detailTagline = this.root.querySelector<HTMLSpanElement>('[data-role="shop-detail-tagline"]')!;
@@ -203,6 +212,7 @@ export class CatShopOverlay {
       this.cardMap.set(cat.id, card);
     }
 
+    window.addEventListener('keydown', this.onKeyDown);
     this.renderState();
   }
 
@@ -233,6 +243,8 @@ export class CatShopOverlay {
     this.previewCatId = SHOP_CAT_LIST.some((c) => c.id === this.progress.selectedCat)
       ? this.progress.selectedCat
       : DEFAULT_CAT_ID;
+    this.handlers.onPreloadCat?.(this.previewCatId);
+    this.syncFigureLoader(this.previewCatId);
     this.root.classList.remove('hidden');
     this.renderState();
     this.handlers.onVisibilityChange();
@@ -257,11 +269,27 @@ export class CatShopOverlay {
     this.shadowEl.classList.remove('is-switching');
   }
 
+  private syncFigureLoader(catId: CatId): void {
+    const fig = this.figureMap.get(catId);
+    if (!fig || (fig.complete && fig.naturalWidth > 0)) {
+      this.figureLoader.classList.add('hidden');
+      return;
+    }
+    this.figureLoader.classList.remove('hidden');
+    void waitImageDecoded(fig).then(() => {
+      if (this.previewCatId === catId) {
+        this.figureLoader.classList.add('hidden');
+      }
+    });
+  }
+
   private previewCat(catId: CatId): void {
     if (catId === this.previewCatId) return;
     const prevId = this.previewCatId;
     this.clearFigureTransition();
     this.previewCatId = catId;
+    this.handlers.onPreloadCat?.(catId);
+    this.syncFigureLoader(catId);
     this.renderState();
 
     const prevFig = this.figureMap.get(prevId);
@@ -278,16 +306,40 @@ export class CatShopOverlay {
     }
   }
 
-  private handlePrimaryAction(): void {
+  private async handlePrimaryAction(): Promise<void> {
+    if (this.busyAction) return;
     const cat = getCatDefinition(this.previewCatId);
     const catCopy = getLocalizedCatCopy(cat.id, cat);
     const unlocked = this.progress.unlockedCats.includes(cat.id);
 
+    if (unlocked && this.progress.selectedCat === cat.id) return;
+    if (!unlocked && this.progress.fishBalance < cat.price) {
+      const needed = cat.price - this.progress.fishBalance;
+      this.handlers.onNotice(
+        L(
+          `还差 ${needed} 条鱼就能兑换「${catCopy.name}」，快去多偷几条鱼吧！`,
+          `Need ${needed} more fish to unlock ${catCopy.name}!`,
+        ),
+        'warn',
+      );
+      return;
+    }
+
+    if (this.handlers.onEnsureCatReady) {
+      this.busyAction = true;
+      this.renderState();
+      try {
+        await this.handlers.onEnsureCatReady(cat.id);
+      } finally {
+        this.busyAction = false;
+      }
+    }
+
     if (unlocked) {
-      if (this.progress.selectedCat === cat.id) return;
       if (this.handlers.onSelectCat(cat.id)) {
         this.handlers.onNotice(L(`已切换「${catCopy.name}」出战！`, `Switched active cat to ${catCopy.name}!`), 'boost');
       }
+      this.renderState();
       return;
     }
 
@@ -306,6 +358,7 @@ export class CatShopOverlay {
         'warn',
       );
     }
+    this.renderState();
   }
 
   applyLocale(): void {
@@ -392,10 +445,17 @@ export class CatShopOverlay {
     const unlocked = this.progress.unlockedCats.includes(current.id);
     const selected = this.progress.selectedCat === current.id;
     this.detailName.textContent = `${current.code} ${curCopy.name} · ${curCopy.breedLabel}`;
-    this.detailTagline.textContent = L(`嘴里最多叼 ${current.stealCapacity} 件食物（鱼或面包）`, `Carry up to ${current.stealCapacity} food items (fish or bread)`);
+    this.detailTagline.textContent = L(
+      `最多叼 ${current.stealCapacity} 件食物 · 特长：${current.perk.labelZh}`,
+      `Carry ${current.stealCapacity} food · Perk: ${current.perk.labelEn}`,
+    );
 
-    this.actionBtn.classList.remove('btn-redeem', 'btn-disabled');
-    if (selected) {
+    this.actionBtn.classList.remove('btn-redeem', 'btn-disabled', 'is-loading');
+    if (this.busyAction) {
+      this.actionBtn.classList.add('is-loading');
+      this.actionBtn.disabled = true;
+      this.actionBtn.innerHTML = `<span class="ui-warm-spinner is-btn" aria-hidden="true"></span><span>${L('正在准备小猫…', 'Loading cat…')}</span>`;
+    } else if (selected) {
       this.actionBtn.textContent = L('当前出战中', 'Currently Active');
       this.actionBtn.disabled = true;
       this.actionBtn.classList.add('btn-disabled');
@@ -414,7 +474,35 @@ export class CatShopOverlay {
     }
   }
 
+  private readonly onKeyDown = (event: KeyboardEvent): void => {
+    if (!this.visible || event.repeat) return;
+    const target = event.target as HTMLElement | null;
+    if (target && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT|VIDEO)$/.test(target.tagName))) {
+      return;
+    }
+    const code = normalizeKeyboardCode(event);
+    let step = 0;
+    if (code === 'ArrowLeft' || code === 'KeyA' || code === 'ArrowUp' || code === 'KeyW') {
+      step = -1;
+    } else if (code === 'ArrowRight' || code === 'KeyD' || code === 'ArrowDown' || code === 'KeyS') {
+      step = 1;
+    } else if (code === 'Enter' || code === 'Space') {
+      if (target?.tagName === 'BUTTON') return;
+      event.preventDefault();
+      void this.handlePrimaryAction();
+      return;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    const curIndex = SHOP_CAT_LIST.findIndex((c) => c.id === this.previewCatId);
+    const baseIndex = curIndex >= 0 ? curIndex : 0;
+    const nextIndex = (baseIndex + step + SHOP_CAT_LIST.length) % SHOP_CAT_LIST.length;
+    this.previewCat(SHOP_CAT_LIST[nextIndex].id);
+  };
+
   dispose(): void {
+    window.removeEventListener('keydown', this.onKeyDown);
     this.clearFigureTransition();
     this.root.remove();
   }

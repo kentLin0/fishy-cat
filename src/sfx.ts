@@ -11,7 +11,7 @@ export type CaughtKind = 'vendor' | 'pushed';
 /** 原创墙头 DJ 的乐谱。一个小格是半拍；同一个音符驱动主旋律、判定线和横栏。 */
 export type WallKey = 'left' | 'right' | 'up' | 'down';
 export interface WallNote { key: WallKey; tick: number; time: number }
-export const WALL_WINDOW = 0.16;
+export const WALL_WINDOW = 0.22;
 const WALL_FIRST_TICK = 2;
 
 /** 一个小格是半拍。首关与无限模式 120 BPM，闯关每关增加 5 BPM。 */
@@ -72,11 +72,12 @@ export function synthWallDj(ctx: BaseAudioContext, out: AudioNode, at: number, t
 /** 墙头每次按键的「咚」：低音鼓——正弦从约 170Hz 急坠到 50Hz 左右的鼓腔，
  *  叠一层低中频鼓皮和极短的敲击头；四个方向鼓腔音高略有差别，但都压在低频。 */
 const WALL_TAP_DRUM: Record<WallKey, number> = { left: 50, right: 56, up: 63, down: 44 };
-export function synthWallTap(ctx: BaseAudioContext, out: AudioNode, at: number, key: WallKey): void {
-  const base = WALL_TAP_DRUM[key];
+export function synthWallTap(ctx: BaseAudioContext, out: AudioNode, at: number, key: WallKey, combo = 0): void {
+  const pitchMul = 1 + Math.min(8, Math.max(0, combo)) * 0.045;
+  const base = WALL_TAP_DRUM[key] * (1 + Math.min(6, Math.max(0, combo)) * 0.02);
   voice(ctx, out, { type: 'sine', at, dur: 0.2, freq: base * 3.4, freqTo: base, glide: 0.06, gain: 0.36, attack: 0.002 });
   voice(ctx, out, { type: 'triangle', at, dur: 0.085, freq: base * 4.2, freqTo: base * 2.1, glide: 0.045, gain: 0.13, attack: 0.001 });
-  voice(ctx, out, { type: 'sine', at, dur: 0.028, freq: 820, freqTo: 300, gain: 0.05, attack: 0.001 });
+  voice(ctx, out, { type: 'sine', at, dur: 0.032, freq: 820 * pitchMul, freqTo: 320 * pitchMul, gain: 0.06, attack: 0.001 });
 }
 
 export interface VoiceOptions {

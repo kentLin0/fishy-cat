@@ -1817,7 +1817,7 @@ export function createDetailedCatModel(catId: CatId, mats: MaterialLibrary): Cat
     shadowDisc,
     pose: spec.pose,
     applyLightning,
-    setElectrocute: (intensity, phase) => electrocuteCoat.apply(intensity, phase, skeleton),
+    setElectrocute: (intensity, phase, reduceFlashing) => electrocuteCoat.apply(intensity, phase, skeleton, reduceFlashing),
     setMouthOpen: dynamicMouthGroup
       ? (rawOpen: number) => {
           const open = Math.max(0, Math.min(1, Number.isFinite(rawOpen) ? rawOpen : 0));

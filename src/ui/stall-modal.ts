@@ -4,24 +4,38 @@
  * - 第 10 关终章结局视频结算复用同套绿色双鱼木牌主按钮、圆形木框音量钮与暖金波浪雨棚。
  */
 import stallFrameUrl from '../assets/ui/stall/stall-frame.png?url';
+import pauseFrameUrl from '../assets/ui/stall/pause-frame.webp';
 import crateGameoverUrl from '../assets/ui/stall/crate-gameover.png?url';
 import crateClearUrl from '../assets/ui/stall/crate-clear.png?url';
 import btnGreenWoodUrl from '../assets/ui/stall/btn-green-wood.png?url';
 import btnSoundWoodUrl from '../assets/ui/stall/btn-sound-wood.png?url';
 import titleGameoverUrl from '../assets/ui/stall/title-gameover.png?url';
 import titleClearUrl from '../assets/ui/stall/title-clear.png?url';
+import iconShopHouseUrl from '../assets/ui/stall/icon-shop-house.webp';
+import iconReplayUrl from '../assets/ui/stall/icon-replay.webp';
+import iconLevelsUrl from '../assets/ui/stall/icon-levels.webp';
+import iconRankUrl from '../assets/ui/stall/icon-rank.webp';
+import iconHomeUrl from '../assets/ui/stall/icon-home.webp';
+import iconVideoUrl from '../assets/ui/stall/icon-video.webp';
 import { L } from '../i18n';
 
 export type StallModalTheme = 'gameover' | 'clear' | 'finale';
 
 export const STALL_ART = {
   frame: stallFrameUrl,
+  pauseFrame: pauseFrameUrl,
   crateGameover: crateGameoverUrl,
   crateClear: crateClearUrl,
   btnGreenWood: btnGreenWoodUrl,
   btnSoundWood: btnSoundWoodUrl,
   titleGameover: titleGameoverUrl,
   titleClear: titleClearUrl,
+  iconShopHouse: iconShopHouseUrl,
+  iconReplay: iconReplayUrl,
+  iconLevels: iconLevelsUrl,
+  iconRank: iconRankUrl,
+  iconHome: iconHomeUrl,
+  iconVideo: iconVideoUrl,
 } as const;
 
 /** 副标题左右鼠尾草绿双叶草芽装饰（贴合原图手感） */
@@ -104,48 +118,28 @@ export function woodGreenImageButtonHtml(qa: string, labelRole: string, initialT
 
 export type StallCircleIconKind = 'replay' | 'levels' | 'rank' | 'home' | 'video' | 'back' | 'endless' | 'shop';
 
-/** 软黏土画风粗圆手绘纯图标 SVG（用于大号圆形触控钮，手机拇指一眼秒懂、零文字赘述） */
+/** 3D 软黏土手绘纯图标切片（结算底座统一使用透明 WebP，零扁平矢量混杂） */
 export function stallCircleIconSvg(kind: StallCircleIconKind): string {
   if (kind === 'replay') {
-    return `
-      <svg class="stall-circle-svg" viewBox="0 0 64 64" aria-hidden="true">
-        <path d="M48 31 A16.5 16.5 0 1 1 42.5 18.6" fill="none" stroke="#3c8a4c" stroke-width="7.5" stroke-linecap="round"/>
-        <path d="M46 11 L47.5 23 L35.5 22.5 Z" fill="#3c8a4c" stroke="#3c8a4c" stroke-width="2.5" stroke-linejoin="round"/>
-      </svg>`;
+    return `<img class="stall-circle-icon-img" src="${iconReplayUrl}" alt="" draggable="false" />`;
   }
   if (kind === 'levels') {
-    return `
-      <svg class="stall-circle-svg" viewBox="0 0 64 64" aria-hidden="true">
-        <rect x="13" y="14" width="16" height="16" rx="4.5" fill="#2c8f76" stroke="#1b5e4d" stroke-width="2.5"/>
-        <rect x="35" y="14" width="16" height="16" rx="4.5" fill="#f0a236" stroke="#9e5a0c" stroke-width="2.5"/>
-        <rect x="13" y="36" width="16" height="16" rx="4.5" fill="#f0a236" stroke="#9e5a0c" stroke-width="2.5"/>
-        <rect x="35" y="36" width="16" height="16" rx="4.5" fill="#3496d8" stroke="#185b8e" stroke-width="2.5"/>
-      </svg>`;
+    return `<img class="stall-circle-icon-img" src="${iconLevelsUrl}" alt="" draggable="false" />`;
   }
   if (kind === 'rank') {
-    return `
-      <svg class="stall-circle-svg" viewBox="0 0 64 64" aria-hidden="true">
-        <path d="M21 15 H43 V27 C43 34.5 38 39.5 32 39.5 C26 39.5 21 34.5 21 27 Z" fill="#f6b93b" stroke="#9c5b0b" stroke-width="3.2" stroke-linejoin="round"/>
-        <path d="M21 19 H14 C14 27 16.5 31 21.5 31" fill="none" stroke="#b56c10" stroke-width="4" stroke-linecap="round"/>
-        <path d="M43 19 H50 C50 27 47.5 31 42.5 31" fill="none" stroke="#b56c10" stroke-width="4" stroke-linecap="round"/>
-        <rect x="28.5" y="39" width="7" height="8" rx="2" fill="#d98c1c" stroke="#9c5b0b" stroke-width="2.5"/>
-        <rect x="20" y="46.5" width="24" height="6.5" rx="3.2" fill="#c77614" stroke="#7d4306" stroke-width="2.6"/>
-        <circle cx="32" cy="25.5" r="3.5" fill="#fff7d6"/>
-      </svg>`;
+    return `<img class="stall-circle-icon-img" src="${iconRankUrl}" alt="" draggable="false" />`;
   }
   if (kind === 'home') {
-    return `
-      <svg class="stall-circle-svg" viewBox="0 0 64 64" aria-hidden="true">
-        <path d="M12 31 L32 14 L52 31" fill="none" stroke="#c85f22" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
-        <path d="M18 29 V49 C18 51 19.5 52 21.5 52 H42.5 C44.5 52 46 51 46 49 V29 Z" fill="#f3b154" stroke="#8a4b14" stroke-width="3.2" stroke-linejoin="round"/>
-        <rect x="27" y="36" width="10" height="16" rx="4" fill="#8a4b14"/>
-      </svg>`;
+    return `<img class="stall-circle-icon-img" src="${iconHomeUrl}" alt="" draggable="false" />`;
   }
   if (kind === 'video') {
+    return `<img class="stall-circle-icon-img" src="${iconVideoUrl}" alt="" draggable="false" />`;
+  }
+  if (kind === 'back') {
     return `
       <svg class="stall-circle-svg" viewBox="0 0 64 64" aria-hidden="true">
-        <circle cx="32" cy="32" r="20" fill="#f3a638" stroke="#94520c" stroke-width="3.2"/>
-        <path d="M27 22 L44 32 L27 42 Z" fill="#fffaf0" stroke="#94520c" stroke-width="2.8" stroke-linejoin="round"/>
+        <path d="M38 16 L20 32 L38 48" fill="none" stroke="#7d4818" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
+        <line x1="23" y1="32" x2="48" y2="32" stroke="#7d4818" stroke-width="7.5" stroke-linecap="round"/>
       </svg>`;
   }
   if (kind === 'endless') {
@@ -155,12 +149,8 @@ export function stallCircleIconSvg(kind: StallCircleIconKind): string {
               fill="none" stroke="#1888d6" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>`;
   }
-  if (kind === 'back') {
-    return `
-      <svg class="stall-circle-svg" viewBox="0 0 64 64" aria-hidden="true">
-        <path d="M38 16 L20 32 L38 48" fill="none" stroke="#7d4818" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"/>
-        <line x1="23" y1="32" x2="48" y2="32" stroke="#7d4818" stroke-width="7.5" stroke-linecap="round"/>
-      </svg>`;
+  if (kind === 'shop') {
+    return `<img class="stall-circle-icon-img" src="${iconShopHouseUrl}" alt="" draggable="false" />`;
   }
   return `
     <svg class="stall-circle-svg" viewBox="0 0 64 64" aria-hidden="true">

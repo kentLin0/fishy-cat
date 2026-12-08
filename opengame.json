@@ -1,15 +1,15 @@
 {
   "$schema": "https://opengame.io/schema/opengame.json",
   "title": "Fishy Cat",
-  "tagline": "Snatch fresh fish from bustling alley stalls, vault onto narrow white walls, and outrun angry vendors!",
-  "description": "Sneak through a sunny 3D alley as a cheeky orange tabby cat! Snatch fresh fish from bustling market stalls, dodge fruit decoy stands, vault onto narrow white walls to break line-of-sight, and chain lightning dashes across 10 escalating stages.",
+  "tagline": "Snatch fresh fish, nail rhythmic wall-top dashes, dodge electrified rails, and outrun angry vendors!",
+  "description": "Dash down sunlit 3D market alleys as four unlockable cats with unique perks! Steal fresh fish and golden double-fish from street stalls, vault onto white walls for rhythm-synced lightning dashes, discharge alternating electrified rails, distract pursuing vendors with tossed fruit, and bring home the big haul across 10 handcrafted time-of-day stages plus an Endless Rush mode.",
   "genre": "action-adventure",
   "kind": "game",
   "build": {
     "command": "npm run build",
     "output": "dist"
   },
-  "controls": ["keyboard", "mouse"],
+  "controls": ["keyboard", "mouse", "gamepad"],
   "players": "auto",
   "leaderboards": [
     {
@@ -148,6 +148,36 @@
       "id": "all_stages_clear",
       "title": "Feast for the Family",
       "description": "Clear all 10 stages and unlock the cat family reunion."
+    },
+    {
+      "id": "big_haul",
+      "title": "Big Haul",
+      "description": "Bank 3 or more fish in a single wall-run trip."
+    },
+    {
+      "id": "perfect_wall",
+      "title": "Purrfect Rhythm",
+      "description": "Hit every beat in a wall run without a single miss."
+    },
+    {
+      "id": "shock_survivor",
+      "title": "Shock Survivor",
+      "description": "Clear a stage after surviving an electric wall shock."
+    },
+    {
+      "id": "fruit_trickster",
+      "title": "Produce Prankster",
+      "description": "Hit pursuing vendors with tossed fruit or veggies 3 times."
+    },
+    {
+      "id": "cat_collector",
+      "title": "Alley Crew",
+      "description": "Unlock a new cat companion in the Cat Shelter."
+    },
+    {
+      "id": "endless_10",
+      "title": "Endless Legend",
+      "description": "Bank at least 10 fish in a single Endless Rush run."
     }
   ]
 }

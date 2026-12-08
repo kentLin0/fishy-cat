@@ -18,6 +18,7 @@ import modeEndlessCardUrl from '../assets/ui/cards/mode-endless-card.webp';
 import hudFishBadgeUrl from '../assets/ui/home/hud-fish-badge.webp';
 import btnShopWoodUrl from '../assets/ui/home/btn-shop-wood.webp';
 import btnRankWoodUrl from '../assets/ui/home/btn-rank-wood.webp';
+import btnSettingsWoodUrl from '../assets/ui/home/btn-settings-wood.webp';
 import btnLangWoodUrl from '../assets/ui/home/btn-lang-wood.webp';
 import btnReplayWoodUrl from '../assets/ui/home/btn-replay-wood.webp';
 
@@ -133,6 +134,7 @@ export const HOME_UI_ART = {
   fishBadge: hudFishBadgeUrl,
   btnShopWood: btnShopWoodUrl,
   btnRankWood: btnRankWoodUrl,
+  btnSettingsWood: btnSettingsWoodUrl,
   btnLangWood: btnLangWoodUrl,
   btnReplayWood: btnReplayWoodUrl,
   btnSoundWood: STALL_ART.btnSoundWood,
@@ -164,6 +166,7 @@ export const HOME_BOOT_IMAGES: readonly string[] = [
   HOME_UI_ART.fishBadge,
   HOME_UI_ART.btnShopWood,
   HOME_UI_ART.btnRankWood,
+  HOME_UI_ART.btnSettingsWood,
   HOME_UI_ART.btnLangWood,
   HOME_UI_ART.btnGreenWood,
   HOME_UI_ART.btnSoundWood,

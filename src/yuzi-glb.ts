@@ -67,6 +67,51 @@ export function isCatGlbReady(id: CatId): boolean {
   return prototypes.has(id as GlbCatId);
 }
 
+export function isCatGlbLoading(id: CatId): boolean {
+  if (id === 'yunduo') return false;
+  return !prototypes.has(id as GlbCatId) && loadPromises.has(id as GlbCatId);
+}
+
+/**
+ * 确保指定猫咪 GLB 模型就绪（如未加载则按需发起加载）；
+ * 若超时仍未完成则安全返回 false 以退回程序化精模，绝不阻塞或呈现空白。
+ */
+export function ensureCatGlbReady(
+  id: CatId,
+  maxAnisotropy = 4,
+  timeoutMs = 8000,
+): Promise<boolean> {
+  if (id === 'yunduo') return Promise.resolve(false);
+  const glbId = id as GlbCatId;
+  if (prototypes.has(glbId)) return Promise.resolve(true);
+
+  const loadTask = preloadCatGlb(glbId, maxAnisotropy);
+  if (timeoutMs <= 0) return loadTask;
+
+  return new Promise<boolean>((resolve) => {
+    let settled = false;
+    const timer = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve(prototypes.has(glbId));
+    }, timeoutMs);
+    void loadTask.then(
+      (ok) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        resolve(ok);
+      },
+      () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        resolve(false);
+      },
+    );
+  });
+}
+
 export function isYuziGlbReady(): boolean {
   return isCatGlbReady('yuzi');
 }
@@ -433,7 +478,7 @@ export function createYuziGlbCatRig(mats: MaterialLibrary, catId: GlbCatId = 'yu
     shadowDisc,
     pose: YUZI_GLB_POSE,
     applyLightning,
-    setElectrocute: (intensity, phase) => electrocuteCoat.apply(intensity, phase, skeleton),
+    setElectrocute: (intensity, phase, reduceFlashing) => electrocuteCoat.apply(intensity, phase, skeleton, reduceFlashing),
     updateGlbAnimation,
     setMouthOpen,
     disposeCoat: () => {

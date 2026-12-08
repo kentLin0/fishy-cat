@@ -141,7 +141,8 @@ export class WallRhythmHud {
       el.hidden = i < cursor;
       el.classList.toggle('is-wait-target', waiting && i === cursor);
       if (!el.hidden) {
-        const offsetPct = Math.max(LINE, LINE + (notes[i].time - time) * (92 - LINE) / travel);
+        const rawPct = LINE + (notes[i].time - time) * (92 - LINE) / travel;
+        const offsetPct = waiting && i === cursor ? Math.max(LINE, rawPct) : rawPct;
         el.style.transform = `translateX(${offsetPct.toFixed(3)}%)`;
       }
     }

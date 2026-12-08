@@ -37,6 +37,23 @@ export interface CatPalette {
   badgeBg: [string, string];
 }
 
+export interface CatPerk {
+  /** 墙头节拍判定窗口加宽（毫秒） */
+  wallWindowBonusMs: number;
+  /** 横向变道速度倍率 */
+  laneSpeedMul: number;
+  /** 墙头极限加速上限倍率 */
+  wallSpeedCapMul: number;
+  /** 完美全中下墙额外疾跑冲刺秒数 */
+  perfectDashBonusSec: number;
+  /** 眩晕时长倍率（<1 更耐晕） */
+  stunDurationMul: number;
+  /** 被挑担阿姨往后推的距离倍率（<1 更稳重） */
+  peddlerPushMul: number;
+  labelZh: string;
+  labelEn: string;
+}
+
 export interface CatDefinition {
   id: CatId;
   code: string;
@@ -54,6 +71,8 @@ export interface CatDefinition {
    * 存鱼下墙、被商贩抢回或被挑担阿姨打落而使嘴里腾出空位后，即可继续上桌偷食物。
    */
   stealCapacity: number;
+  /** 角色专属被动特性 */
+  perk: CatPerk;
   palette: CatPalette;
 }
 
@@ -72,6 +91,16 @@ export const CAT_DEFINITIONS: Record<CatId, CatDefinition> = {
     listedInShop: true,
     defaultUnlocked: true,
     stealCapacity: 2,
+    perk: {
+      wallWindowBonusMs: 20,
+      laneSpeedMul: 1,
+      wallSpeedCapMul: 1,
+      perfectDashBonusSec: 0,
+      stunDurationMul: 1,
+      peddlerPushMul: 1,
+      labelZh: '墙头判定窗 +20ms',
+      labelEn: 'Wall beat window +20ms',
+    },
     palette: {
       primary: '#ea8934',
       secondary: '#be581a',
@@ -98,6 +127,16 @@ export const CAT_DEFINITIONS: Record<CatId, CatDefinition> = {
     listedInShop: true,
     defaultUnlocked: false,
     stealCapacity: 3,
+    perk: {
+      wallWindowBonusMs: 0,
+      laneSpeedMul: 1.15,
+      wallSpeedCapMul: 1,
+      perfectDashBonusSec: 0,
+      stunDurationMul: 1,
+      peddlerPushMul: 1,
+      labelZh: '横向变道速度 +15%',
+      labelEn: 'Lateral weave +15%',
+    },
     palette: {
       primary: '#efe0c8',
       secondary: '#3a231a',
@@ -124,6 +163,16 @@ export const CAT_DEFINITIONS: Record<CatId, CatDefinition> = {
     listedInShop: true,
     defaultUnlocked: false,
     stealCapacity: 4,
+    perk: {
+      wallWindowBonusMs: 0,
+      laneSpeedMul: 1,
+      wallSpeedCapMul: 1.12,
+      perfectDashBonusSec: 0.5,
+      stunDurationMul: 1,
+      peddlerPushMul: 1,
+      labelZh: '墙头极速 +12% · 完美冲刺更久',
+      labelEn: 'Wall top speed +12% · Longer dash',
+    },
     palette: {
       primary: '#252830',
       secondary: '#171920',
@@ -150,6 +199,16 @@ export const CAT_DEFINITIONS: Record<CatId, CatDefinition> = {
     listedInShop: true,
     defaultUnlocked: false,
     stealCapacity: 5,
+    perk: {
+      wallWindowBonusMs: 0,
+      laneSpeedMul: 1,
+      wallSpeedCapMul: 1,
+      perfectDashBonusSec: 0,
+      stunDurationMul: 0.7,
+      peddlerPushMul: 0.55,
+      labelZh: '眩晕 -30% · 挑担抗推减半',
+      labelEn: 'Stun -30% · Half peddler pushback',
+    },
     palette: {
       primary: '#a29eb5',
       secondary: '#7e7a92',
@@ -176,6 +235,16 @@ export const CAT_DEFINITIONS: Record<CatId, CatDefinition> = {
     listedInShop: false,
     defaultUnlocked: false,
     stealCapacity: 2,
+    perk: {
+      wallWindowBonusMs: 0,
+      laneSpeedMul: 1,
+      wallSpeedCapMul: 1,
+      perfectDashBonusSec: 0,
+      stunDurationMul: 1,
+      peddlerPushMul: 1,
+      labelZh: '轻盈隐身小猫',
+      labelEn: 'Fluffy cloud cat',
+    },
     palette: {
       primary: '#fcfaf5',
       secondary: '#eae2d6',

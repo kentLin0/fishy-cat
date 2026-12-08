@@ -1,4 +1,5 @@
 import { L } from '../i18n';
+import { normalizeKeyboardCode } from '../input/input-primitives';
 import { STAGE_TIME_LIMIT_SEC, TOTAL_LEVELS } from '../levels';
 import type { PlayerProgressState } from '../progression';
 import type { GameMode } from '../types';
@@ -237,10 +238,11 @@ export class HomeModeSelector {
     const target = event.target as HTMLElement | null;
     if (target && /^(INPUT|TEXTAREA|SELECT|VIDEO)$/.test(target.tagName)) return;
 
-    if (event.code === 'ArrowLeft' || event.code === 'KeyA') {
+    const code = normalizeKeyboardCode(event);
+    if (code === 'ArrowLeft' || code === 'KeyA') {
       event.preventDefault();
       this.setSelectedMode('stage');
-    } else if (event.code === 'ArrowRight' || event.code === 'KeyD') {
+    } else if (code === 'ArrowRight' || code === 'KeyD') {
       event.preventDefault();
       this.setSelectedMode('endless');
     }

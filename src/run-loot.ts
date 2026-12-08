@@ -26,15 +26,15 @@ export class RunLoot {
     return item;
   }
 
-  /** 鱼离开嘴里的货物栈，面包仍在原位保护下一次追击。 */
+  /** 成功下墙存鱼：将嘴里的鱼存入鱼篮，并连同面包一起清空以释放全部嘴部容量。 */
   bankFish(): number {
     const delivered = this.fishValue;
     if (delivered > 0) {
       this.bankedFish += delivered;
-      this.items.length = this.breadCount;
-      this.items.fill('bread');
-      this.fishValue = 0;
     }
+    this.items.length = 0;
+    this.fishValue = 0;
+    this.breadCount = 0;
     return delivered;
   }
 

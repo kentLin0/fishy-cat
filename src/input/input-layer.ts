@@ -5,6 +5,7 @@ import {
   createActionInput,
   createJoystick,
   createKeyboard,
+  sanitizePressTime,
 } from './input-primitives';
 import { applyPlatformAttr } from './input-platform';
 import type { InputPlatform } from './input-platform';
@@ -149,8 +150,7 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
   const pendingButtonPulses = new Set<string>();
   const presses: Array<{ action: string; time: number }> = [];
   const recordPress = (action: string, stamp: number): void => {
-    const time = stamp > 1e12 ? stamp - performance.timeOrigin : stamp;
-    presses.push({ action, time: Number.isFinite(time) && time > 0 ? time : performance.now() });
+    presses.push({ action, time: sanitizePressTime(stamp) });
   };
   const heldPointers = new Map<string, Set<number>>();
   const pcMouse = new Map<string, number[]>();
@@ -185,20 +185,18 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
 
   warnSuspectKeyNames(config);
 
-  const keyboard =
-    platform === 'pc'
-      ? createKeyboard(window, {
-          blurTarget: window,
-          visibilityTarget: document,
-          preventDefault: collectPreventDefault(config),
-          onPress: (code, time) => {
-            for (const [action, codes] of Object.entries(pcActions)) {
-              if (codes.includes(code)) recordPress(action, time);
-            }
-          },
-          onClear: () => { presses.length = 0; },
-        })
-      : null;
+  // 无论触摸或桌面平台均挂载键盘监听，保证触屏本、桌面外接键盘及移动端仿真环境都能同时使用 WASD 与 ↑↓←→。
+  const keyboard = createKeyboard(window, {
+    blurTarget: window,
+    visibilityTarget: document,
+    preventDefault: collectPreventDefault(config),
+    onPress: (code, time) => {
+      for (const [action, codes] of Object.entries(pcActions)) {
+        if (codes.includes(code)) recordPress(action, time);
+      }
+    },
+    onClear: () => { presses.length = 0; },
+  });
 
   const needsRightButton =
     [...pcMouse.values()].some((list) => list.includes(2)) ||
@@ -272,8 +270,8 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
 
     for (const handle of mobileButtons.values()) {
       const mobile = handle.mobile;
-      const radius = Math.max(mobile.radius, minDesignRadius);
-      const size = radius * 2;
+      let radius = Math.max(mobile.radius, minDesignRadius);
+      let size = radius * 2;
       const el = handle.element;
 
       // 计算基础中心位置（设计像素）
@@ -286,28 +284,64 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
           ? logical.logicH + mobile.y - safeBottomLogic
           : mobile.y;
 
-      // 墙头四向节奏键（← ↑ → ↓）统一归入左下角菱形方向键组；小屏放大热区时同步撑开间距，绝不重叠。
+      // 墙头四向节奏键（↑ / ← ↓ →）按标准键盘倒 T 布局排布，并留足按键间隔防止误触。
       const slot = el.dataset.action;
       const isWallArrow =
         slot === 'wallLeft' || slot === 'wallRight' || slot === 'wallUp' || slot === 'dropWall';
       if (isWallArrow) {
-        const gap = Math.max(12, Math.ceil(4 / scale));
-        const pad = 28;
-        const arm = Math.max(114, Math.round(radius * 1.44 + gap * 0.55));
-        const dpadCenterX = safeLeftLogic + pad + radius + arm;
-        const dpadCenterY = logical.logicH - safeBottomLogic - pad - radius - arm;
-        if (slot === 'wallLeft') {
-          centerX = dpadCenterX - arm;
-          centerY = dpadCenterY;
-        } else if (slot === 'wallRight') {
-          centerX = dpadCenterX + arm;
-          centerY = dpadCenterY;
-        } else if (slot === 'wallUp') {
-          centerX = dpadCenterX;
-          centerY = dpadCenterY - arm;
+        let centerColX: number;
+        let bottomRowY: number;
+        let topRowY: number;
+        let stepX: number;
+
+        if (logical.orientation === 'portrait') {
+          const btnRadius = Math.max(mobile.radius, minDesignRadius);
+          radius = btnRadius;
+          size = btnRadius * 2;
+          const maxRowW = logical.logicW - safeLeftLogic - safeRightLogic - 64;
+          const desiredGapX = Math.max(66, Math.ceil(22 / scale));
+          const gapX = Math.max(28, Math.min(desiredGapX, Math.floor((maxRowW - btnRadius * 6) / 2)));
+          const gapY = Math.max(48, Math.ceil(16 / scale));
+          stepX = btnRadius * 2 + gapX;
+          const stepY = btnRadius * 2 + gapY;
+          const bottomPad = 56;
+          centerColX = logical.logicW / 2;
+          bottomRowY = logical.logicH - safeBottomLogic - bottomPad - btnRadius;
+          topRowY = bottomRowY - stepY;
         } else {
-          centerX = dpadCenterX;
-          centerY = dpadCenterY + arm;
+          const btnRadius = Math.max(80, minDesignRadius);
+          radius = btnRadius;
+          size = btnRadius * 2;
+          const leftPad = 42;
+          const bottomPad = 40;
+          const availW = Math.max(
+            480,
+            Math.floor(logical.logicW * 0.46) - safeLeftLogic - leftPad - 24,
+          );
+          const gapX = Math.max(
+            28,
+            Math.min(Math.max(54, Math.ceil(18 / scale)), Math.floor((availW - btnRadius * 6) / 2)),
+          );
+          const gapY = Math.max(42, Math.ceil(14 / scale));
+          stepX = btnRadius * 2 + gapX;
+          const stepY = btnRadius * 2 + gapY;
+          centerColX = safeLeftLogic + leftPad + btnRadius + stepX;
+          bottomRowY = logical.logicH - safeBottomLogic - bottomPad - btnRadius;
+          topRowY = bottomRowY - stepY;
+        }
+
+        if (slot === 'wallUp') {
+          centerX = centerColX;
+          centerY = topRowY;
+        } else if (slot === 'wallLeft') {
+          centerX = centerColX - stepX;
+          centerY = bottomRowY;
+        } else if (slot === 'dropWall') {
+          centerX = centerColX;
+          centerY = bottomRowY;
+        } else {
+          centerX = centerColX + stepX;
+          centerY = bottomRowY;
         }
       }
 
@@ -660,13 +694,91 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
     analog,
   });
 
+  // 标准 Gamepad 手柄轮询：左摇杆/D-Pad 移动、A 跳墙/下墙、D-Pad 或 X/Y/B/A 墙头四向节拍、Start 暂停
+  let gamepadHorizontal = 0;
+  const gamepadDown = new Set<string>();
+  const gamepadPressed = new Set<string>();
+  let prevPadMask = 0;
+
+  const sampleGamepads = (): void => {
+    gamepadHorizontal = 0;
+    gamepadDown.clear();
+    gamepadPressed.clear();
+    let pads: (Gamepad | null)[] | ArrayLike<Gamepad | null> = [];
+    try {
+      pads = navigator.getGamepads?.() ?? [];
+    } catch {
+      return;
+    }
+    let activePad: Gamepad | null = null;
+    for (let i = 0; i < pads.length; i++) {
+      const p = pads[i];
+      if (p && p.connected) {
+        activePad = p;
+        break;
+      }
+    }
+    if (!activePad) {
+      prevPadMask = 0;
+      return;
+    }
+
+    const rawX = activePad.axes[0] ?? 0;
+    const dead = 0.22;
+    let axisX = Math.abs(rawX) > dead ? (rawX - Math.sign(rawX) * dead) / (1 - dead) : 0;
+    const btn = (idx: number): boolean => Boolean(activePad!.buttons[idx]?.pressed);
+    if (btn(14)) axisX -= 1;
+    if (btn(15)) axisX += 1;
+    gamepadHorizontal = Math.max(-1, Math.min(1, axisX));
+
+    const now = performance.now();
+    const bindPadBtn = (bit: number, isPressed: boolean, actions: readonly string[]): void => {
+      const mask = 1 << bit;
+      const wasDown = (prevPadMask & mask) !== 0;
+      if (isPressed) {
+        prevPadMask |= mask;
+        for (const a of actions) gamepadDown.add(a);
+        if (!wasDown) {
+          for (const a of actions) {
+            gamepadPressed.add(a);
+            if (a !== 'jumpWall') recordPress(a, now);
+          }
+        }
+      } else {
+        prevPadMask &= ~mask;
+      }
+    };
+
+    bindPadBtn(0, btn(0), ['jumpWall', 'dropWall']);
+    bindPadBtn(1, btn(1), ['wallRight']);
+    bindPadBtn(2, btn(2), ['wallLeft']);
+    bindPadBtn(3, btn(3), ['wallUp']);
+    bindPadBtn(12, btn(12), ['wallUp']);
+    bindPadBtn(13, btn(13), ['dropWall']);
+    bindPadBtn(14, btn(14), ['wallLeft']);
+    bindPadBtn(15, btn(15), ['wallRight']);
+
+    const startDown = btn(9);
+    const startBit = 1 << 9;
+    const startWas = (prevPadMask & startBit) !== 0;
+    if (startDown) {
+      prevPadMask |= startBit;
+      if (!startWas) {
+        window.dispatchEvent(new CustomEvent('fishycat-gamepad-pause'));
+      }
+    } else {
+      prevPadMask &= ~startBit;
+    }
+  };
+
   return {
     platform,
     sample() {
       actionInput.sample();
+      sampleGamepads();
       latchEdge.clear();
       for (const [action, on] of latched) {
-        if (!actionInput.wasPressed(action)) continue;
+        if (!actionInput.wasPressed(action) && !gamepadPressed.has(action)) continue;
         const next = !on;
         latched.set(action, next);
         latchEdge.set(action, next);
@@ -678,11 +790,14 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
     endFrame() {
       presses.length = 0;
       pendingButtonPulses.clear();
+      gamepadPressed.clear();
       keyboard?.endFrame();
     },
-    isDown: (action) => latched.get(action) ?? actionInput.isDown(action),
+    isDown: (action) => latched.get(action) ?? (actionInput.isDown(action) || gamepadDown.has(action)),
     wasPressed: (action) =>
-      latched.has(action) ? latchEdge.get(action) === true : actionInput.wasPressed(action),
+      latched.has(action)
+        ? latchEdge.get(action) === true
+        : actionInput.wasPressed(action) || gamepadPressed.has(action),
     wasReleased: (action) =>
       latched.has(action) ? latchEdge.get(action) === false : actionInput.wasReleased(action),
     setToggle(action, on) {
@@ -695,7 +810,13 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
       latchEdge.set(action, on);
       latchVisuals.get(action)?.(on);
     },
-    horizontal: (axis = DEFAULT_AXIS) => actionInput.axis(`${axis}.h`),
+    horizontal: (axis = DEFAULT_AXIS) => {
+      const base = actionInput.axis(`${axis}.h`);
+      if (axis === DEFAULT_AXIS && gamepadHorizontal !== 0) {
+        return Math.max(-1, Math.min(1, base + gamepadHorizontal));
+      }
+      return base;
+    },
     vertical: (axis = DEFAULT_AXIS) => actionInput.axis(`${axis}.v`),
     lookDelta: (look = DEFAULT_LOOK) => lookPads.get(look)?.consumeDelta() ?? { x: 0, y: 0 },
     isLookActive: (look = DEFAULT_LOOK) => lookPads.get(look)?.isActive() ?? false,
@@ -774,6 +895,10 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
       keyboard?.dispose();
       mouse?.dispose();
       actionInput.reset();
+      gamepadDown.clear();
+      gamepadPressed.clear();
+      gamepadHorizontal = 0;
+      prevPadMask = 0;
       controls?.remove();
       controls = null;
     },

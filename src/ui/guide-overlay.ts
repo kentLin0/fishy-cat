@@ -109,15 +109,15 @@ export class GuideOverlay {
       <!-- PC 端：游戏画面下方立体按键高亮提示盘 + 伸指小手直接点击目标键帽 -->
       <div class="guide-pc-deck hidden" data-role="guide-pc-deck" aria-hidden="true">
         <div class="guide-pc-keycap" data-key="left">
-          <span class="keycap-main">A</span>
+          <span class="keycap-main">A / ←</span>
           <span class="keycap-sub" data-role="key-left-sub">${guideChevronSvg('left', '#a45227', 'keycap-chev')}</span>
         </div>
         <div class="guide-pc-keycap keycap-space hidden" data-key="space">
-          <span class="keycap-main" data-role="key-space-main">Space</span>
+          <span class="keycap-main" data-role="key-space-main">Space / W / ↑</span>
           <span class="keycap-sub" data-role="key-space-sub">${hudArrowHtml('up', 'keycap-arrow')}${hudIconHtml('wall', 'keycap-ico')}</span>
         </div>
         <div class="guide-pc-keycap" data-key="right">
-          <span class="keycap-main">D</span>
+          <span class="keycap-main">D / →</span>
           <span class="keycap-sub" data-role="key-right-sub">${guideChevronSvg('right', '#a45227', 'keycap-chev')}</span>
         </div>
         <div class="guide-pc-hand hidden" data-role="guide-pc-hand">
@@ -201,7 +201,7 @@ export class GuideOverlay {
   applyLocale(): void {
     const spaceMain = this.pcKeySpace.querySelector<HTMLSpanElement>('[data-role="key-space-main"]');
     const spaceSub = this.pcKeySpace.querySelector<HTMLSpanElement>('[data-role="key-space-sub"]');
-    if (spaceMain) spaceMain.textContent = 'Space';
+    if (spaceMain) spaceMain.textContent = 'Space / W / ↑';
     if (spaceSub) spaceSub.innerHTML = `${hudArrowHtml('up', 'keycap-arrow')}${hudIconHtml('wall', 'keycap-ico')}`;
     if (this.lastState.active) {
       this.lastStepKey = '';
@@ -246,12 +246,12 @@ export class GuideOverlay {
               : L(`⏸ 已暂停 · 按 ${glyph} 右移`, `⏸ Paused · Tap ${glyph}`)
         : L(`慢动作 · 准备按 ${glyph}`, `Slow-mo · Get ready for ${glyph}`);
       const subHint = state.waitingForInput && mobile
-        ? `<small class="gc-wall-sub">${L('点击发光箭头或左下角方向键均可', 'Tap the glowing arrow or D-pad')}</small>`
+        ? `<small class="gc-wall-sub">${L('点击发光箭头或下方方向键均可', 'Tap the glowing arrow or arrow keys below')}</small>`
         : '';
       return `<div class="gc-wall-cue"><span class="${badgeCls}">${badgeLabel}</span><span class="gc-wall-text"><strong>${actionText}</strong>${subHint}</span></div>`;
     }
     if (state.step === 'chain_choice') {
-      const wall = this.platform === 'mobile' ? '↑' : 'Space';
+      const wall = this.platform === 'mobile' ? '↑' : 'Space / ↑';
       const next = state.steerDir === 'left' ? '←' : '→';
       return `<span class="guide-choice-label"><b>${wall}</b> ${L('上墙送鱼', 'bank fish')}</span><small>${L('或', 'or')}</small><span class="guide-choice-label"><b>${next}</b> ${L('连偷', 'steal')}</span>`;
     }
@@ -304,7 +304,7 @@ export class GuideOverlay {
     const rightSub = this.pcKeyD.querySelector<HTMLSpanElement>('[data-role="key-right-sub"]')!;
     const spaceMain = this.pcKeySpace.querySelector<HTMLSpanElement>('[data-role="key-space-main"]');
     const spaceSub = this.pcKeySpace.querySelector<HTMLSpanElement>('[data-role="key-space-sub"]');
-    if (spaceMain) spaceMain.textContent = 'Space';
+    if (spaceMain) spaceMain.textContent = 'Space / W / ↑';
     if (spaceSub) spaceSub.innerHTML = `${hudArrowHtml('up', 'keycap-arrow')}${hudIconHtml('wall', 'keycap-ico')}`;
 
     let activeKeyEl: HTMLDivElement | null = null;

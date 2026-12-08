@@ -330,10 +330,17 @@ export class CameraShake {
   private time = 0;
 
   constructor(
-    private readonly intensity: number,
+    private intensity: number,
     private readonly maxOffset = 0.42,
     private readonly maxRoll = 0.032,
   ) {}
+
+  setIntensity(value: number): void {
+    this.intensity = Math.max(0, Math.min(2, value));
+    if (this.intensity <= 0.0001) {
+      this.reset();
+    }
+  }
 
   get level(): number {
     return this.trauma;

@@ -494,6 +494,40 @@
   color: #8a4b12;
 }
 
+.cat-hud .carry-pill.is-outrage {
+  background: linear-gradient(180deg, #ff6c49 0%, #dc3e28 100%);
+  border-color: #ffe2b8;
+  box-shadow: inset 0 2px 3px rgba(255, 224, 198, 0.42), 0 3px 10px rgba(178, 36, 18, 0.34);
+  color: #fffaf0;
+  text-shadow: 0 1px 0 rgba(120, 22, 10, 0.55);
+  animation: hud-outrage-pulse 0.85s ease-in-out infinite alternate;
+}
+
+.cat-hud .carry-pill.is-wall-safe {
+  background: linear-gradient(180deg, #74c9a2 0%, #449a79 100%);
+  border-color: #d8f5e5;
+  box-shadow: inset 0 2px 3px rgba(235, 255, 244, 0.42), 0 2px 8px rgba(34, 96, 72, 0.24);
+  color: #ffffff;
+  text-shadow: 0 1px 0 rgba(22, 72, 52, 0.48);
+}
+
+@keyframes hud-outrage-pulse {
+  from {
+    transform: scale(1);
+    filter: brightness(1);
+  }
+  to {
+    transform: scale(1.03);
+    filter: brightness(1.08);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cat-hud .carry-pill.is-outrage {
+    animation: none;
+  }
+}
+
 .carry-ico {
   height: 26px;
   width: auto;
@@ -921,45 +955,13 @@
   height: 34px;
 }
 
-/* ── 11. 局内暂停退出结算确认弹窗（暖木雕框 + 松石绿条纹雨棚，与全站视觉统一） ── */
+/* ── 11. 局内暂停退出确认弹窗（市井 3D 软黏土木摊 + 顶部小橘猫，极简鱼数与存留后果，同时保留 settingsModal 复用基础类） ── */
 .pause-exit-wrap {
-  --modal-scrim-bg: rgba(46, 32, 16, 0.56);
+  --modal-scrim-bg: rgba(46, 32, 16, 0.54);
   --modal-scrim-blur: none;
 }
 
-.modal-card.pause-exit-card {
-  position: relative;
-  width: 720px;
-  max-width: 92%;
-  padding: 58px 34px 30px;
-  gap: 16px;
-  border: 6px solid #d59643;
-  border-radius: 34px;
-  background: linear-gradient(180deg, #fffaf0 0%, #f8e6c5 100%);
-  box-shadow:
-    inset 0 0 0 4px #ffe6b8,
-    inset 0 0 0 6px #e8c284,
-    0 9px 0 #9f5d22,
-    0 24px 44px rgba(48, 28, 10, 0.42);
-  backdrop-filter: none;
-  overflow: visible;
-}
-
-.pause-exit-awning {
-  position: absolute;
-  left: -4px;
-  right: -4px;
-  top: -8px;
-  height: 44px;
-  border-radius: 26px 26px 14px 14px;
-  background: repeating-linear-gradient(90deg, #599b7c 0 58px, #fdf3d5 58px 116px);
-  border: 3.5px solid #3c7559;
-  box-shadow:
-    0 5px 0 rgba(48, 92, 68, 0.32),
-    inset 0 4px 0 rgba(255, 255, 255, 0.45);
-  pointer-events: none;
-}
-
+/* 保留给 settingsModal 复用的基础头/按钮样式 */
 .pause-exit-head {
   display: flex;
   align-items: center;
@@ -994,83 +996,6 @@
   -webkit-text-stroke: 8px #fffdf5;
   paint-order: stroke fill;
   text-shadow: 0 3px 0 #8a410b, 0 5px 10px rgba(84, 42, 12, 0.22);
-}
-
-.pause-exit-sub {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 5px 20px;
-  border-radius: 999px;
-  background: linear-gradient(180deg, #e2f3e6, #c6e4d0);
-  border: 2px solid #76b694;
-  color: #235c4b;
-  font-family: var(--ui-font-art);
-  font-size: 21px;
-  font-weight: 700;
-}
-
-.pause-exit-grid {
-  width: 100%;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.pause-exit-stat {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 14px 16px;
-  border-radius: 22px;
-  background: linear-gradient(180deg, #fffef8, #f7ead0);
-  border: 2.5px solid #deb67a;
-  box-shadow: inset 0 2px 3px #fff, 0 4px 0 rgba(164, 114, 52, 0.26);
-}
-
-.pause-exit-stat-head {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 19px;
-  font-weight: 800;
-  color: #795632;
-}
-
-.pause-stat-ico {
-  height: 24px;
-  width: auto;
-}
-
-.pause-exit-stat-val {
-  font-family: 'Fredoka', 'ZCOOL KuaiLe', system-ui, sans-serif;
-  font-size: 34px;
-  font-weight: 700;
-  color: #245753;
-  line-height: 1.05;
-  font-variant-numeric: tabular-nums;
-}
-
-.pause-exit-stat-val.is-accent {
-  color: #b45120;
-}
-
-.pause-exit-tip {
-  margin: 0;
-  font-size: 19px;
-  font-weight: 700;
-  line-height: 1.4;
-  color: #7c5c39;
-}
-
-.pause-exit-actions {
-  width: 100%;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-  margin-top: 4px;
 }
 
 .pause-exit-btn {
@@ -1115,49 +1040,443 @@
   outline-offset: 4px;
 }
 
-#game[data-platform='mobile'] .modal-card.pause-exit-card {
-  width: 880px;
-  max-width: 94%;
-  padding: 60px 36px 30px;
-  gap: 16px;
-}
-
-#game[data-platform='mobile'] .pause-exit-title {
-  font-size: 48px;
-}
-
-#game[data-platform='mobile'] .pause-exit-sub {
-  font-size: 26px;
-  padding: 6px 24px;
-}
-
-#game[data-platform='mobile'] .pause-exit-stat-head {
-  font-size: 24px;
-}
-
-#game[data-platform='mobile'] .pause-stat-ico {
-  height: 30px;
-}
-
-#game[data-platform='mobile'] .pause-exit-stat-val {
-  font-size: 42px;
-}
-
-#game[data-platform='mobile'] .pause-exit-tip {
-  font-size: 23px;
-}
-
 #game[data-platform='mobile'] .pause-exit-btn {
   min-height: max(126px, var(--touch-min-design-px, 126px));
   font-size: 34px;
 }
 
-#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .modal-card.pause-exit-card {
-  width: 980px;
-  padding: 54px 36px 26px;
+/* 新版 3D 软黏土木摊暂停退出弹窗 */
+.modal-card.pause-stall-card,
+#ui-stage[data-orientation='portrait'] .modal-card.pause-stall-card,
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .modal-card.pause-stall-card {
+  width: auto;
+  max-width: 96%;
+  max-height: none;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  overflow: visible;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pause-stall-stage {
+  position: relative;
+  width: 1080px;
+  max-width: 100%;
+  aspect-ratio: 960 / 721;
+  flex: none;
+  user-select: none;
+}
+
+.pause-stall-frame-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  pointer-events: none;
+  filter: drop-shadow(0 22px 42px rgba(48, 28, 10, 0.44));
+}
+
+.pause-stall-content {
+  position: absolute;
+  left: 11.4%;
+  right: 11.4%;
+  top: 37.8%;
+  bottom: 13.0%;
+  padding: 10px 26px 12px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  z-index: 4;
+}
+
+.pause-stall-settings-btn {
+  position: absolute;
+  top: 4px;
+  right: 14px;
+  width: 74px;
+  height: 74px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 8;
+  filter: drop-shadow(0 5px 10px rgba(72, 42, 12, 0.28));
+  transition: transform 130ms cubic-bezier(0.34, 1.56, 0.64, 1), filter 120ms ease;
+}
+
+.pause-stall-settings-btn img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.pause-stall-settings-btn:hover {
+  transform: translateY(-2px) scale(1.06) rotate(12deg);
+  filter: drop-shadow(0 7px 14px rgba(72, 42, 12, 0.34)) brightness(1.05);
+}
+
+.pause-stall-settings-btn:active {
+  transform: translateY(2px) scale(0.93);
+}
+
+.pause-stall-settings-btn:focus-visible {
+  outline: 4px solid #d96b18;
+  outline-offset: 4px;
+}
+
+.pause-stall-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  max-width: calc(100% - 160px);
+}
+
+.pause-stall-head .stall-sprout-svg {
+  width: 30px;
+  height: 22px;
+  flex: none;
+}
+
+.pause-stall-title {
+  position: relative;
+  margin: 0;
+  font-family: var(--ui-font-art);
+  font-size: 46px;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: 2px;
+  color: #d96b18;
+  white-space: nowrap;
+  z-index: 1;
+}
+
+.pause-stall-title::before {
+  content: attr(data-text);
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  color: #fffdf5;
+  -webkit-text-stroke: 9px #fffdf5;
+  paint-order: stroke fill;
+  text-shadow: 0 3px 0 #8a410b, 0 5px 10px rgba(84, 42, 12, 0.22);
+}
+
+.pause-stall-sub {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 20px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #e2f3e6, #c6e4d0);
+  border: 2px solid #76b694;
+  color: #235c4b;
+  font-family: var(--ui-font-art);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.pause-stall-card[data-mode='endless'] .pause-stall-sub {
+  background: linear-gradient(180deg, #fff0cc, #f9d992);
+  border-color: #d99b38;
+  color: #7c4509;
+}
+
+.pause-stall-fish-card {
+  width: 100%;
+  max-width: 710px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 10px 18px 10px;
+  box-sizing: border-box;
+  border-radius: 24px;
+  background: linear-gradient(180deg, #fffef8 0%, #f8ebd2 100%);
+  border: 2.5px solid #dfb77a;
+  box-shadow:
+    inset 0 2px 3px #ffffff,
+    0 5px 0 rgba(164, 114, 52, 0.26);
+}
+
+.pause-stall-fish-main {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   gap: 14px;
 }
 
-#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .pause-exit-grid {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+.pause-stall-fish-ico {
+  height: 52px;
+  width: auto;
+  flex: none;
+  filter: drop-shadow(0 3px 5px rgba(72, 46, 16, 0.2));
+}
+
+.pause-stall-fish-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+}
+
+.pause-stall-fish-label {
+  font-size: 23px;
+  font-weight: 800;
+  color: #75502c;
+  white-space: nowrap;
+}
+
+.pause-stall-fish-numrow {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.pause-stall-fish-val {
+  font-family: 'Fredoka', 'ZCOOL KuaiLe', system-ui, sans-serif;
+  font-size: 42px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pause-stall-fish-val.is-loss {
+  color: #c24b1c;
+}
+
+.pause-stall-fish-val.is-save {
+  color: #1f7f5c;
+}
+
+.pause-stall-fish-sub {
+  padding: 3px 12px;
+  border-radius: 999px;
+  background: rgba(196, 148, 76, 0.18);
+  border: 1.5px solid rgba(190, 134, 58, 0.34);
+  font-size: 17px;
+  font-weight: 800;
+  color: #7a5228;
+  white-space: nowrap;
+}
+
+.pause-stall-notice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 6px 14px;
+  border-radius: 14px;
+}
+
+.pause-stall-notice.is-loss {
+  background: linear-gradient(180deg, #fff1ec 0%, #fde0d6 100%);
+  border: 2px solid #e99a83;
+  color: #a9321b;
+}
+
+.pause-stall-notice.is-save {
+  background: linear-gradient(180deg, #ecf9f2 0%, #d4f0e2 100%);
+  border: 2px solid #7fc8a7;
+  color: #1b694c;
+}
+
+.pause-stall-notice-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.pause-stall-notice-ico svg {
+  display: block;
+}
+
+.pause-stall-tip {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 800;
+  line-height: 1.25;
+  text-align: center;
+}
+
+.pause-stall-actions {
+  width: 100%;
+  max-width: 720px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 24px;
+  align-items: center;
+}
+
+.pause-wood-btn {
+  position: relative;
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  filter: drop-shadow(0 6px 10px rgba(68, 38, 12, 0.28));
+  transition: transform 130ms cubic-bezier(0.34, 1.56, 0.64, 1), filter 120ms ease;
+}
+
+.pause-wood-plate {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 510 / 160;
+  display: block;
+}
+
+.pause-wood-btn-label {
+  position: absolute;
+  left: 18%;
+  right: 18%;
+  top: 24%;
+  bottom: 7%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--ui-font-art);
+  font-size: 31px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  color: #fffaf0;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.pause-wood-btn.is-resume .pause-wood-btn-label {
+  text-shadow:
+    0 2.5px 0 rgba(20, 74, 46, 0.8),
+    0 1px 6px rgba(18, 60, 38, 0.4);
+}
+
+.pause-wood-btn.is-quit .pause-wood-btn-label {
+  text-shadow:
+    0 2.5px 0 rgba(128, 46, 10, 0.82),
+    0 1px 6px rgba(108, 36, 8, 0.4);
+}
+
+.pause-wood-btn:hover {
+  transform: translateY(-3px) scale(1.025);
+  filter: drop-shadow(0 8px 14px rgba(68, 38, 12, 0.34)) brightness(1.05);
+}
+
+.pause-wood-btn:active {
+  transform: translateY(3px) scale(0.96);
+}
+
+.pause-wood-btn:focus-visible {
+  outline: none;
+  transform: translateY(-2px) scale(1.03);
+  filter:
+    drop-shadow(0 0 3px #fffaf0)
+    drop-shadow(0 0 11px rgba(255, 224, 130, 0.92))
+    drop-shadow(0 8px 14px rgba(68, 38, 12, 0.34));
+}
+
+/* 手机竖屏 & 横屏自适配：字号清晰且点击热区满足 >= 44 CSS px */
+#game[data-platform='mobile'] .pause-stall-stage {
+  width: 1080px;
+}
+
+#game[data-platform='mobile'] .pause-stall-content {
+  padding: 8px 20px 8px;
+  gap: 5px;
+}
+
+#game[data-platform='mobile'] .pause-stall-settings-btn {
+  top: 0;
+  right: 4px;
+  width: max(92px, var(--touch-min-design-px, 124px));
+  height: max(92px, var(--touch-min-design-px, 124px));
+  padding: 18px;
+  box-sizing: border-box;
+}
+
+#game[data-platform='mobile'] .pause-stall-title {
+  font-size: 46px;
+}
+
+#game[data-platform='mobile'] .pause-stall-sub {
+  font-size: 21px;
+  padding: 3px 20px;
+}
+
+#game[data-platform='mobile'] .pause-stall-fish-card {
+  padding: 8px 16px 8px;
+  gap: 6px;
+}
+
+#game[data-platform='mobile'] .pause-stall-fish-ico {
+  height: 48px;
+}
+
+#game[data-platform='mobile'] .pause-stall-fish-label {
+  font-size: 23px;
+}
+
+#game[data-platform='mobile'] .pause-stall-fish-val {
+  font-size: 42px;
+}
+
+#game[data-platform='mobile'] .pause-stall-fish-sub {
+  font-size: 18px;
+}
+
+#game[data-platform='mobile'] .pause-stall-notice {
+  padding: 5px 12px;
+}
+
+#game[data-platform='mobile'] .pause-stall-tip {
+  font-size: 21px;
+}
+
+#game[data-platform='mobile'] .pause-stall-actions {
+  max-width: 760px;
+  gap: 20px;
+}
+
+#game[data-platform='mobile'] .pause-wood-btn {
+  min-height: max(124px, var(--touch-min-design-px, 124px));
+}
+
+#game[data-platform='mobile'] .pause-wood-btn-label {
+  font-size: 31px;
+}
+
+#ui-stage[data-orientation='portrait'] .pause-stall-stage {
+  width: 1020px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .pause-stall-stage {
+  width: 1080px;
 }

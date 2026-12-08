@@ -249,9 +249,22 @@ export class CatSkeletonRig {
     }
   }
 
-  setActive(active: boolean, phase: number): void {
+  setActive(active: boolean, phase: number, reduceFlashing = false): void {
     this.root.visible = active;
     if (!active) return;
+    if (reduceFlashing) {
+      // 减少闪烁模式：禁止高频频闪与锯齿抽搐，改为柔和稳态青蓝呼吸
+      this.shakeGroup.position.set(0, Math.sin(phase * 4.5) * 0.008, 0);
+      this.shakeGroup.rotation.z = Math.sin(phase * 4.0) * 0.025;
+      this.jawGroup.position.y = -0.115;
+      this.boltGlowMat.opacity = 0.46 + Math.abs(Math.sin(phase * 3.5)) * 0.12;
+      for (const bolt of this.bolts) {
+        bolt.visible = true;
+        bolt.scale.setScalar(0.95);
+        bolt.rotation.y = 0;
+      }
+      return;
+    }
     // 28Hz 动画片高频触电抽搐与牙齿打颤
     this.shakeGroup.position.set(
       Math.sin(phase * 145) * 0.036,
@@ -317,9 +330,9 @@ export class ElectrocuteCoatController {
     }
   }
 
-  apply(intensity: number, phase: number, skeleton: CatSkeletonRig): void {
+  apply(intensity: number, phase: number, skeleton: CatSkeletonRig, reduceFlashing = false): void {
     const on = intensity > 0.01;
-    skeleton.setActive(on, phase);
+    skeleton.setActive(on, phase, reduceFlashing);
 
     if (!on) {
       if (!this.active) return;
@@ -339,7 +352,7 @@ export class ElectrocuteCoatController {
 
     const justStarted = !this.active;
     this.active = true;
-    const isFlash = Math.sin(phase * 26 * Math.PI) > 0.35;
+    const isFlash = !reduceFlashing && Math.sin(phase * 26 * Math.PI) > 0.35;
     for (const e of this.entries) {
       const transChanged = !e.mat.transparent;
       e.mat.transparent = true;
@@ -352,8 +365,8 @@ export class ElectrocuteCoatController {
       } else {
         e.mat.color.copy(SHOCK_SILHOUETTE_COLOR);
         e.mat.emissive.copy(SHOCK_SILHOUETTE_EMISSIVE);
-        e.mat.emissiveIntensity = 0.48;
-        e.mat.opacity = 0.38;
+        e.mat.emissiveIntensity = reduceFlashing ? 0.42 : 0.48;
+        e.mat.opacity = reduceFlashing ? 0.46 : 0.38;
       }
       if (justStarted || transChanged) e.mat.needsUpdate = true;
     }

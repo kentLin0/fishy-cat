@@ -56,6 +56,8 @@ export interface GameConfig {
   stunDuration: number;
   vendorBaseSpeed: number;
   vendorCatchRadius: number;
+  /** 嘴里食物满格引起民愤时，主动冲出攻击的商贩吸引半径（米） */
+  outrageAggroRadius?: number;
 }
 
 export interface HudSnapshot {
@@ -70,6 +72,8 @@ export interface HudSnapshot {
   targetFish: number;
   /** 已送回与仍携带的净鱼数，结算时入账。 */
   levelFishEaten: number;
+  /** 本局一趟多鱼连送暂存的额外猫舍赏金鱼数（终局结算时入账；闯关中途退出随本局鲜鱼一并丢失）。 */
+  pendingBonusFish: number;
   bankedFish: number;
   carriedFish: number;
   /** 仅在成功存鱼的当次通知发送，起点为从左上角起算的视口比例。 */
@@ -121,6 +125,12 @@ export interface HudSnapshot {
   mouthItem: import('./run-loot').MouthItem | null;
   breadCount: number;
   lootCount: number;
+  /** 当前嘴里食物槽是否已满 */
+  mouthFull: boolean;
+  /** 满嘴引发民愤状态是否生效中（未上墙免疫且嘴里已满） */
+  outrageActive: boolean;
+  /** 民愤商贩吸引仇恨的有效半径（米） */
+  outrageRadius: number;
   /** 当前嘴里叼着的是否为双倍大金鱼 */
   carryingGoldenFish: boolean;
   hate: number;
@@ -182,6 +192,7 @@ export interface GameProbeSnapshot {
     levelName: string;
     targetFish: number;
     levelFishEaten: number;
+    pendingBonusFish: number;
     bankedFish: number;
     carriedFish: number;
     timeLimitSec: number;
@@ -197,8 +208,22 @@ export interface GameProbeSnapshot {
     fishStolen: number;
     carryingFish: boolean;
     mouthItem: import('./run-loot').MouthItem | null;
+    mouthMeshVisible?: 'fish' | 'gold' | 'bread' | 'none';
     breadCount: number;
     lootCount: number;
+    stealCapacity: number;
+    mouthFull: boolean;
+    outrageActive: boolean;
+    outrageRadius: number;
+    wallImmune: boolean;
+    outrageChaserCount: number;
+    chaserVisualStats?: {
+      totalChasers: number;
+      visibleViews: number;
+      glbViews: number;
+      nonGlbViews: number;
+      hiddenMeshViews: number;
+    };
     carryingGoldenFish: boolean;
     tableLeaping: boolean;
     spilledStalls: number;
@@ -228,6 +253,7 @@ export interface GameProbeSnapshot {
     contextState: string;
     muted: boolean;
     musicLoaded: boolean;
+    chaseLoaded: boolean;
     musicPlaying: boolean;
     musicMood: 'off' | 'title' | 'indoor' | 'outdoor';
     chaseLevel: number;

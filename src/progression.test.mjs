@@ -189,3 +189,32 @@ test('新兑换按当前 100 鱼价格扣费并保存', async () => {
   assert.equal(saved.at(-1).fields.fish_balance, 0);
   progress.dispose();
 });
+
+test('四只公开猫拥有差异化被动特长与合法数值', () => {
+  assert.equal(CAT_DEFINITIONS.yuzi.perk.wallWindowBonusMs, 20);
+  assert.equal(CAT_DEFINITIONS.lizi.perk.laneSpeedMul, 1.15);
+  assert.equal(CAT_DEFINITIONS.fantuan.perk.wallSpeedCapMul, 1.12);
+  assert.equal(CAT_DEFINITIONS.fantuan.perk.perfectDashBonusSec, 0.5);
+  assert.equal(CAT_DEFINITIONS.yuyuan.perk.stunDurationMul, 0.7);
+  assert.equal(CAT_DEFINITIONS.yuyuan.perk.peddlerPushMul, 0.55);
+  for (const id of ['yuzi', 'lizi', 'fantuan', 'yuyuan']) {
+    assert.ok(CAT_DEFINITIONS[id].perk.labelZh.length > 0);
+    assert.ok(CAT_DEFINITIONS[id].perk.labelEn.length > 0);
+  }
+});
+
+test('连送赏金入账钱包、成就解锁去重并持久化到本地缓存', async () => {
+  const { progress, storage } = setup({ local: { fishBalance: 5, totalFishEarned: 5, fishSpent: 0, unlockedCats: ['yuzi'] } });
+  await settle();
+  progress.recordBonusWalletFish(2);
+  wallet(progress, 0, 7);
+  assert.equal(progress.getState().bestFish, 0);
+
+  assert.equal(progress.hasAchievement('big_haul'), false);
+  assert.equal(progress.unlockAchievement('big_haul'), true);
+  assert.equal(progress.unlockAchievement('big_haul'), false);
+  assert.equal(progress.hasAchievement('big_haul'), true);
+  const rawAch = JSON.parse(storage.get('fishy_hajimi_achievements_v1'));
+  assert.deepEqual(rawAch, ['big_haul']);
+  progress.dispose();
+});

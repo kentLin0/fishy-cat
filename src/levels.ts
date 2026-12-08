@@ -34,7 +34,7 @@ export interface LevelConfig {
   patrolSpeedScale: number;
   /** 是否启用双人错位窄道巡逻 */
   doublePatrolLane: boolean;
-  /** 鱼摊地面金圈提示缩放（高关卡略缩小，更考验眼力） */
+  /** 鱼摊提示缩放（保留关卡节奏配置字段） */
   baitRingScale: number;
   /** 是否每隔数个鱼摊刷出「双倍大金鱼」（送回时计 2 条鱼） */
   hasGoldenFish: boolean;
@@ -204,8 +204,8 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
   {
     level: 7,
     name: '集市急行',
-    subtitle: '认准金圈，多偷几条一起送回，也要提防摊主抢鱼。',
-    featureTag: '眼力辨摊 · 金圈收窄',
+    subtitle: '鱼摊和水果摊挨得很近，多偷几条一起送回，也要提防摊主抢鱼。',
+    featureTag: '眼力辨摊 · 极速抢鱼',
     icon: '👀',
     targetFish: 5,
     timeLimitSec: STAGE_TIME_LIMIT_SEC,

@@ -67,6 +67,7 @@ export interface RedeemResult {
 
 const LEGACY_LOCAL_CACHE_KEY = 'craft_cat_going_out_progress_v1';
 const LOCAL_CACHE_KEY = 'craft_cat_going_out_progress_v2';
+const ACHIEVEMENTS_CACHE_KEY = 'fishy_hajimi_achievements_v1';
 const SAVE_SLOT_KEY = 'player_progress_v1';
 const SAVE_SLOT_LABEL = '哈基米偷鱼吃进度';
 
@@ -182,6 +183,7 @@ export class PlayerProgression {
   private readonly bridge: PlatformBridge;
   private readonly saveAdapter: CloudSaveAdapter;
   private readonly listeners = new Set<(state: PlayerProgressState) => void>();
+  private readonly unlockedAchievements = new Set<string>();
   private unsubState: (() => void) | null = null;
   private state: PlayerProgressState;
   private cloudSyncedOnce = false;
@@ -192,7 +194,53 @@ export class PlayerProgression {
     this.saveAdapter = bridge.createCloudSave();
     this.saveAdapter.setDebounceMs(200);
     this.state = this.loadLocalCache();
+    this.loadAchievementsCache();
     this.startCloudBootstrap();
+  }
+
+  private loadAchievementsCache(): void {
+    try {
+      const raw = window.localStorage.getItem(ACHIEVEMENTS_CACHE_KEY);
+      if (!raw) return;
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (typeof item === 'string' && item) this.unlockedAchievements.add(item);
+        }
+      }
+    } catch {
+      /* 忽略本地存储读取异常 */
+    }
+  }
+
+  private persistAchievementsCache(): void {
+    try {
+      window.localStorage.setItem(ACHIEVEMENTS_CACHE_KEY, JSON.stringify([...this.unlockedAchievements]));
+    } catch {
+      /* 忽略本地存储写入异常 */
+    }
+  }
+
+  hasAchievement(id: string): boolean {
+    return this.unlockedAchievements.has(id);
+  }
+
+  unlockAchievement(id: string): boolean {
+    if (!id || this.unlockedAchievements.has(id)) return false;
+    this.unlockedAchievements.add(id);
+    this.persistAchievementsCache();
+    return true;
+  }
+
+  /** 一趟多鱼连送赏金：仅奖励猫舍钱包鲜鱼，不改动关卡最高分与排名公平性 */
+  recordBonusWalletFish(bonus: number): void {
+    const safeBonus = safeInt(bonus);
+    if (safeBonus <= 0) return;
+    this.state.fishBalance += safeBonus;
+    this.state.totalFishEarned += safeBonus;
+    this.persistLocalCache();
+    this.emit();
+    void this.persistToSaveManager(false);
   }
 
   getState(): PlayerProgressState {

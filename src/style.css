@@ -4525,13 +4525,27 @@ html, body {
   transform: translateY(2px) scale(0.96);
 }
 
-.stall-mini-shop.is-affordable {
-  background: linear-gradient(180deg, #fff2c4 0%, #f9cc66 100%);
-  border-color: #ce7818;
-  color: #5a2c06;
-  box-shadow:
-    0 4px 0 #b46412,
-    0 6px 16px rgba(210, 122, 22, 0.28);
+.stall-icon-circle-btn.stall-mini-shop.is-affordable::after {
+  content: '';
+  position: absolute;
+  top: -2px;
+  right: -2px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #ff7a6b 0%, #ef4136 65%, #c6241b 100%);
+  border: 3.5px solid #fff9eb;
+  box-shadow: 0 3px 6px rgba(128, 24, 18, 0.36);
+  pointer-events: none;
+  z-index: 2;
+}
+
+#ui-stage[data-orientation='portrait'] .stall-icon-circle-btn.stall-mini-shop.is-affordable::after {
+  top: -3px;
+  right: -3px;
+  width: 30px;
+  height: 30px;
+  border-width: 4px;
 }
 
 /* 底部左右两只稳固实木底座柱脚 */
@@ -5490,6 +5504,16 @@ html[data-lang='en'] .title-en-pill {
   pointer-events: none;
 }
 
+.stall-circle-icon-img {
+  width: 68%;
+  height: 68%;
+  display: block;
+  object-fit: contain;
+  pointer-events: none;
+  user-select: none;
+  filter: drop-shadow(0 2px 3px rgba(92, 50, 14, 0.2));
+}
+
 .home-mode-back-circle {
   width: 82px;
   height: 82px;
@@ -6188,4 +6212,263 @@ html[lang='en'] #ui-stage[data-orientation='landscape'] .shop-cat-breed { font-s
 html[lang='en'] #ui-stage[data-orientation='landscape'] .shop-grid .shop-cat-badge { font-size: 14px; }
 #game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .shop-cat-card { min-height: max(132px, var(--touch-min-design-px, 132px)); }
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .shop-cat-card { min-height: max(150px, var(--touch-min-design-px, 132px)); }
+
+/* ── 共用暖奶油旋转 Loading 动画（按需加载立绘/模型/关卡时绝不留空白） ── */
+.ui-warm-spinner {
+  display: inline-block;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 4px solid rgba(255, 240, 206, 0.45);
+  border-top-color: #ff9c2a;
+  border-right-color: #ffd35c;
+  box-shadow: 0 2px 10px rgba(164, 96, 20, 0.25);
+  animation: ui-warm-spin 0.85s linear infinite;
+  box-sizing: border-box;
+  flex: none;
+}
+.ui-warm-spinner.is-lg {
+  width: 58px;
+  height: 58px;
+  border-width: 6px;
+}
+.ui-warm-spinner.is-btn {
+  width: 24px;
+  height: 24px;
+  border-width: 3.5px;
+  border-color: rgba(255, 250, 235, 0.38);
+  border-top-color: #fffef6;
+  border-right-color: #ffe38a;
+  box-shadow: none;
+}
+
+@keyframes ui-warm-spin {
+  to { transform: rotate(360deg); }
+}
+
+.shop-figure-loader {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 4;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 48%, rgba(255, 248, 232, 0.72), rgba(255, 244, 218, 0.25) 60%, transparent 78%);
+}
+.shop-figure-loader.hidden {
+  display: none;
+}
+
+#ui-stage .shop-action-btn.is-loading {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border-color: #f3c16f;
+  background: linear-gradient(#f2ae4b, #d57728);
+  box-shadow: inset 0 2px 2px #ffdf9a, 0 4px 0 #9f5a1d;
+  cursor: progress;
+}
+
+/* ── 成就解锁勋章吐司 ── */
+.achievement-toast {
+  position: absolute;
+  top: 22px;
+  left: 50%;
+  transform: translate3d(-50%, 0, 0);
+  z-index: 60;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 22px 10px 14px;
+  border-radius: 999px;
+  border: 3px solid #f7ca62;
+  background: linear-gradient(180deg, #fffdf4 0%, #fce8bc 100%);
+  box-shadow:
+    0 6px 0 #9c621c,
+    0 14px 28px rgba(64, 34, 6, 0.34);
+  pointer-events: none;
+  animation: ach-pop-in 320ms cubic-bezier(0.22, 1.35, 0.36, 1) both;
+}
+.achievement-toast.hidden {
+  display: none;
+}
+.achievement-toast.is-leaving {
+  opacity: 0;
+  transform: translate3d(-50%, -18px, 0);
+  transition: opacity 240ms ease, transform 240ms ease;
+}
+.ach-ico {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 30% 25%, #ffe690, #e6942a);
+  border: 2.5px solid #fff8dc;
+  font-size: 24px;
+  box-shadow: 0 2px 6px rgba(132, 68, 12, 0.28);
+}
+.ach-body {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+.ach-kicker {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  color: #b45a16;
+  text-transform: uppercase;
+}
+.ach-title {
+  font-family: var(--ui-font-art);
+  font-size: 22px;
+  font-weight: 700;
+  color: #5c2e0a;
+}
+@keyframes ach-pop-in {
+  from {
+    opacity: 0;
+    transform: translate3d(-50%, -22px, 0) scale(0.9);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(-50%, 0, 0) scale(1);
+  }
+}
+
+/* ── 暂停内设置入口 & 游戏设置弹窗 ── */
+.pause-settings-row {
+  display: flex;
+  justify-content: center;
+  margin-top: -2px;
+}
+.pause-settings-link {
+  padding: 8px 18px;
+  border-radius: 999px;
+  border: 2px solid #d5b47c;
+  background: rgba(255, 250, 236, 0.92);
+  color: #7c4d1e;
+  font-family: var(--ui-font-art);
+  font-size: 18px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 120ms ease, background 120ms ease;
+}
+.pause-settings-link:hover {
+  background: #fff5da;
+  transform: translateY(-1px);
+}
+
+.settings-modal-wrap {
+  z-index: 48;
+}
+.modal-card.settings-card {
+  width: 600px;
+  max-width: 92%;
+  padding: 26px 30px 26px;
+  border-radius: 32px;
+  border: 5px solid #d99f58;
+  background: linear-gradient(180deg, #fffdf6 0%, #fae9cb 100%);
+  box-shadow:
+    0 12px 0 #9f6729,
+    0 24px 48px rgba(56, 30, 8, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  color: #5a3312;
+}
+.settings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 18px;
+  border-radius: 20px;
+  border: 2px solid rgba(196, 144, 78, 0.36);
+  background: rgba(255, 252, 244, 0.88);
+}
+.settings-label-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  text-align: left;
+  gap: 3px;
+}
+.settings-label {
+  font-family: var(--ui-font-art);
+  font-size: 22px;
+  font-weight: 700;
+  color: #5d3310;
+}
+.settings-desc {
+  font-size: 14px;
+  color: #8a6c4b;
+}
+.settings-control {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.settings-slider {
+  width: 170px;
+  accent-color: #d77d30;
+  cursor: pointer;
+}
+.settings-pct {
+  min-width: 50px;
+  text-align: right;
+  font-family: var(--ui-font-art);
+  font-size: 20px;
+  font-weight: 700;
+  color: #9e5316;
+  font-variant-numeric: tabular-nums;
+}
+.settings-switch {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  width: 58px;
+  height: 32px;
+  border-radius: 999px;
+  background: #d4c6ae;
+  border: 2px solid #b59d78;
+  cursor: pointer;
+  transition: background 160ms ease, border-color 160ms ease;
+  flex: none;
+}
+.settings-switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 3px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #fffdf6;
+  box-shadow: 0 2px 4px rgba(68, 40, 12, 0.28);
+  transition: transform 160ms cubic-bezier(0.34, 1.4, 0.64, 1);
+}
+.settings-switch:checked {
+  background: #5aa98d;
+  border-color: #367b63;
+}
+.settings-switch:checked::after {
+  transform: translateX(25px);
+}
+.settings-actions {
+  display: flex;
+  justify-content: center;
+}
+.settings-actions .pause-exit-btn {
+  min-width: 220px;
+}
 
