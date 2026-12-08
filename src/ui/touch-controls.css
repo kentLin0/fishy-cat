@@ -231,6 +231,11 @@
   animation: touch-ring 0.85s ease-out infinite;
 }
 
+.touch-btn.is-guide-dim {
+  opacity: 0.34;
+  filter: saturate(0.5);
+}
+
 /* 第一关手把手实操引导：摇杆发光高亮 + 建议方向箭头发光跳动 */
 .touch-stick__base.is-guide-highlight {
   opacity: 1;

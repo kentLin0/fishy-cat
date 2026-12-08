@@ -91,6 +91,7 @@ export interface GameInput {
   setActionLabel(action: string, label: string): void;
   setActionHighlighted(action: string, highlighted: boolean): void;
   setActionGuideHighlight(action: string, highlighted: boolean): void;
+  setActionGuideDimmed(action: string, dimmed: boolean): void;
   setAxisControlVisible(axis: string, visible: boolean): void;
   setAxisGuideHighlight(axis: string, dir: 'left' | 'right' | null): void;
   getControlLogicalRect(
@@ -121,6 +122,7 @@ interface MobileButtonHandle {
   setLabel(label: string): void;
   setHighlighted(highlighted: boolean): void;
   setGuideHighlighted(highlighted: boolean): void;
+  setGuideDimmed(dimmed: boolean): void;
   getLogicalRect(): ControlLogicalRect | null;
   clearPointers(): void;
 }
@@ -624,6 +626,9 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
         setGuideHighlighted(highlighted) {
           button.classList.toggle('is-guide-highlight', highlighted);
         },
+        setGuideDimmed(dimmed) {
+          button.classList.toggle('is-guide-dim', dimmed);
+        },
         getLogicalRect(): ControlLogicalRect | null {
           if (button.classList.contains('is-hidden')) return null;
           const left = parseFloat(button.style.left);
@@ -710,6 +715,10 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
     setActionGuideHighlight(action, highlighted) {
       if (isUnknownAction('setActionGuideHighlight', action)) return;
       mobileButtons.get(action)?.setGuideHighlighted(highlighted);
+    },
+    setActionGuideDimmed(action, dimmed) {
+      if (isUnknownAction('setActionGuideDimmed', action)) return;
+      mobileButtons.get(action)?.setGuideDimmed(dimmed);
     },
     setAxisControlVisible(axis, visible) {
       mobileAxes.get(axis)?.setVisible(visible);

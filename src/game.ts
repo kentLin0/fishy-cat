@@ -68,18 +68,26 @@ const TRAIL_WARM_BASE = new THREE.Color('#fffdf2');
 
 const SPINE_SNAKE_Z = CAT_SPINE.snakeZ;
 const WALL_JUMP_SECONDS = 0.68;
+const WALL_TUTORIAL_TIME_SCALE = 0.48;
+const WALL_TUTORIAL_EARLY_WINDOW = 0.28;
 function wallJumpHeight(time: number, jumpAt: number): number {
   const t = (time - jumpAt) / WALL_JUMP_SECONDS;
   return t > 0 && t < 1 ? 2.65 * Math.sin(Math.PI * t) : 0;
+}
+
+function wallKeyToAction(key: WallKey): 'wallLeft' | 'wallRight' | 'wallUp' | 'dropWall' {
+  return key === 'left' ? 'wallLeft' : key === 'right' ? 'wallRight' : key === 'up' ? 'wallUp' : 'dropWall';
 }
 
 const EMPTY_GUIDE: GuidePromptState = {
   active: false,
   step: 'none',
   stepIndex: 0,
-  totalSteps: 4,
+  totalSteps: 3,
   steerDir: null,
+  wallKey: null,
   slowMo: false,
+  waitingForInput: false,
   message: '',
   highlightTarget: null,
 };
@@ -274,15 +282,13 @@ export class CatGoingOutGame {
   private creditedRun = false;
   private get carryingFish(): boolean { return this.loot.fishValue > 0; }
   private get carryingGoldenFish(): boolean { return this.loot.top === 'gold'; }
-  /** 当前角色一次最多能偷几次（鱼、金鱼、面包、蔬菜、水果都各算一次）。以后换角色可调大。 */
+  /** 当前角色嘴里最多同时叼几件食物（普通鱼、双倍金鱼、面包各计 1 件；水果和蔬菜不占槽位）。 */
   private get stealCapacity(): number {
     return Math.max(1, getCatDefinition(this.activeCatId).stealCapacity);
   }
-  /** 本趟（上墙落地之后）已经偷了几次。成功上墙并落地一次就清零。 */
-  private tripSteals = 0;
-  /** 偷满次数：不能再跳任何摊位，得先上一次墙。 */
+  /** 嘴里食物槽已满：不能再上鱼摊或面包摊，但可经过水果/蔬菜摊，或被抢回/送鱼腾出槽位后继续上桌。 */
   private get stealLimitReached(): boolean {
-    return this.tripSteals >= this.stealCapacity;
+    return this.loot.count >= this.stealCapacity;
   }
   private fishStallSpawnCounter = 0;
   private tableLeapStage: 'none' | 'up' | 'down' = 'none';
@@ -305,7 +311,18 @@ export class CatGoingOutGame {
   private wallSide: WallSide = 'none';
   private electrifiedWallSide: WallSide = 'none';
   private wallVisits = 0;
-  private wallRun: { hud: WallRhythmHud; notes: WallNote[]; tickSeconds: number; cursor: number; time: number; jumpAt: number; goAt: number; cueStage: number } | null = null;
+  private wallRun: {
+    hud: WallRhythmHud;
+    notes: WallNote[];
+    tickSeconds: number;
+    cursor: number;
+    time: number;
+    jumpAt: number;
+    goAt: number;
+    cueStage: number;
+    tutorialMode: boolean;
+    waitingForKey: boolean;
+  } | null = null;
   private wallCombo = 0;
   private wallBoost = false;
   private wallBoostTimer = 0;
@@ -1051,6 +1068,14 @@ export class CatGoingOutGame {
       this.input.setActionHighlighted('wallRight', false);
       this.input.setActionHighlighted('wallUp', false);
       this.input.setActionHighlighted('dropWall', false);
+      this.input.setActionGuideHighlight('wallLeft', false);
+      this.input.setActionGuideHighlight('wallRight', false);
+      this.input.setActionGuideHighlight('wallUp', false);
+      this.input.setActionGuideHighlight('dropWall', false);
+      this.input.setActionGuideDimmed('wallLeft', false);
+      this.input.setActionGuideDimmed('wallRight', false);
+      this.input.setActionGuideDimmed('wallUp', false);
+      this.input.setActionGuideDimmed('dropWall', false);
       this.input.setActionGuideHighlight('jumpWall', false);
       this.input.setAxisGuideHighlight('move', null);
       return;
@@ -1064,12 +1089,19 @@ export class CatGoingOutGame {
     this.input.setAxisControlVisible('move', canUseGround);
     this.input.setActionButtonVisible('jumpWall', canJumpNow);
     const expected = this.wallRun?.notes[this.wallRun.cursor]?.key;
-    for (const [action, key] of [['wallLeft', 'left'], ['wallRight', 'right'], ['wallUp', 'up'], ['dropWall', 'down']]) {
+    const gt = this.guideState.active ? this.guideState.highlightTarget : null;
+    const tutorialWallGuiding =
+      canUseWall &&
+      this.guideState.active &&
+      this.guideState.step === 'wall_beat' &&
+      (gt === 'wallLeft' || gt === 'wallRight' || gt === 'wallUp' || gt === 'dropWall');
+    for (const [action, key] of [['wallLeft', 'left'], ['wallRight', 'right'], ['wallUp', 'up'], ['dropWall', 'down']] as const) {
       this.input.setActionButtonVisible(action, canUseWall);
-      this.input.setActionHighlighted(action, canUseWall && key === expected);
+      this.input.setActionHighlighted(action, canUseWall && !tutorialWallGuiding && key === expected);
+      this.input.setActionGuideHighlight(action, tutorialWallGuiding && gt === action);
+      this.input.setActionGuideDimmed(action, tutorialWallGuiding && gt !== action);
     }
 
-    const gt = this.guideState.active ? this.guideState.highlightTarget : null;
     this.input.setAxisGuideHighlight('move', gt === 'move' ? this.guideState.steerDir : null);
     this.input.setActionGuideHighlight('jumpWall', gt === 'jumpWall');
   }
@@ -1330,7 +1362,6 @@ export class CatGoingOutGame {
     this.pushBackOffset = 0;
     this.wallChaseWarnCooldown = 0;
     this.stealLimitToastCooldown = 0;
-    this.tripSteals = 0;
 
     this.loot.reset();
     this.creditedRun = false;
@@ -1601,8 +1632,6 @@ export class CatGoingOutGame {
   }
 
   private completeTableFishSnatch(stall: StallEntity): void {
-    // 鱼、面包、蔬菜、水果都算一次偷窃
-    this.tripSteals += 1;
     stall.intact = false;
     stall.stallRig.stolenFish.visible = false;
     stall.stallRig.baitRing.visible = false;
@@ -1705,14 +1734,31 @@ export class CatGoingOutGame {
     this.speed = this.getDynamicSpeedProfile().groundTarget * 0.72;
     const tickSeconds = wallTickSeconds(this.currentLevelConfig.level);
     const visit = this.wallVisits++;
+    const tutorialMode = this.currentLevelConfig.isTutorial;
     const notes = wallChartPhrase(visit, tickSeconds);
-    const hud = new WallRhythmHud(this.input.platform === 'mobile', tickSeconds, stamp => this.input.queuePress('dropWall', stamp));
+    const hud = new WallRhythmHud(
+      this.input.platform === 'mobile',
+      tickSeconds,
+      tutorialMode,
+      (key, stamp) => this.input.queuePress(wallKeyToAction(key), stamp),
+    );
     const goAt = WALL_CUE_GO_AT;
-    this.wallRun = { hud, notes, tickSeconds, cursor: 0, time: 0, jumpAt: -10, goAt, cueStage: 0 };
+    this.wallRun = {
+      hud,
+      notes,
+      tickSeconds,
+      cursor: 0,
+      time: 0,
+      jumpAt: -10,
+      goAt,
+      cueStage: 0,
+      tutorialMode,
+      waitingForKey: false,
+    };
     hud.batch(notes);
-    hud.draw(notes, 0, 0, 0);
-    this.audio.startWallDj(tickSeconds, visit);
-    this.audio.updateWallDj(notes, this.audio.wallTime());
+    hud.draw(notes, 0, 0, 0, { tutorial: tutorialMode, waiting: false });
+    this.audio.startWallDj(tickSeconds, visit, tutorialMode);
+    this.audio.updateWallDj(notes, tutorialMode ? 0 : this.audio.wallTime());
     this.queueWallObstacles(notes);
 
     this.transitionActive = true;
@@ -1763,6 +1809,26 @@ export class CatGoingOutGame {
     this.electrocuteSparkTimer = 0;
     this.speed = 1.8;
 
+    const lost = this.loot.dropTopItem();
+    if (lost) {
+      this.mouthFishPop = 1;
+      this.cat.setMouthItem(this.loot.top);
+      this.floatScore.show(
+        lost === 'gold' ? '−2' : lost === 'bread' ? '−🥖' : '−1',
+        sign * (WORLD_METRICS.WALL_CENTER_X - 0.44),
+        WORLD_METRICS.WALL_TOP_Y + 1.26,
+        this.catZ,
+      );
+      this.spawnBurst(
+        sign * (WORLD_METRICS.WALL_CENTER_X - 0.44),
+        WORLD_METRICS.WALL_TOP_Y + 0.81,
+        this.catZ,
+        lost === 'bread' ? 'crumb' : 'fish',
+        8,
+      );
+      this.hudDirty = true;
+    }
+
     this.catX = sign * (WORLD_METRICS.WALL_CENTER_X - 0.44);
     this.catY = WORLD_METRICS.WALL_TOP_Y + 0.36;
     this.cat.setElectrocute?.(1, 0);
@@ -1770,7 +1836,11 @@ export class CatGoingOutGame {
     this.shake.add(0.55);
     this.spawnBurst(this.catX, this.catY + 0.48, this.catZ, 'lightning', 16);
     this.emitToast(
-      L('⚡ 这边围墙通电了！去另一边上墙才能断电！', '⚡ Wall electrified! Climb the other wall to discharge it!'),
+      lost === 'bread'
+        ? L('⚡ 被电晕，面包掉了！去另一边上墙才能断电！', '⚡ Electrocuted & dropped bread! Climb the other wall to discharge!')
+        : lost
+          ? L('⚡ 被电晕，鱼掉了！去另一边上墙才能断电！', '⚡ Electrocuted & dropped a fish! Climb the other wall to discharge!')
+          : L('⚡ 这边围墙通电了！去另一边上墙才能断电！', '⚡ Wall electrified! Climb the other wall to discharge it!'),
       'danger',
     );
     this.syncControlsForState();
@@ -1831,8 +1901,6 @@ export class CatGoingOutGame {
       this.audio.playWallFinish();
       // 闯关与无限模式都存鱼：闯关用存鱼数过关，无限模式只累计条数。
       const count = this.loot.bankFish();
-      // 成功下墙一次，本趟偷窃次数清零
-      this.tripSteals = 0;
       let delivery: HudSnapshot['bankDelivery'] = null;
       if (count > 0) {
         this.cat.mouthFish.getWorldPosition(this.projVec).project(this.camera);
@@ -1877,6 +1945,66 @@ export class CatGoingOutGame {
     const run = this.wallRun;
     if (!run) return;
     this.audio.playWallTap(dir);
+    if (run.tutorialMode) {
+      const note = run.notes[run.cursor];
+      if (!note) return;
+      if (time < run.notes[0].time - WALL_TUTORIAL_EARLY_WINDOW) {
+        if (dir === note.key) {
+          run.hud.nudge(
+            performance.now() * 0.001,
+            L('等箭头到黄线再按', 'Wait for the gold line'),
+          );
+        }
+        return;
+      }
+      if (note.key !== dir) {
+        const keyLabel = note.key === 'left' ? '←' : note.key === 'right' ? '→' : note.key === 'up' ? '↑' : '↓';
+        run.hud.nudge(
+          performance.now() * 0.001,
+          L(`请按高亮的 ${keyLabel}`, `Tap highlighted ${keyLabel}`),
+        );
+        return;
+      }
+      if (!run.waitingForKey && time < note.time - WALL_TUTORIAL_EARLY_WINDOW) {
+        run.hud.nudge(
+          performance.now() * 0.001,
+          L('再等一下，箭头到黄线再按', 'Wait for the arrow to hit the line'),
+        );
+        return;
+      }
+      run.waitingForKey = false;
+      if (dir === 'down') {
+        this.finishWallPhrase(note.time, 'hit', elapsedOnPress);
+        return;
+      }
+      if (dir === 'up') {
+        run.time = time;
+        this.updateWallObstacles();
+        if (!this.onWall) return;
+        run.jumpAt = time;
+        const targetContact = note.time + WALL_JUMP_SECONDS / 2;
+        for (const obs of this.wallObstacles) {
+          if (obs.active && !obs.hit && Math.abs(obs.contactTime - targetContact) < 0.06) {
+            obs.contactTime = time + WALL_JUMP_SECONDS / 2;
+            break;
+          }
+        }
+      } else {
+        this.snakeTargetOffset = dir === 'left' ? -0.45 : 0.45;
+      }
+      run.cursor++;
+      this.wallCombo++;
+      this.wallBoost = true;
+      this.wallBoostTimer = 0.69;
+      this.lastWallTapTime = time;
+      this.wallTapRate = Math.min(8.4, 2.8 + this.wallCombo * 1.0);
+      this.kickSquash(0, dir === 'up' ? 4.0 : 2.0);
+      this.spawnBurst(this.catX, this.catY + 0.35, this.catZ + 0.35, this.wallCombo >= 4 ? 'lightning' : 'boost', 4);
+      run.hud.hit(time, true);
+      this.syncControlsForState();
+      this.hudDirty = true;
+      return;
+    }
     if (dir !== 'down' && time < run.notes[0].time - WALL_WINDOW) return; // 入场口令时允许试键，入场的 W 不会判成错拍。
     this.advanceWallChart(time);
     if (!this.onWall) return;
@@ -1912,7 +2040,28 @@ export class CatGoingOutGame {
     this.hudDirty = true;
   }
 
-  private updateWallInput(frameStartMs: number, elapsedAtStart: number, deadlineMs: number): void {
+  private consumeTutorialWallPresses(elapsedOnPress: number): boolean {
+    const run = this.wallRun;
+    if (!this.onWall || !run || !run.tutorialMode || this.stunned) return false;
+    let consumed = false;
+    for (const press of this.input.presses()) {
+      const key = press.action === 'dropWall' ? 'down' : press.action === 'wallLeft' ? 'left' : press.action === 'wallRight' ? 'right' : press.action === 'wallUp' ? 'up' : null;
+      if (key) {
+        consumed = true;
+        this.handleWallKey(key, run.time, elapsedOnPress);
+      }
+      if (!this.onWall) break;
+    }
+    return consumed;
+  }
+
+  private updateWallInput(
+    frameStartMs: number,
+    elapsedAtStart: number,
+    deadlineMs: number,
+    realDt = 0.016,
+    skipPresses = false,
+  ): void {
     if (this.stunned) return;
     if (!this.onWall) {
       if ((this.timeRemaining > 0 || this.isEndlessMode()) && (!this.transitionActive || this.tableLeapStage === 'down') && this.input.wasPressed('jumpWall')) {
@@ -1925,6 +2074,41 @@ export class CatGoingOutGame {
     }
     const run = this.wallRun;
     if (!run) return;
+    if (run.tutorialMode) {
+      if (!skipPresses) {
+        this.consumeTutorialWallPresses(this.elapsedMs);
+        if (!this.onWall) return;
+      }
+      if (!run.waitingForKey) {
+        const rate = run.time < run.goAt ? 0.72 : WALL_TUTORIAL_TIME_SCALE;
+        run.time += Math.min(realDt, 0.05) * rate;
+        const nextNote = run.notes[run.cursor];
+        if (nextNote && run.time >= nextNote.time) {
+          run.time = nextNote.time;
+          run.waitingForKey = true;
+          this.syncControlsForState();
+          this.hudDirty = true;
+        }
+      }
+      if (run.cueStage < 1) {
+        run.cueStage = 1;
+        this.audio.speakWallCue('Ready');
+      }
+      if (run.cueStage < 2 && run.time >= run.goAt) {
+        run.cueStage = 2;
+        this.audio.speakWallCue('GO');
+        this.audio.playCountdownTick(true);
+        this.kickSquash(-0.1, 3.2);
+      }
+      if (!run.waitingForKey) {
+        this.audio.updateWallDj(run.notes, run.time);
+      }
+      run.hud.draw(run.notes, run.cursor, run.time, this.wallCombo, {
+        tutorial: true,
+        waiting: run.waitingForKey,
+      });
+      return;
+    }
     for (const press of this.input.presses()) {
       const key = press.action === 'dropWall' ? 'down' : press.action === 'wallLeft' ? 'left' : press.action === 'wallRight' ? 'right' : press.action === 'wallUp' ? 'up' : null;
       if (key && press.time <= deadlineMs) {
@@ -2623,18 +2807,27 @@ export class CatGoingOutGame {
           }
         }
 
+        // 第一关墙头教学如已定格等待按键，先消费本帧按键；若仍等待，则本帧冻结倒计时与世界演进
+        let tutorialPressedThisFrame = false;
+        if (this.onWall && this.wallRun?.tutorialMode) {
+          tutorialPressedThisFrame = this.consumeTutorialWallPresses(this.elapsedMs);
+        }
+        const tutorialWallFrozen = Boolean(
+          this.onWall && this.wallRun?.tutorialMode && this.wallRun.waitingForKey,
+        );
+
         // 第一关实操引导状态机：动态追踪实操步骤与慢动作等待
         this.updateTutorialGuide(realDt);
         const simDt = dt * this.guideTimeScale;
         this.playTime += simDt;
-        const clockDt = Math.max(0, rawDt);
+        const clockDt = tutorialWallFrozen ? 0 : Math.max(0, rawDt);
         const frameStartMs = frameEndMs - clockDt * 1000;
         const elapsedAtStart = this.elapsedMs;
         const runDt = this.isEndlessMode() ? clockDt : Math.min(this.timeRemaining, clockDt);
         this.elapsedMs += runDt * 1000;
 
         // 所有闯关的限时倒计时及最后 10 秒紧迫提醒
-        if (this.currentLevelConfig.timeLimitSec > 0) {
+        if (this.currentLevelConfig.timeLimitSec > 0 && clockDt > 0) {
           const remaining = this.timeRemaining - clockDt;
           this.timeRemaining = remaining > 1e-9 ? remaining : 0;
           if (this.timeRemaining > 0 && this.timeRemaining <= 10) {
@@ -2649,7 +2842,13 @@ export class CatGoingOutGame {
 
         // 在归零的长帧先消费截止前按下的末拍。落地和庆祝不计入速通用时。
         const expired = !this.isEndlessMode() && this.timeRemaining === 0;
-        this.updateWallInput(frameStartMs, elapsedAtStart, expired ? frameStartMs + runDt * 1000 : Infinity);
+        this.updateWallInput(
+          frameStartMs,
+          elapsedAtStart,
+          expired ? frameStartMs + runDt * 1000 : Infinity,
+          realDt,
+          tutorialPressedThisFrame,
+        );
         if (expired && !this.levelClearPending) {
           const missing = this.currentLevelConfig.targetFish - this.loot.bankedFish;
           this.triggerCaught(L(`时间到，还差 ${missing} 条鱼没送回。`, `Time’s up — bank ${missing} more fish.`), 'timeout');
@@ -2750,14 +2949,36 @@ export class CatGoingOutGame {
     }
   }
 
-  /** 第一摊教靠边；到手后只演示一次两条路线，两种选择都接受，不锁任何方向。 */
+  /** 第一摊教靠边；到手后示范上墙或连偷；上墙后进入慢动作与到线定格教学，直到玩家按对每个键。 */
   private updateTutorialGuide(realDt: number): void {
     let step: GuideStep = 'none';
     let dir: DirectionKey | null = null;
+    let wallKey: WallKey | null = null;
+    let waitingForInput = false;
+    let highlightTarget: GuidePromptState['highlightTarget'] = null;
     let scale = 1;
     let message = '';
-    if (this.currentLevelConfig.isTutorial && !this.stunned && !this.electrocuted && !this.pendingElectrocuteSide && !this.onWall) {
-      if (this.fishStolen === 0) {
+    if (this.currentLevelConfig.isTutorial && !this.stunned && !this.electrocuted && !this.pendingElectrocuteSide) {
+      if (this.onWall && this.wallRun) {
+        this.choiceRemaining = 0;
+        const note = this.wallRun.notes[this.wallRun.cursor] ?? null;
+        if (note) {
+          step = 'wall_beat';
+          wallKey = note.key;
+          waitingForInput = this.wallRun.waitingForKey;
+          scale = waitingForInput ? 0 : (this.transitionActive ? 0.65 : WALL_TUTORIAL_TIME_SCALE);
+          highlightTarget = wallKeyToAction(note.key);
+          const arrowText =
+            note.key === 'left' ? '←' : note.key === 'right' ? '→' : note.key === 'up' ? '↑' : '↓';
+          message = waitingForInput
+            ? note.key === 'up'
+              ? L(`已暂停，按 ${arrowText} 跳过横栏`, `Paused: tap ${arrowText} to jump`)
+              : note.key === 'down'
+                ? L(`已暂停，按 ${arrowText} 下墙送鱼`, `Paused: tap ${arrowText} to bank fish`)
+                : L(`已暂停，按 ${arrowText} 躲避节奏`, `Paused: tap ${arrowText}`)
+            : L(`慢动作，准备按 ${arrowText}`, `Slow-mo: get ready for ${arrowText}`);
+        }
+      } else if (this.fishStolen === 0) {
         let nearest = Infinity;
         for (const stall of this.stalls) {
           const gap = this.catZ - stall.z;
@@ -2767,29 +2988,52 @@ export class CatGoingOutGame {
         }
         if (dir) {
           step = 'steer_to_fish';
+          highlightTarget = 'move';
           scale = Math.abs(this.catX) > 2.35 ? 0.86 : nearest < 7 ? 0.30 : 0.7;
           message = dir === 'left' ? L('靠左，去菱形鱼牌下偷鱼', 'Steer left to the diamond fish sign') : L('靠右，去菱形鱼牌下偷鱼', 'Steer right to the diamond fish sign');
         }
       } else if (this.fishStolen === 1 && this.choiceRemaining > 0 && this.tableLeapStage === 'none') {
         this.choiceRemaining = Math.max(0, this.choiceRemaining - realDt);
         step = 'chain_choice';
+        highlightTarget = 'jumpWall';
         let nearest = Infinity;
         for (const stall of this.stalls) {
           const gap = this.catZ - stall.z;
           if (stall.kind === 'fish' && stall.intact && gap >= 0 && gap < nearest) { nearest = gap; dir = stall.side; }
         }
-        scale = 0.50;
+        scale = 0.45;
         message = L('上墙送鱼，或靠向下一摊多偷一条', 'Climb to bank your fish, or steal one more');
       }
     } else if (this.onWall) this.choiceRemaining = 0;
     this.guideTimeScale = scale;
-    if (this.guideState.step === step && this.guideState.steerDir === dir && this.guideState.message === message) return;
+    const stepIndex =
+      step === 'steer_to_fish' ? 1 : step === 'chain_choice' ? 2 : step === 'wall_beat' ? 3 : 0;
+    const slowMo = scale < 0.8;
+    if (
+      this.guideState.step === step &&
+      this.guideState.steerDir === dir &&
+      this.guideState.wallKey === wallKey &&
+      this.guideState.waitingForInput === waitingForInput &&
+      this.guideState.slowMo === slowMo &&
+      this.guideState.highlightTarget === highlightTarget &&
+      this.guideState.message === message
+    ) {
+      return;
+    }
+    const stepChanged = this.guideState.step !== step;
     this.guideState = {
-      active: step !== 'none', step, stepIndex: step === 'steer_to_fish' ? 1 : step === 'chain_choice' ? 2 : 0,
-      totalSteps: 2, steerDir: dir, slowMo: scale < 0.8, message,
-      highlightTarget: step === 'steer_to_fish' ? 'move' : null,
+      active: step !== 'none',
+      step,
+      stepIndex,
+      totalSteps: 3,
+      steerDir: dir,
+      wallKey,
+      slowMo,
+      waitingForInput,
+      message,
+      highlightTarget,
     };
-    if (step !== 'none') this.audio.playGuideCue();
+    if (step !== 'none' && stepChanged) this.audio.playGuideCue();
     this.syncControlsForState();
     this.hudDirty = true;
   }
@@ -3420,14 +3664,21 @@ export class CatGoingOutGame {
         const inZ = this.catZ <= stall.z + 2.95 && this.catZ >= stall.z - 1.15;
         const inSide = stall.side === 'left' ? this.catX < -2.35 : this.catX > 2.35;
         if (inZ && inSide) {
-          // 偷满次数后不能再跳任何摊位（鱼、面包、蔬菜、水果都算次数）：提示先上墙。
-          if (this.stealLimitReached) {
+          const isFoodStall = stall.kind === 'fish' || stall.kind === 'bakery';
+          // 嘴里叼满食物后不能再跳鱼摊或面包摊；水果摊/蔬菜摊不占食物槽位，仍可正常上桌。
+          if (isFoodStall && this.stealLimitReached) {
             if (this.stealLimitToastCooldown <= 0) {
               this.stealLimitToastCooldown = 2.5;
               this.emitToast(
-                this.isEndlessMode()
-                  ? L(`偷满 ${this.stealCapacity} 次啦！先上墙。`, `That's ${this.stealCapacity} steals! Climb the wall first.`)
-                  : L(`偷满 ${this.stealCapacity} 次啦！先上墙，再继续偷。`, `That's ${this.stealCapacity} steals! Climb the wall first.`),
+                this.loot.fishValue > 0
+                  ? L(
+                      `嘴里叼满 ${this.stealCapacity} 件食物啦！先上墙送鱼。`,
+                      `Mouth full (${this.stealCapacity} items)! Climb the wall to bank.`,
+                    )
+                  : L(
+                      `嘴里叼满 ${this.stealCapacity} 件食物啦！`,
+                      `Mouth full (${this.stealCapacity} items)!`,
+                    ),
                 'warn',
               );
             }

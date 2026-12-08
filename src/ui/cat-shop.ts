@@ -392,7 +392,7 @@ export class CatShopOverlay {
     const unlocked = this.progress.unlockedCats.includes(current.id);
     const selected = this.progress.selectedCat === current.id;
     this.detailName.textContent = `${current.code} ${curCopy.name} · ${curCopy.breedLabel}`;
-    this.detailTagline.textContent = L(`每趟最多偷 ${current.stealCapacity} 件（包括水果和蔬菜）`, `Up to ${current.stealCapacity} stalls per trip, including fruit and vegetables`);
+    this.detailTagline.textContent = L(`嘴里最多叼 ${current.stealCapacity} 件食物（鱼或面包）`, `Carry up to ${current.stealCapacity} food items (fish or bread)`);
 
     this.actionBtn.classList.remove('btn-redeem', 'btn-disabled');
     if (selected) {

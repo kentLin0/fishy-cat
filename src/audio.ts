@@ -173,6 +173,7 @@ export class GameAudio {
   private wallDj: {
     elapsed: number; perf: number; audio: number | null; paused: boolean;
     tickSeconds: number; visit: number; nextTick: number;
+    synthOnly: boolean;
     bus: GainNode | null; source: AudioBufferSourceNode | null;
   } | null = null;
   private readonly sfxCounts: Record<string, number> = {};
@@ -281,7 +282,7 @@ export class GameAudio {
       return;
     }
     if (!this.ensureContext()) return;
-    if (this.wallDj) this.prepareWallTrack(this.wallDj.tickSeconds);
+    if (this.wallDj && !this.wallDj.synthOnly) this.prepareWallTrack(this.wallDj.tickSeconds);
     this.resumeContext();
     if (this.master) this.rampParam(this.master.gain, MASTER_LEVEL, 0.12);
     void this.ensureMeowsDecoded();
@@ -847,14 +848,15 @@ export class GameAudio {
       });
   }
 
-  startWallDj(tickSeconds: number, visit: number): void {
+  startWallDj(tickSeconds: number, visit: number, synthOnly = false): void {
     this.stopWallDj();
-    this.prepareWallTrack(tickSeconds);
+    if (synthOnly) this.wallTrack = null;
+    else this.prepareWallTrack(tickSeconds);
     const perf = performance.now();
     const audio = this.wallOutputTime(perf);
     // 第一声木击从采样 0 起播。显示和判定等同一声到达设备输出时才从 0 起算。
     const elapsed = audio === null || !this.ctx ? 0 : -Math.max(0, this.ctx.currentTime + 0.005 - audio);
-    this.wallDj = { elapsed, perf, audio, paused: false, tickSeconds, visit, nextTick: 0, bus: null, source: null };
+    this.wallDj = { elapsed, perf, audio, paused: false, tickSeconds, visit, nextTick: 0, synthOnly, bus: null, source: null };
     if (this.musicBus) this.rampParam(this.musicBus.gain, 0, 0.12);
   }
 
@@ -889,7 +891,7 @@ export class GameAudio {
     if (!w || w.paused || w.source || !o || !this.master) return;
     const output = this.wallOutputTime(performance.now()) ?? o.ctx.currentTime;
     const latency = Math.max(0, o.ctx.currentTime - output);
-    const buffer = this.wallTrack?.buffer;
+    const buffer = w.synthOnly ? null : this.wallTrack?.buffer;
     if (buffer) {
       const slot = WALL_PHRASE_BEATS * 2 * w.tickSeconds;
       const when = Math.max(o.ctx.currentTime + 0.002, output - time);

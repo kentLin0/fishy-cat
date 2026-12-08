@@ -50,8 +50,8 @@ export interface CatDefinition {
   /** 是否默认已拥有 */
   defaultUnlocked: boolean;
   /**
-   * 每趟最多偷窃次数：鱼、金鱼、面包、蔬菜和水果每次均计一次。
-   * 成功下墙后清零；以后可以为不同角色调整上限。
+   * 嘴里最多同时叼几件食物（普通鱼、双倍金鱼、面包各计 1 件；水果和蔬菜不占槽位）。
+   * 存鱼下墙、被商贩抢回或被挑担阿姨打落而使嘴里腾出空位后，即可继续上桌偷食物。
    */
   stealCapacity: number;
   palette: CatPalette;

@@ -42,12 +42,12 @@ export function runMarketChecks() {
     axis = 1;
     verify(until(() => g.fishStolen === 2, 420) && snap().levelFishEaten === 2 && snap().chasingCount === 2, '不碰跳墙键也能在第二摊连偷并招来两名追兵');
     verify(wallet === 0 && g.phase === 'playing' && snap().bankedFish === 0 && lastHud.carriedFish === 2, '地面连偷只增加嘴里的鱼，未送回、未过关、未入账');
-    // 橘猫一次最多偷 2 条鱼：嘴里满 2 条后经过鱼摊不再起跳、不再偷到第三条。
+    // 橘猫嘴里最多同时叼 2 件食物（鱼或面包）：叼满 2 件后经过鱼摊不再起跳、不再偷到第三条。
     const fullStall = g.stalls.find(s => s.kind === 'fish' && s.intact);
     const fullSpilled = g.spilledStalls;
     g.catX = fullStall.side === 'left' ? -3.2 : 3.2; g.catZ = fullStall.z; g.transitionActive = false; g.tableLeapStage = 'none';
     frame();
-    verify(g.loot.count === 2 && g.tripSteals === 2 && g.fishStolen === 2 && g.spilledStalls === fullSpilled && g.tableLeapStage === 'none', '偷满两次后经过鱼摊不再起跳');
+    verify(g.loot.count === 2 && g.fishStolen === 2 && g.spilledStalls === fullSpilled && g.tableLeapStage === 'none', '嘴里叼满 2 件食物后经过鱼摊不再起跳');
     axis = 0;
     // 只缩短测试等待，保留游戏的超时、入账与排行榜上报路径。
     verify(snap().timeLimitSec === 60, '首关限时为 60 秒');
@@ -96,16 +96,61 @@ export function runMarketChecks() {
     g.timeRemaining = 0.01; g.update(0.02);
     verify(g.phase === 'gameover' && g.caughtKind === 'timeout' && wallet === 4, '超时只持金鱼与面包仍失败：金鱼计二、面包计零');
 
-    // 鱼、面包、蔬菜、水果都算一次，本趟满两次后任何摊都不可再偷。
-    for (const kind of ['fish', 'bakery', 'veggie', 'fruit']) {
-      start(2);
-      g.completeTableFishSnatch(g.stalls.find(s => s.kind === kind));
-      g.completeTableFishSnatch(g.stalls.find(s => s.kind !== kind));
-      const third = g.stalls.find(s => s.intact);
-      g.catX = third.side === 'left' ? -3.2 : 3.2; g.catZ = third.z; g.transitionActive = false; g.tableLeapStage = 'none';
+    // 水果摊与蔬菜摊不占食物槽位；嘴里叼满 2 件食物（鱼或面包）才禁上鱼摊/面包摊，被抢回或电晕掉食物后立刻恢复可上桌。
+    start(2);
+    const veg1 = g.stalls.find(s => s.kind === 'veggie' && s.intact);
+    const fruit1 = g.stalls.find(s => s.kind === 'fruit' && s.intact);
+    g.catX = veg1.side === 'left' ? -3.2 : 3.2; g.catZ = veg1.z; g.transitionActive = false; g.tableLeapStage = 'none';
+    frame();
+    verify(g.tableLeapStage === 'up', '空嘴先上蔬菜摊');
+    g.completeTableFishSnatch(veg1);
+    g.catX = fruit1.side === 'left' ? -3.2 : 3.2; g.catZ = fruit1.z; g.transitionActive = false; g.tableLeapStage = 'none';
+    frame();
+    verify(g.tableLeapStage === 'up', '接着上水果摊也不限制次数');
+    g.completeTableFishSnatch(fruit1);
+    const foodFish = g.stalls.find(s => s.kind === 'fish' && s.intact);
+    const foodBread = g.stalls.find(s => s.kind === 'bakery' && s.intact);
+    g.catX = foodFish.side === 'left' ? -3.2 : 3.2; g.catZ = foodFish.z; g.transitionActive = false; g.tableLeapStage = 'none';
+    frame();
+    verify(g.tableLeapStage === 'up', '跳过多次蔬果摊后仍可正常上鱼摊');
+    g.completeTableFishSnatch(foodFish);
+    g.completeTableFishSnatch(foodBread);
+    verify(g.loot.count === 2, '此时嘴里已叼满 1 鱼 + 1 面包');
+    const blockedFish = g.stalls.find(s => s.kind === 'fish' && s.intact);
+    const blockedBread = g.stalls.find(s => s.kind === 'bakery' && s.intact);
+    const allowedFruit = g.stalls.find(s => s.kind === 'fruit' && s.intact);
+    for (const s of [blockedFish, blockedBread]) {
+      g.catX = s.side === 'left' ? -3.2 : 3.2; g.catZ = s.z; g.transitionActive = false; g.tableLeapStage = 'none';
       frame();
-      verify(g.tripSteals === 2 && third.intact && g.tableLeapStage === 'none', `${kind} 与其他摊共偷两次后禁止第三次`);
+      verify(s.intact && g.tableLeapStage === 'none', `叼满 2 件食物后经过 ${s.kind} 不再起跳`);
     }
+    g.catX = allowedFruit.side === 'left' ? -3.2 : 3.2; g.catZ = allowedFruit.z; g.transitionActive = false; g.tableLeapStage = 'none';
+    frame();
+    verify(g.tableLeapStage === 'up', '嘴里叼满 2 件食物时仍可上水果摊扔橙子');
+    g.tableLeapStage = 'none';
+    // 被商贩抢回面包后（takeChaserHit），无需上墙即可继续上鱼摊
+    g.takeChaserHit();
+    verify(g.loot.count === 1, '被追击商贩拿走面包后嘴里剩 1 件');
+    g.catX = blockedFish.side === 'left' ? -3.2 : 3.2; g.catZ = blockedFish.z; g.transitionActive = false; g.tableLeapStage = 'none';
+    frame();
+    verify(g.tableLeapStage === 'up', '食物被抢回后无需上墙即可继续上鱼摊');
+    g.completeTableFishSnatch(blockedFish);
+    verify(g.loot.count === 2, '再次叼满 2 件食物');
+    // 触电被电晕也会掉落顶部食物并腾出槽位
+    g.triggerWallElectrocution('left');
+    verify(g.loot.count === 1 && g.electrocuted === true, '触电被电晕后掉落嘴里最后 1 件食物');
+    g.electrocuted = false; g.stunned = false;
+    g.catX = blockedBread.side === 'left' ? -3.2 : 3.2; g.catZ = blockedBread.z; g.transitionActive = false; g.tableLeapStage = 'none';
+    frame();
+    verify(g.tableLeapStage === 'up', '触电掉鱼后无需上墙即可继续上食物摊');
+    // 其他猫（如栗子上限 3 件）同样按嘴里食物数量判断
+    g.setCat('lizi', false);
+    g.completeTableFishSnatch(blockedBread);
+    const extraFish = g.stalls.find(s => s.kind === 'fish' && s.intact);
+    g.catX = extraFish.side === 'left' ? -3.2 : 3.2; g.catZ = extraFish.z; g.transitionActive = false; g.tableLeapStage = 'none';
+    frame();
+    verify(g.tableLeapStage === 'up', '切换到栗子（上限 3 件）在持有 2 件时仍可继续上桌');
+    g.setCat('yuzi', false);
 
     // 固定外部音频时钟，通过逐帧输入队列运行真实移动、横栏、追兵和离墙流程。
     g.audio.wallTime = stamp => stamp === undefined ? clock : stamp / 1000;

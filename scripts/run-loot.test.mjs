@@ -52,3 +52,26 @@ test('十关送鱼目标、统一 60 秒；首关两摊可连偷，无限模式�
   assert.deepEqual(ALL_LEVELS[0].stallPattern.slice(0, 2), ['fish', 'fish']);
   assert.equal(ENDLESS_LEVEL_CONFIG.timeLimitSec, 0);
 });
+
+test('鱼、金鱼和面包均占 1 个嘴里食物槽位；被抢回、掉落或存鱼后立即腾出槽位', () => {
+  const bag = new RunLoot();
+  bag.push('fish');
+  bag.push('bread');
+  assert.equal(bag.count, 2);
+  // 被商贩抢回顶部面包
+  assert.equal(bag.pop(), 'bread');
+  assert.equal(bag.count, 1);
+  // 再拿双倍金鱼，总数仍只占 2 个槽位
+  bag.push('gold');
+  assert.equal(bag.count, 2);
+  assert.equal(bag.fishValue, 3);
+  // 触电/碰撞掉落顶部金鱼，立刻腾出 1 个槽位
+  assert.equal(bag.dropTopItem(), 'gold');
+  assert.equal(bag.count, 1);
+  assert.equal(bag.fishValue, 1);
+  // 存鱼后清空鱼槽位，面包保留在槽位内
+  bag.push('bread');
+  assert.equal(bag.bankFish(), 1);
+  assert.equal(bag.count, 1);
+  assert.equal(bag.top, 'bread');
+});

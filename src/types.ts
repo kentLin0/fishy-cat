@@ -19,22 +19,26 @@ export type CaughtKind =
   | 'patrol'
   | 'timeout';
 
-export type GuideStep = 'none' | 'steer_to_fish' | 'chain_choice';
+export type GuideStep = 'none' | 'steer_to_fish' | 'chain_choice' | 'wall_beat';
 
-export type GuideHighlightTarget = 'move' | 'jumpWall' | 'wallLeft' | 'wallRight';
+export type GuideHighlightTarget = 'move' | 'jumpWall' | 'wallLeft' | 'wallRight' | 'wallUp' | 'dropWall';
 
 export interface GuidePromptState {
   /** 第一关实操引导当前是否激活 */
   active: boolean;
   /** 当前实操步骤 */
   step: GuideStep;
-  /** 展示用步序 1..4（0 表示未激活） */
+  /** 展示用步序 1..3（0 表示未激活） */
   stepIndex: number;
   totalSteps: number;
   /** 步骤 1 靠近鱼摊时的建议移动方向 */
   steerDir: DirectionKey | null;
-  /** 当前是否处于慢动作等待玩家按下对应操作 */
+  /** 墙头教学当前目标方向键 */
+  wallKey: 'left' | 'right' | 'up' | 'down' | null;
+  /** 是否处于慢动作等待玩家按下对应操作 */
   slowMo: boolean;
+  /** 是否已到线定格等待玩家按下对应操作 */
+  waitingForInput: boolean;
   /** 顶部简洁行动口令 */
   message: string;
   /** 当前被要求操作的高亮控件/按键目标 */

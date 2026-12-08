@@ -72,9 +72,11 @@ export class GuideOverlay {
     active: false,
     step: 'none',
     stepIndex: 0,
-    totalSteps: 4,
+    totalSteps: 3,
     steerDir: null,
+    wallKey: null,
     slowMo: false,
+    waitingForInput: false,
     message: '',
     highlightTarget: null,
   };
@@ -158,8 +160,9 @@ export class GuideOverlay {
 
     this.root.classList.remove('hidden');
     this.banner.classList.toggle('is-slowmo', state.slowMo);
+    this.banner.classList.toggle('is-waiting-pause', state.waitingForInput);
 
-    // 4 步进度指示按设计稿使用 done / now / later 矢量符号
+    // 3 步进度指示按设计稿使用 done / now / later 矢量符号
     const clampedStep = Math.max(1, Math.min(state.totalSteps, state.stepIndex || 1));
     if (clampedStep !== this.lastDotStep) {
       this.lastDotStep = clampedStep;
@@ -171,7 +174,7 @@ export class GuideOverlay {
       this.dotsHost.innerHTML = dotsHtml;
     }
 
-    const stepKey = `${state.step}|${state.steerDir ?? ''}|${state.highlightTarget ?? ''}`;
+    const stepKey = `${state.step}|${state.steerDir ?? ''}|${state.wallKey ?? ''}|${state.waitingForInput ? '1' : '0'}|${state.highlightTarget ?? ''}`;
     if (stepKey !== this.lastStepKey) {
       this.lastStepKey = stepKey;
       this.bannerText.innerHTML = this.renderIconCue(state);
@@ -217,8 +220,36 @@ export class GuideOverlay {
     }
   }
 
-  /** 1:1 复刻「04~07 四步引导」最新视觉设计稿（纯立体图标 + 矢量胶囊，零冗长文字） */
+  /** 1:1 复刻「04~07 引导」视觉设计稿；墙头教学时展示大号色块箭头与明确停顿行动提示，绝不被左手遮挡 */
   private renderIconCue(state: GuidePromptState): string {
+    if (state.step === 'wall_beat' && state.wallKey) {
+      const k = state.wallKey;
+      const mobile = this.platform === 'mobile';
+      const glyph = k === 'left' ? '←' : k === 'right' ? '→' : k === 'up' ? '↑' : '↓';
+      const badgeLabel = mobile
+        ? glyph
+        : k === 'left'
+          ? '← / A'
+          : k === 'right'
+            ? '→ / D'
+            : k === 'up'
+              ? '↑ / W'
+              : '↓ / S';
+      const badgeCls = `gc-wall-badge is-${k}${state.waitingForInput ? ' is-waiting' : ''}`;
+      const actionText = state.waitingForInput
+        ? k === 'up'
+          ? L(`⏸ 已暂停 · 按 ${glyph} 跳过横栏`, `⏸ Paused · Tap ${glyph} to jump`)
+          : k === 'down'
+            ? L(`⏸ 已暂停 · 按 ${glyph} 下墙送鱼过关`, `⏸ Paused · Tap ${glyph} to bank & win`)
+            : k === 'left'
+              ? L(`⏸ 已暂停 · 按 ${glyph} 左移`, `⏸ Paused · Tap ${glyph}`)
+              : L(`⏸ 已暂停 · 按 ${glyph} 右移`, `⏸ Paused · Tap ${glyph}`)
+        : L(`慢动作 · 准备按 ${glyph}`, `Slow-mo · Get ready for ${glyph}`);
+      const subHint = state.waitingForInput && mobile
+        ? `<small class="gc-wall-sub">${L('点击发光箭头或左下角方向键均可', 'Tap the glowing arrow or D-pad')}</small>`
+        : '';
+      return `<div class="gc-wall-cue"><span class="${badgeCls}">${badgeLabel}</span><span class="gc-wall-text"><strong>${actionText}</strong>${subHint}</span></div>`;
+    }
     if (state.step === 'chain_choice') {
       const wall = this.platform === 'mobile' ? '↑' : 'Space';
       const next = state.steerDir === 'left' ? '←' : '→';
@@ -244,8 +275,11 @@ export class GuideOverlay {
       return;
     }
 
-    const cx = rect.x + rect.width * 0.5;
-    const cy = rect.y + rect.height * 0.5;
+    const isWallBtn =
+      target === 'wallLeft' || target === 'wallRight' || target === 'wallUp' || target === 'dropWall';
+    // 墙头四向键把指尖锚在按钮右下边缘，既明确指向当前按键又不遮住按钮正中的箭头文字
+    const cx = rect.x + rect.width * (isWallBtn ? 0.72 : 0.5);
+    const cy = rect.y + rect.height * (isWallBtn ? 0.76 : 0.5);
     this.mobilePointer.style.left = `${cx}px`;
     this.mobilePointer.style.top = `${cy}px`;
     this.mobilePointer.classList.remove('hidden', 'mode-tap', 'mode-swipe-left', 'mode-swipe-right');
@@ -263,7 +297,7 @@ export class GuideOverlay {
 
   private renderPcKeyDeck(state: GuidePromptState): void {
     const step = state.step;
-    if (step === 'chain_choice') { this.pcDeck.classList.add('hidden'); return; }
+    if (step === 'chain_choice' || step === 'wall_beat') { this.pcDeck.classList.add('hidden'); return; }
     this.pcDeck.classList.remove('hidden');
 
     const leftSub = this.pcKeyA.querySelector<HTMLSpanElement>('[data-role="key-left-sub"]')!;
