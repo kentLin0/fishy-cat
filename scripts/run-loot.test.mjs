@@ -26,29 +26,35 @@ test('不限次数、顺序不丢，重新开局清掉整批物品', () => {
   assert.deepEqual([bag.count, bag.fishValue, bag.breadCount, bag.top], [0, 0, 0, null]);
 });
 
-test('整趟存入普通鱼和金鱼，保留面包；追回物品与重开不会重复计鱼', () => {
+test('整趟存入普通鱼和金鱼同时清空面包；追回物品与重开不会重复计鱼', () => {
   const bag = new RunLoot();
   for (const item of ['bread', 'fish', 'bread', 'gold']) bag.push(item);
   assert.equal(bag.bankFish(), 3);
-  assert.deepEqual([bag.bankedFish, bag.fishValue, bag.breadCount, bag.count, bag.top], [3, 0, 2, 2, 'bread']);
+  assert.deepEqual([bag.bankedFish, bag.fishValue, bag.breadCount, bag.count, bag.top], [3, 0, 0, 0, null]);
   assert.equal(bag.bankFish(), 0);
+  bag.push('bread');
   assert.equal(bag.pop(), 'bread');
   bag.push('gold');
   assert.equal(bag.pop(), 'gold');
   bag.push('fish');
   assert.equal(bag.bankFish(), 1);
-  assert.equal(bag.pop(), 'bread');
   assert.equal(bag.pop(), null);
   assert.deepEqual([bag.bankedFish, bag.fishValue, bag.count], [4, 0, 0]);
   bag.reset();
   assert.deepEqual([bag.bankedFish, bag.fishValue, bag.breadCount, bag.top], [0, 0, 0, null]);
 });
 
-test('十关送鱼目标、统一 60 秒；首关两摊可连偷，无限模式不限时', () => {
-  assert.deepEqual(ALL_LEVELS.map(l => l.targetFish), [1, 2, 3, 3, 4, 4, 5, 5, 6, 7]);
-  for (const level of ALL_LEVELS) {
+test('前九关送鱼目标与 60 秒限时；第 10 关为不限时无阿姨 Boss 战，无限模式不限时', () => {
+  assert.deepEqual(ALL_LEVELS.slice(0, 9).map(l => l.targetFish), [1, 2, 3, 3, 4, 4, 5, 5, 6]);
+  for (const level of ALL_LEVELS.slice(0, 9)) {
     assert.equal(level.timeLimitSec, 60, `第 ${level.level} 关限时应为 60 秒`);
   }
+  const lv10 = ALL_LEVELS[9];
+  assert.equal(lv10.targetFish, 0);
+  assert.equal(lv10.timeLimitSec, 0);
+  assert.equal(lv10.isBossLevel, true);
+  assert.equal(lv10.bossMaxHp, 20);
+  assert.equal(lv10.patrolCount, 0);
   assert.deepEqual(ALL_LEVELS[0].stallPattern.slice(0, 2), ['fish', 'fish']);
   assert.equal(ENDLESS_LEVEL_CONFIG.timeLimitSec, 0);
 });
@@ -69,9 +75,9 @@ test('鱼、金鱼和面包均占 1 个嘴里食物槽位；被抢回、掉落�
   assert.equal(bag.dropTopItem(), 'gold');
   assert.equal(bag.count, 1);
   assert.equal(bag.fishValue, 1);
-  // 存鱼后清空鱼槽位，面包保留在槽位内
+  // 存鱼后清空鱼槽位与面包槽位，释放全部嘴部容量
   bag.push('bread');
   assert.equal(bag.bankFish(), 1);
-  assert.equal(bag.count, 1);
-  assert.equal(bag.top, 'bread');
+  assert.equal(bag.count, 0);
+  assert.equal(bag.top, null);
 });

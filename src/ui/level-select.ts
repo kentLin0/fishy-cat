@@ -4,7 +4,8 @@ import { ALL_LEVELS, TOTAL_LEVELS, type LevelConfig } from '../levels';
 import type { PlayerProgressState } from '../progression';
 import { HOME_UI_ART, LEVEL_CARD_ART, LEVEL_CARD_THEMES, MODE_CARD_ART } from './home-art';
 import { waitImageDecoded } from './asset-preloader';
-import { hudIconHtml } from './hud-art';
+import { hudIconHtml, uiGlyphSvg } from './hud-art';
+import { celebrationStarSvg } from './stall-modal';
 
 export interface HomeLevelCarouselHandlers {
   /** 用户触发开始某已解锁关卡（直接点击居中卡片，或外部调用 startSelected） */
@@ -29,9 +30,8 @@ interface CardSlotRefs {
   lockImg: HTMLImageElement;
   lockHint: HTMLSpanElement;
   nameEl: HTMLHeadingElement;
-  fishChip: HTMLSpanElement;
-  timeChip: HTMLSpanElement;
-  bestChip: HTMLSpanElement;
+  starsRow: HTMLDivElement;
+  metaChip: HTMLSpanElement;
 }
 
 /**
@@ -102,7 +102,7 @@ export class HomeLevelCarousel {
       <div class="lv3d-footer">
         <div class="lv-dots-bar" data-role="level-dots" role="tablist" aria-label="快速跳转关卡"></div>
         <button type="button" class="stall-mini-btn lv-ending-dock-btn hidden" data-qa="level-10-watch-ending">
-          🎬 回看温情结局视频
+          ${uiGlyphSvg('video', 'ending-replay-svg')}<span>回看温情结局视频</span>
         </button>
       </div>
     `;
@@ -141,7 +141,7 @@ export class HomeLevelCarousel {
       dot.dataset.qa = `level-dot-${cfg.level}`;
       dot.setAttribute('role', 'tab');
       dot.setAttribute('aria-label', `第 ${cfg.level} 关 · ${cfg.name}`);
-      dot.innerHTML = `<span class="lv-dot-num">${cfg.level}</span>`;
+      dot.innerHTML = `<span class="lv-dot-pip" aria-hidden="true"></span>`;
       dot.addEventListener('click', () => {
         dot.blur();
         this.setActiveIndex(cfg.level - 1);
@@ -192,9 +192,12 @@ export class HomeLevelCarousel {
         <div class="lv3d-caption" data-role="lv-caption">
           <h3 class="lv3d-name" data-role="lv-name" data-text="${cfg.name}">${cfg.name}</h3>
           <div class="lv3d-meta-row" data-role="lv-meta-row">
-            <span class="lv3d-chip" data-role="lv-fish-chip">${hudIconHtml('fish', 'chip-ico')} 送回 ${cfg.targetFish} 条</span>
-            <span class="lv3d-chip" data-role="lv-time-chip">${cfg.timeLimitSec > 0 ? `${hudIconHtml('clock', 'chip-ico')} ${cfg.timeLimitSec}s` : `${hudIconHtml('paw', 'chip-ico')} 教学`}</span>
-            <span class="lv3d-chip is-best hidden" data-role="lv-best-chip"></span>
+            <div class="lv3d-stars-row hidden" data-role="lv-stars-row" aria-hidden="true">
+              <span class="lv3d-star" data-star="1">${celebrationStarSvg('lv3d-star-svg')}</span>
+              <span class="lv3d-star" data-star="2">${celebrationStarSvg('lv3d-star-svg')}</span>
+              <span class="lv3d-star" data-star="3">${celebrationStarSvg('lv3d-star-svg')}</span>
+            </div>
+            <span class="lv3d-chip" data-role="lv-meta-chip">${cfg.isBossLevel ? `${hudIconHtml('anger', 'chip-ico')} 击倒总管 ${cfg.bossMaxHp ?? 20}次` : `${hudIconHtml('fish', 'chip-ico')} 送回 ${cfg.targetFish} 条`}</span>
           </div>
         </div>
       </div>
@@ -207,9 +210,8 @@ export class HomeLevelCarousel {
     const lockImg = slot.querySelector<HTMLImageElement>('[data-role="lv-lock-img"]')!;
     const lockHint = slot.querySelector<HTMLSpanElement>('[data-role="lv-lock-hint"]')!;
     const nameEl = slot.querySelector<HTMLHeadingElement>('[data-role="lv-name"]')!;
-    const fishChip = slot.querySelector<HTMLSpanElement>('[data-role="lv-fish-chip"]')!;
-    const timeChip = slot.querySelector<HTMLSpanElement>('[data-role="lv-time-chip"]')!;
-    const bestChip = slot.querySelector<HTMLSpanElement>('[data-role="lv-best-chip"]')!;
+    const starsRow = slot.querySelector<HTMLDivElement>('[data-role="lv-stars-row"]')!;
+    const metaChip = slot.querySelector<HTMLSpanElement>('[data-role="lv-meta-chip"]')!;
 
     // 裸眼 3D 鼠标悬停微倾视差（仅桌面端居中激活卡片启用，幅度克制舒适）
     card.addEventListener('pointermove', (event) => {
@@ -250,9 +252,8 @@ export class HomeLevelCarousel {
       lockImg,
       lockHint,
       nameEl,
-      fishChip,
-      timeChip,
-      bestChip,
+      starsRow,
+      metaChip,
     };
   }
 
@@ -352,7 +353,7 @@ export class HomeLevelCarousel {
     this.handlers.onSelectAndPlay(level);
   }
 
-  private stepBy(delta: number): void {
+  stepBy(delta: number): void {
     this.setActiveIndex((this.pendingIndex ?? this.activeIndex) + delta);
   }
 
@@ -617,7 +618,7 @@ export class HomeLevelCarousel {
     this.nextBtn.setAttribute('aria-label', L('下一关', 'Next stage'));
     this.viewportEl.setAttribute('aria-label', L('十关裸眼 3D 卡片直选', '10-stage 3D level cards'));
     this.dotsEl.setAttribute('aria-label', L('快速跳转关卡', 'Jump to stage'));
-    this.endingDockBtn.textContent = L('🎬 回看温情结局视频', '🎬 Watch Heartwarming Ending');
+    this.endingDockBtn.innerHTML = `${uiGlyphSvg('video', 'ending-replay-svg')}<span>${L('回看温情结局视频', 'Watch Heartwarming Ending')}</span>`;
     this.renderState();
     this.notifyActiveLevel();
   }
@@ -625,6 +626,7 @@ export class HomeLevelCarousel {
   private renderState(): void {
     const highest = this.progress?.highestLevelCleared ?? 0;
     const bestTimes = this.progress?.levelBestTimesMs ?? {};
+    const bestStars = this.progress?.levelBestStars ?? {};
     const maxUnlocked = Math.min(TOTAL_LEVELS, highest + 1);
 
     for (const cfg of ALL_LEVELS) {
@@ -645,19 +647,28 @@ export class HomeLevelCarousel {
       refs.nameEl.textContent = lvCopy.name;
       refs.nameEl.setAttribute('data-text', lvCopy.name);
 
-      refs.fishChip.innerHTML = `${hudIconHtml('fish', 'chip-ico')} ${L(`送回 ${cfg.targetFish} 条`, `Bank ${cfg.targetFish}`)}`;
-      refs.timeChip.innerHTML =
-        cfg.timeLimitSec > 0
-          ? `${hudIconHtml('clock', 'chip-ico')} ${L(`${cfg.timeLimitSec}秒`, `${cfg.timeLimitSec}s`)}`
-          : `${hudIconHtml('paw', 'chip-ico')} ${L('教学', 'Guide')}`;
-
       const bestMs = bestTimes[cfg.level] ?? 0;
-      if (cleared && bestMs > 0) {
-        refs.bestChip.innerHTML = `${hudIconHtml('bolt', 'chip-ico')} ${formatDurationMs(bestMs)}`;
-        refs.bestChip.classList.remove('hidden');
+      const earnedStars = cleared ? Math.max(1, Math.min(3, bestStars[cfg.level] ?? 1)) : 0;
+      refs.starsRow.classList.toggle('hidden', !cleared);
+      if (cleared) {
+        refs.starsRow.querySelectorAll<HTMLElement>('.lv3d-star').forEach((starEl) => {
+          const idx = Number(starEl.dataset.star || '0');
+          starEl.classList.toggle('is-lit', idx > 0 && idx <= earnedStars);
+        });
+        if (bestMs > 0) {
+          refs.metaChip.className = 'lv3d-chip is-best';
+          refs.metaChip.innerHTML = `${hudIconHtml('clock', 'chip-ico')} ${formatDurationMs(bestMs)}`;
+          refs.metaChip.classList.remove('hidden');
+        } else {
+          refs.metaChip.innerHTML = '';
+          refs.metaChip.classList.add('hidden');
+        }
       } else {
-        refs.bestChip.innerHTML = '';
-        refs.bestChip.classList.add('hidden');
+        refs.metaChip.className = 'lv3d-chip';
+        refs.metaChip.classList.remove('hidden');
+        refs.metaChip.innerHTML = cfg.isBossLevel
+          ? `${hudIconHtml('anger', 'chip-ico')} ${L(`击倒总管 ${cfg.bossMaxHp ?? 20}次`, `Hit Boss ×${cfg.bossMaxHp ?? 20}`)}`
+          : `${hudIconHtml('fish', 'chip-ico')} ${L(`送回 ${cfg.targetFish} 条`, `Bank ${cfg.targetFish}`)}`;
       }
 
       const prev = Math.max(1, cfg.level - 1);

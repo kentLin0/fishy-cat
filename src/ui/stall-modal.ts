@@ -3,20 +3,22 @@
  * - 翻车 / 过关（第 1~9 关）结算使用 7 张高精透明分片 PNG 1:1 拼装还原原画质感；
  * - 第 10 关终章结局视频结算复用同套绿色双鱼木牌主按钮、圆形木框音量钮与暖金波浪雨棚。
  */
-import stallFrameUrl from '../assets/ui/stall/stall-frame.png?url';
+import stallFrameUrl from '../assets/ui/stall/stall-frame.webp?url';
 import pauseFrameUrl from '../assets/ui/stall/pause-frame.webp';
-import crateGameoverUrl from '../assets/ui/stall/crate-gameover.png?url';
-import crateClearUrl from '../assets/ui/stall/crate-clear.png?url';
-import btnGreenWoodUrl from '../assets/ui/stall/btn-green-wood.png?url';
-import btnSoundWoodUrl from '../assets/ui/stall/btn-sound-wood.png?url';
-import titleGameoverUrl from '../assets/ui/stall/title-gameover.png?url';
-import titleClearUrl from '../assets/ui/stall/title-clear.png?url';
+import crateGameoverUrl from '../assets/ui/stall/crate-gameover.webp?url';
+import crateClearUrl from '../assets/ui/stall/crate-clear.webp?url';
+import btnGreenWoodUrl from '../assets/ui/stall/btn-green-wood.webp?url';
+import btnSoundWoodUrl from '../assets/ui/stall/btn-sound-wood.webp?url';
+import titleGameoverUrl from '../assets/ui/stall/title-gameover.webp?url';
+import titleClearUrl from '../assets/ui/stall/title-clear.webp?url';
 import iconShopHouseUrl from '../assets/ui/stall/icon-shop-house.webp';
 import iconReplayUrl from '../assets/ui/stall/icon-replay.webp';
 import iconLevelsUrl from '../assets/ui/stall/icon-levels.webp';
 import iconRankUrl from '../assets/ui/stall/icon-rank.webp';
 import iconHomeUrl from '../assets/ui/stall/icon-home.webp';
 import iconVideoUrl from '../assets/ui/stall/icon-video.webp';
+import iconAchievementsUrl from '../assets/ui/home/btn-ach-wood.webp';
+import iconSettingsWoodUrl from '../assets/ui/home/btn-settings-wood.webp';
 import { L } from '../i18n';
 
 export type StallModalTheme = 'gameover' | 'clear' | 'finale';
@@ -36,6 +38,8 @@ export const STALL_ART = {
   iconRank: iconRankUrl,
   iconHome: iconHomeUrl,
   iconVideo: iconVideoUrl,
+  iconAchievements: iconAchievementsUrl,
+  iconSettings: iconSettingsWoodUrl,
 } as const;
 
 /** 副标题左右鼠尾草绿双叶草芽装饰（贴合原图手感） */
@@ -99,7 +103,7 @@ export function clayTitleEnSvg(
 export function woodSoundImageButtonHtml(qa: string): string {
   return `
     <button type="button" class="sound-btn stall-img-sound-btn" data-qa="${qa}" aria-pressed="false" aria-label="${L('关闭音乐与音效', 'Mute audio')}" title="${L('音乐与音效（M）', 'Audio (M)')}">
-      <img class="stall-btn-img" src="${btnSoundWoodUrl}" alt="" draggable="false" />
+      <img class="stall-btn-img" data-src="${btnSoundWoodUrl}" alt="" draggable="false" />
       <svg class="stall-sound-mute-slash" viewBox="0 0 100 100" aria-hidden="true">
         <line x1="25" y1="25" x2="75" y2="75" stroke="#fff7e2" stroke-width="14" stroke-linecap="round"/>
         <line x1="25" y1="25" x2="75" y2="75" stroke="#c84b3a" stroke-width="8.5" stroke-linecap="round"/>
@@ -111,29 +115,32 @@ export function woodSoundImageButtonHtml(qa: string): string {
 export function woodGreenImageButtonHtml(qa: string, labelRole: string, initialText: string): string {
   return `
     <button type="button" class="primary-btn stall-img-primary-btn" data-qa="${qa}">
-      <img class="stall-btn-img" src="${btnGreenWoodUrl}" alt="" draggable="false" />
+      <img class="stall-btn-img" data-src="${btnGreenWoodUrl}" alt="" draggable="false" />
       <span class="stall-img-btn-label" data-role="${labelRole}">${initialText}</span>
     </button>`;
 }
 
-export type StallCircleIconKind = 'replay' | 'levels' | 'rank' | 'home' | 'video' | 'back' | 'endless' | 'shop';
+export type StallCircleIconKind = 'replay' | 'levels' | 'rank' | 'home' | 'video' | 'back' | 'endless' | 'shop' | 'achievements' | 'settings';
 
 /** 3D 软黏土手绘纯图标切片（结算底座统一使用透明 WebP，零扁平矢量混杂） */
 export function stallCircleIconSvg(kind: StallCircleIconKind): string {
+  if (kind === 'achievements') {
+    return `<img class="stall-circle-icon-img" data-src="${iconAchievementsUrl}" alt="" draggable="false" />`;
+  }
   if (kind === 'replay') {
-    return `<img class="stall-circle-icon-img" src="${iconReplayUrl}" alt="" draggable="false" />`;
+    return `<img class="stall-circle-icon-img" data-src="${iconReplayUrl}" alt="" draggable="false" />`;
   }
   if (kind === 'levels') {
-    return `<img class="stall-circle-icon-img" src="${iconLevelsUrl}" alt="" draggable="false" />`;
+    return `<img class="stall-circle-icon-img" data-src="${iconLevelsUrl}" alt="" draggable="false" />`;
   }
   if (kind === 'rank') {
-    return `<img class="stall-circle-icon-img" src="${iconRankUrl}" alt="" draggable="false" />`;
+    return `<img class="stall-circle-icon-img" data-src="${iconRankUrl}" alt="" draggable="false" />`;
   }
   if (kind === 'home') {
-    return `<img class="stall-circle-icon-img" src="${iconHomeUrl}" alt="" draggable="false" />`;
+    return `<img class="stall-circle-icon-img" data-src="${iconHomeUrl}" alt="" draggable="false" />`;
   }
   if (kind === 'video') {
-    return `<img class="stall-circle-icon-img" src="${iconVideoUrl}" alt="" draggable="false" />`;
+    return `<img class="stall-circle-icon-img" data-src="${iconVideoUrl}" alt="" draggable="false" />`;
   }
   if (kind === 'back') {
     return `
@@ -150,7 +157,10 @@ export function stallCircleIconSvg(kind: StallCircleIconKind): string {
       </svg>`;
   }
   if (kind === 'shop') {
-    return `<img class="stall-circle-icon-img" src="${iconShopHouseUrl}" alt="" draggable="false" />`;
+    return `<img class="stall-circle-icon-img" data-src="${iconShopHouseUrl}" alt="" draggable="false" />`;
+  }
+  if (kind === 'settings') {
+    return `<img class="stall-circle-icon-img" data-src="${iconSettingsWoodUrl}" alt="" draggable="false" />`;
   }
   return `
     <svg class="stall-circle-svg" viewBox="0 0 64 64" aria-hidden="true">
@@ -172,6 +182,20 @@ export function stallIconCircleButtonHtml(
   const cls = `stall-icon-circle-btn kind-${kind}${extraClass ? ` ${extraClass}` : ''}${disabledHidden ? ' hidden' : ''}`;
   const extraAttrs = disabledHidden ? ' aria-hidden="true" disabled' : '';
   return `<button type="button" class="${cls}" data-qa="${qa}" aria-label="${ariaLabel}" title="${ariaLabel}"${extraAttrs}>${stallCircleIconSvg(kind)}</button>`;
+}
+
+/** 3D 软黏土立体五角星 SVG（供过关表演舞台与选关卡片星级条共用） */
+export function celebrationStarSvg(extraClass = ''): string {
+  const cls = extraClass ? `celebration-star-svg ${extraClass}` : 'celebration-star-svg';
+  return `
+    <svg class="${cls}" viewBox="0 0 64 64" aria-hidden="true">
+      <path class="star-outline-back" d="M32 7 L39.5 22.4 L56.5 24.8 L44.2 36.7 L47.1 53.6 L32 45.6 L16.9 53.6 L19.8 36.7 L7.5 24.8 L24.5 22.4 Z"
+            fill="#8c4d14" stroke="#7d4310" stroke-width="6" stroke-linejoin="round" transform="translate(0 3)"/>
+      <path class="star-body" d="M32 7 L39.5 22.4 L56.5 24.8 L44.2 36.7 L47.1 53.6 L32 45.6 L16.9 53.6 L19.8 36.7 L7.5 24.8 L24.5 22.4 Z"
+            fill="#ffd046" stroke="#fff7d6" stroke-width="3.2" stroke-linejoin="round"/>
+      <path class="star-shine" d="M32 12.5 L36.6 22.4 L28 28.5 L21 24.4 L27.5 23.3 Z" fill="#fff9dc" opacity="0.78"/>
+    </svg>
+  `;
 }
 
 /** 第 10 关终章暖金波浪遮阳棚（给 16:9 温情结局视频木框使用） */

@@ -49,9 +49,9 @@
       "mobile": {
         "type": "button",
         "label": "↓",
-        "x": 540,
-        "y": -140,
-        "radius": 84,
+        "x": 350,
+        "y": -130,
+        "radius": 80,
         "hidden": true
       }
     },
@@ -63,9 +63,9 @@
       "mobile": {
         "type": "button",
         "label": "←",
-        "x": 304,
-        "y": -140,
-        "radius": 84,
+        "x": 180,
+        "y": -300,
+        "radius": 80,
         "hidden": true
       }
     },
@@ -77,9 +77,9 @@
       "mobile": {
         "type": "button",
         "label": "→",
-        "x": 776,
-        "y": -140,
-        "radius": 84,
+        "x": 520,
+        "y": -300,
+        "radius": 80,
         "hidden": true
       }
     },
@@ -88,9 +88,9 @@
       "mobile": {
         "type": "button",
         "label": "↑",
-        "x": 540,
-        "y": -358,
-        "radius": 84,
+        "x": 350,
+        "y": -470,
+        "radius": 80,
         "hidden": true
       }
     }

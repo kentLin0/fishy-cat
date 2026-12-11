@@ -10,17 +10,31 @@ import { createSafeAreaManager } from './display/safe-area';
 import { RenderQuality, ShadowRefreshClock } from './display/render-quality';
 import { getInputPlatform } from './input/input-platform';
 import { createInputLayer } from './input/input-layer';
-import { DEFAULT_CAT_ID, isCatId } from './cats';
+import { DEFAULT_CAT_ID, isCatId, type CatId } from './cats';
 import type { AchievementId } from './achievements';
 import { PlayerProgression } from './progression';
 import { GameLeaderboardService } from './leaderboard-service';
-import { CatGoingOutGame } from './game';
-import { preloadPrimaryMusicBytes } from './audio';
+import { CatGoingOutGame, type TitleCatIdleStyle } from './game';
+import { GameAudio, preloadPrimaryMusicBytes } from './audio';
+import { createWarmSkyEnvironment, createWarmSkyEnvironmentAsync } from './env-lighting';
+import { createProceduralTextures, type ProceduralTextureSet } from './textures';
 import { ensureCatGlbReady, isCatGlbReady, preloadCatGlb } from './yuzi-glb';
-import { preloadCoreVendorGlbs, preloadRemainingVendorGlbs } from './vendor-glb';
+import {
+  ensureVendorGlbsReady,
+  getRequiredVendorIdsForRun,
+  isVendorGlbReady,
+  preloadCoreVendorGlbs,
+  preloadRemainingVendorGlbs,
+} from './vendor-glb';
 import { CAT_SHOP_ENABLED, GameUiController } from './ui';
 import { preloadCatShopAssets } from './ui/cat-shop';
-import { preloadGameVisualAssets, preloadSecondaryUiAssets } from './ui/asset-preloader';
+import {
+  preloadGameVisualAssets,
+  preloadIdleUiAssets,
+  preloadSecondaryUiAssets,
+  setBackgroundPreloadPaused,
+  waitIfBackgroundPreloadPaused,
+} from './ui/asset-preloader';
 import { failLoadingScreen, finishLoadingScreen, getLoadingState, setLoadingStage } from './loading';
 import patrolPush from './assets/video/patrol-push.mp4?url';
 import patrolDrop from './assets/video/patrol-drop.mp4?url';
@@ -48,6 +62,20 @@ declare global {
       triggerMeow?(): void;
       triggerLevelClear?(level?: number): void;
       stepFrame?(dtSec?: number): void;
+      setTitleIdlePreview?(opts: {
+        catId?: CatId;
+        style?: TitleCatIdleStyle;
+        freezeCamera?: boolean;
+        pauseLoop?: boolean;
+        hideUi?: boolean;
+      }): Promise<boolean>;
+      inspectCatPose?(catId: CatId, angle: 'front' | 'side' | 'back' | 'wall'): Promise<boolean>;
+      startStageLevel?(level: number): void;
+      startEndless?(): void;
+      advanceEndlessTime?(elapsedSec: number): void;
+      forceBossSpawn?(): void;
+      hitBoss?(hits?: number): void;
+      forceNetCast?(): boolean;
     };
   }
 }
@@ -115,18 +143,30 @@ renderer.shadowMap.enabled = true;
 // three r185 起 PCFSoftShadowMap 已弃用并自动回退为 PCFShadowMap，显式使用以消除控制台警告（画面一致）
 renderer.shadowMap.type = THREE.PCFShadowMap;
 const maxAnisotropy = renderer.capabilities.getMaxAnisotropy();
+const allowDevHooks = import.meta.env.DEV;
 const searchParams = new URLSearchParams(window.location.search);
-const coverShotParam = searchParams.get('coverShot');
+const coverShotParam = allowDevHooks ? searchParams.get('coverShot') : null;
 const coverMode: 'wide' | 'square' | 'auntie' | 'auntieTop' =
   coverShotParam === 'square' || coverShotParam === 'auntie' || coverShotParam === 'auntieTop'
     ? coverShotParam
     : 'wide';
-const catPreviewParam = searchParams.get('catPreview');
-const catAngleParam = searchParams.get('angle');
-const headlessShotMode = Boolean(coverShotParam || (catPreviewParam && isCatId(catPreviewParam)));
-type GlbBootCatId = 'yuzi' | 'lizi' | 'fantuan' | 'yuyuan';
+const catPreviewParam = allowDevHooks ? searchParams.get('catPreview') : null;
+const catAngleParam = allowDevHooks ? searchParams.get('angle') : null;
+const headlessShotMode = allowDevHooks && Boolean(coverShotParam || (catPreviewParam && isCatId(catPreviewParam)));
+function isLocalStorageAvailable(): boolean {
+  try {
+    const key = '__fishy_cat_ls_test__';
+    window.localStorage.setItem(key, '1');
+    window.localStorage.removeItem(key);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+type GlbBootCatId = CatId;
 const resolveGlbCatId = (id: string | null | undefined): GlbBootCatId =>
-  id === 'lizi' || id === 'fantuan' || id === 'yuyuan' ? id : 'yuzi';
+  isCatId(id) ? id : DEFAULT_CAT_ID;
 const bootCatId: GlbBootCatId =
   catPreviewParam && isCatId(catPreviewParam)
     ? resolveGlbCatId(catPreviewParam)
@@ -137,7 +177,7 @@ const bootCatGlbPromise = preloadCatGlb(bootCatId, maxAnisotropy);
 const coreVendorGlbPromise = preloadCoreVendorGlbs(maxAnisotropy);
 // 主旋律背景音乐同步率先发起预下载（带软超时与自动重试，避免与后台重资源抢带宽导致偶发静音）
 const bootMusicPromise = preloadPrimaryMusicBytes();
-setLoadingStage(44, 'webgl-ready', L('正在摆好鱼摊和水果摊…', 'Setting up fish & fruit stalls…'));
+setLoadingStage(38, 'webgl-ready', L('正在铺开暖阳晴空…', 'Preparing sunny sky…'));
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(46, 16 / 9, 0.25, 220);
@@ -157,45 +197,54 @@ let isContextLost = false;
 let rafId = 0;
 let lastTs = performance.now();
 
+let isDisposed = false;
+let warmSkyEnvTexture: THREE.Texture | null = null;
+let bootTextures: ProceduralTextureSet | null = null;
 let game: CatGoingOutGame | null = null;
 let uiController: GameUiController | null = null;
+let bootPreloadTimer = 0;
+let readyFallbackTimer = 0;
+let idleUiPreloadTimer = 0;
+let assetWaitTimer = 0;
+let unsubProgress: (() => void) | null = null;
+let unsubPlatformReport: (() => void) | null = null;
+let unsubPlayerChange: (() => void) | undefined;
+let unsubHostMute: (() => void) | undefined;
+let unsubHostPause: (() => void) | undefined;
+let unsubLocale: (() => void) | null = null;
+let assetPreload: { ready: Promise<void>; dispose: () => void } | null = null;
 let busyPlaying = false;
 let vendorUpgradePending = false;
 let lastVendorUpgrade = -Infinity;
 let backgroundVendorsPending = false;
 let heavyPreloadTimer = 0;
 let finaleWarmRequested = false;
+let sceneShaderWarmInFlight = false;
 
-// 关卡前规则演示视频：首屏揭幕后后台预加载为 Blob URL，确保切关弹窗秒播；若尚未缓存完则在视频框内展示清晰 Loading。
-const PATROL_VIDEO_URLS = [wallElectric, patrolPush, patrolDrop, patrolStun, patrolEnd] as const;
-const patrolVideoBlobUrls = new Map<string, string>();
-const patrolVideoLoads = new Map<string, Promise<string>>();
+const yieldForLoadingPaint = (): Promise<void> =>
+  headlessShotMode
+    ? Promise.resolve()
+    : new Promise((resolve) => {
+        window.requestAnimationFrame(() => {
+          window.setTimeout(resolve, 0);
+        });
+      });
 
-function ensurePatrolVideoUrl(rawUrl: string): Promise<string> {
-  const cached = patrolVideoBlobUrls.get(rawUrl);
-  if (cached) return Promise.resolve(cached);
-  const inflight = patrolVideoLoads.get(rawUrl);
-  if (inflight) return inflight;
-  const req = fetch(rawUrl)
-    .then((res) => (res.ok ? res.blob() : null))
-    .then((blob) => {
-      if (!blob || isDisposed) return rawUrl;
-      const typedBlob = blob.type && blob.type.startsWith('video/') ? blob : new Blob([blob], { type: 'video/mp4' });
-      const objUrl = URL.createObjectURL(typedBlob);
-      patrolVideoBlobUrls.set(rawUrl, objUrl);
-      return objUrl;
-    })
-    .catch(() => rawUrl);
-  patrolVideoLoads.set(rawUrl, req);
-  return req;
-}
-
-function preloadAllPatrolVideos(): void {
-  for (const url of PATROL_VIDEO_URLS) {
+const scheduleIdleSecondaryPreloads = (): void => {
+  if (isDisposed || headlessShotMode) return;
+  const catShopRoot = uiStage.root.querySelector<HTMLElement>('.shop-stage') ?? undefined;
+  void preloadSecondaryUiAssets(uiStage.root);
+  if (idleUiPreloadTimer) return;
+  idleUiPreloadTimer = window.setTimeout(() => {
+    idleUiPreloadTimer = 0;
     if (isDisposed) return;
-    void ensurePatrolVideoUrl(url);
-  }
-}
+    void preloadIdleUiAssets().then(() => {
+      if (!isDisposed) void preloadCatShopAssets(catShopRoot);
+    });
+  }, 4500);
+};
+
+// 关卡前规则演示视频全部采用 faststart MP4 原生流式播放，按需加载并在关闭后释放解码器。
 
 // 新规则先播放预录二维演示：进关前仅首次自动弹出，看过/关闭后记忆；局内点击右上角问号可随时暂停回看。
 const SEEN_RULE_DEMOS_STORAGE_KEY = 'fishy_hajimi_seen_rule_demos_v1';
@@ -245,7 +294,7 @@ function getRuleDemoSpec(level: number, matchStageRange = false): RuleDemoSpec |
       text: L('无限模式：碰到挑担阿姨，本局立即结束。', 'Endless: a collision ends the run.'),
     };
   }
-  if (level === 1) {
+  if (matchStageRange && level === 1) {
     return {
       key: 'lv1',
       video: wallElectric,
@@ -277,19 +326,27 @@ function getRuleDemoSpec(level: number, matchStageRange = false): RuleDemoSpec |
       text: L('第 7—9 关：碰到会掉落最后一件货，还会眩晕。', 'Stages 7–9: a collision drops your last item and stuns you.'),
     };
   }
-  if (matchStageRange ? level >= 10 : level === 10) {
-    return {
-      key: 'lv10',
-      video: patrolEnd,
-      title: L('最后一关要小心', 'The final stage'),
-      text: L('第 10 关：碰到挑担阿姨，本局立即结束。', 'Stage 10: a collision ends the run.'),
-    };
-  }
   return null;
 }
 
 let patrolDemoOpen = false;
 let dismissActivePatrolDemo: (() => void) | null = null;
+const patrolDemoClosedWaiters: Array<() => void> = [];
+
+function waitUntilPatrolDemoClosed(): Promise<void> {
+  if (!patrolDemoOpen || isDisposed) return Promise.resolve();
+  return new Promise((resolve) => {
+    patrolDemoClosedWaiters.push(resolve);
+  });
+}
+
+function flushPatrolDemoClosedWaiters(): void {
+  if (patrolDemoClosedWaiters.length === 0) return;
+  const waiters = patrolDemoClosedWaiters.splice(0, patrolDemoClosedWaiters.length);
+  for (const notify of waiters) {
+    notify();
+  }
+}
 
 function openPatrolDemoModal(
   spec: RuleDemoSpec,
@@ -298,16 +355,17 @@ function openPatrolDemoModal(
 ): void {
   if (patrolDemoOpen) return;
   patrolDemoOpen = true;
+  setBackgroundPreloadPaused(true);
   const overlay = document.createElement('div');
   overlay.className = 'patrol-demo';
   overlay.dataset.qa = 'patrol-demo';
   overlay.dataset.mode = mode === 'manual-review' ? 'review' : 'pre-start';
-  const cachedUrl = patrolVideoBlobUrls.get(spec.video);
   overlay.innerHTML = `
     <div class="patrol-demo-card" role="dialog" aria-modal="true" aria-labelledby="patrol-demo-title">
       <div class="patrol-demo-title" id="patrol-demo-title"></div>
-      <div class="patrol-demo-media${cachedUrl ? '' : ' is-loading'}" data-role="patrol-demo-media">
+      <div class="patrol-demo-media" data-role="patrol-demo-media">
         <video muted playsinline webkit-playsinline="true" preload="auto"></video>
+        <button type="button" class="patrol-demo-manual-play hidden" data-qa="patrol-demo-play" aria-label="播放演示">▶</button>
         <div class="patrol-demo-loading" data-role="patrol-demo-loading" aria-live="polite">
           <span class="patrol-demo-spinner" aria-hidden="true"></span>
           <span class="patrol-demo-loading-text"></span>
@@ -318,13 +376,20 @@ function openPatrolDemoModal(
     </div>
   `;
   const mediaWrap = overlay.querySelector<HTMLDivElement>('[data-role="patrol-demo-media"]')!;
+  const manualPlayBtn = overlay.querySelector<HTMLButtonElement>('[data-qa="patrol-demo-play"]')!;
+  manualPlayBtn.setAttribute('aria-label', L('播放演示动画', 'Play demo video'));
+  const prefersReducedMotion =
+    (typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches) ||
+    Boolean(uiController?.getSettings().reduceFlashing);
   const loadingText = overlay.querySelector<HTMLSpanElement>('.patrol-demo-loading-text')!;
   const video = overlay.querySelector('video')!;
   video.muted = true;
   video.defaultMuted = true;
   video.playsInline = true;
+  video.preload = prefersReducedMotion ? 'metadata' : 'auto';
   video.loop = mode === 'manual-review';
-  const close = overlay.querySelector('button')!;
+  const close = overlay.querySelector<HTMLButtonElement>('[data-qa="close-patrol-demo"]')!;
   overlay.querySelector('.patrol-demo-title')!.textContent = spec.title;
   loadingText.textContent = L('正在加载演示画面…', 'Loading preview…');
   overlay.querySelector('p')!.textContent = spec.text;
@@ -332,40 +397,64 @@ function openPatrolDemoModal(
     ? L('知道了，继续', 'Got it, resume')
     : L('知道了，开始', 'Got it, start');
 
+  const mediaAbort = new AbortController();
   const setMediaLoading = (loading: boolean): void => {
     mediaWrap.classList.toggle('is-loading', loading);
+    if (loading) mediaWrap.classList.remove('is-failed');
   };
   let finished = false;
-  let fallbackTimer = 0;
+  let hasShownFrame = false;
   let loadingDelayTimer = 0;
-  let triedRawFallback = false;
+  let retryTimer = 0;
+  let retryCount = 0;
   const onKey = (event: KeyboardEvent) => {
     event.stopImmediatePropagation();
-    if (event.key === 'Escape') { event.preventDefault(); finish(); }
+    if (event.key === 'Tab') {
+      event.preventDefault();
+      close.focus();
+      return;
+    }
+    if (event.key === 'Escape' || event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      finish();
+    }
+  };
+  const onGamepadNav = (event: Event) => {
+    const action = (event as CustomEvent<{ action?: string }>).detail?.action;
+    if (action === 'confirm' || action === 'back') {
+      event.stopImmediatePropagation();
+      finish();
+    }
   };
   const clearTimers = () => {
-    if (fallbackTimer) {
-      window.clearTimeout(fallbackTimer);
-      fallbackTimer = 0;
-    }
     if (loadingDelayTimer) {
       window.clearTimeout(loadingDelayTimer);
       loadingDelayTimer = 0;
     }
+    if (retryTimer) {
+      window.clearTimeout(retryTimer);
+      retryTimer = 0;
+    }
   };
   const cleanupOverlay = () => {
     clearTimers();
+    mediaAbort.abort();
     video.pause();
+    video.removeAttribute('src');
+    video.load();
     close.blur();
     if (document.activeElement instanceof HTMLElement && overlay.contains(document.activeElement)) {
       document.activeElement.blur();
     }
     window.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('fishycat-gamepad-nav', onGamepadNav, true);
     overlay.remove();
     patrolDemoOpen = false;
+    setBackgroundPreloadPaused(false);
     if (dismissActivePatrolDemo === forceDismiss) {
       dismissActivePatrolDemo = null;
     }
+    flushPatrolDemoClosedWaiters();
   };
   const forceDismiss = () => {
     if (finished) return;
@@ -385,79 +474,96 @@ function openPatrolDemoModal(
     onDone();
   };
   const markVideoReady = () => {
+    if (finished) return;
+    hasShownFrame = true;
     clearTimers();
-    setMediaLoading(false);
+    mediaWrap.classList.remove('is-loading', 'is-failed');
   };
+  const showMediaFallback = () => {
+    if (finished || hasShownFrame) return;
+    clearTimers();
+    mediaWrap.classList.remove('is-loading');
+    mediaWrap.classList.add('is-failed');
+    loadingText.textContent = L('演示画面暂未加载，请看下方说明后开始', 'Preview unavailable — read the tip below');
+  };
+
   close.addEventListener('click', finish);
-  video.addEventListener('loadeddata', markVideoReady);
-  video.addEventListener('canplay', markVideoReady);
-  video.addEventListener('playing', markVideoReady);
+  manualPlayBtn.addEventListener('click', () => {
+    manualPlayBtn.classList.add('hidden');
+    void video.play().catch(() => {});
+  });
+  video.addEventListener('loadedmetadata', () => {
+    if (prefersReducedMotion) markVideoReady();
+  }, { signal: mediaAbort.signal });
+  video.addEventListener('loadeddata', markVideoReady, { signal: mediaAbort.signal });
+  video.addEventListener('canplay', markVideoReady, { signal: mediaAbort.signal });
+  video.addEventListener('playing', () => {
+    manualPlayBtn.classList.add('hidden');
+    markVideoReady();
+  }, { signal: mediaAbort.signal });
   video.addEventListener('timeupdate', () => {
     if (video.currentTime > 0 || video.readyState >= 2) markVideoReady();
-  });
-  video.addEventListener('waiting', () => {
-    if (!finished && video.readyState < 3) setMediaLoading(true);
-  });
+  }, { signal: mediaAbort.signal });
   if (mode === 'pre-start') {
-    video.addEventListener('ended', finish, { once: true });
+    video.addEventListener('ended', finish, { once: true, signal: mediaAbort.signal });
   }
   video.addEventListener('error', () => {
-    if (!triedRawFallback && video.src !== spec.video) {
-      triedRawFallback = true;
-      video.src = spec.video;
-      video.load();
-      void video.play().catch(() => setMediaLoading(false));
+    if (finished || hasShownFrame) return;
+    if (retryCount < 1) {
+      retryCount += 1;
+      clearTimers();
+      setMediaLoading(true);
+      retryTimer = window.setTimeout(() => {
+        retryTimer = 0;
+        startVideoLoad(true);
+      }, 600);
       return;
     }
-    setMediaLoading(false);
-    finish();
-  });
+    showMediaFallback();
+  }, { signal: mediaAbort.signal });
   window.addEventListener('keydown', onKey, true);
+  window.addEventListener('fishycat-gamepad-nav', onGamepadNav, true);
   uiStage.layer('modal').append(overlay);
 
-  const startPlayback = (srcUrl: string): void => {
+  const startVideoLoad = (isRetry: boolean): void => {
     if (finished) return;
-    video.src = srcUrl;
-    video.load();
-    if (video.readyState >= 2) {
-      markVideoReady();
-    } else if (cachedUrl) {
-      // 已命中内存缓存的视频通常 1~2 帧内即可解码；若设备较慢超过 140ms 仍未出帧再显示 Loading，避免一闪而过的转圈
-      loadingDelayTimer = window.setTimeout(() => {
-        if (!finished && video.readyState < 2) setMediaLoading(true);
-      }, 140);
+    clearTimers();
+    if (!hasShownFrame && !prefersReducedMotion) {
+      if (isRetry) {
+        setMediaLoading(true);
+      } else {
+        // 首次打开命中缓存时 0 闪烁；若 120ms 后仍未出帧再温和显示转圈
+        loadingDelayTimer = window.setTimeout(() => {
+          loadingDelayTimer = 0;
+          if (!finished && !hasShownFrame && video.readyState < 2) {
+            setMediaLoading(true);
+          }
+        }, 120);
+      }
     }
-    if (srcUrl !== spec.video) {
-      fallbackTimer = window.setTimeout(() => {
-        if (!finished && !triedRawFallback && video.readyState < 2) {
-          triedRawFallback = true;
-          video.src = spec.video;
-          video.load();
-          void video.play().catch(() => setMediaLoading(false));
+    video.muted = true;
+    video.defaultMuted = true;
+    video.playsInline = true;
+    video.preload = prefersReducedMotion ? 'metadata' : 'auto';
+    video.loop = mode === 'manual-review';
+    const url = isRetry
+      ? `${spec.video}${spec.video.includes('?') ? '&' : '?'}_vretry=1`
+      : spec.video;
+    video.src = url;
+    if (prefersReducedMotion) {
+      manualPlayBtn.classList.remove('hidden');
+      markVideoReady();
+    } else {
+      manualPlayBtn.classList.add('hidden');
+      void video.play().catch(() => {
+        if (!finished && video.readyState >= 2) {
+          markVideoReady();
         }
-      }, 2200);
+      });
     }
-    void video.play().catch(() => {
-      markVideoReady();
-      /* 手动关闭仍可进入/继续游戏。 */
-    });
   };
-  if (cachedUrl) {
-    startPlayback(cachedUrl);
-  } else {
-    void ensurePatrolVideoUrl(spec.video).then(startPlayback);
-  }
+  startVideoLoad(false);
   close.focus();
-}
-
-function showPatrolDemo(level: number, start: () => void): void {
-  if (patrolDemoOpen) return;
-  const spec = getRuleDemoSpec(level, false);
-  if (!spec || seenRuleDemos.has(spec.key)) {
-    start();
-    return;
-  }
-  openPatrolDemoModal(spec, 'pre-start', start);
 }
 
 function openRuleDemoFromHud(): void {
@@ -478,6 +584,22 @@ function openRuleDemoFromHud(): void {
       applyViewSize();
     }
   });
+}
+
+// 提前异步编译已挂载到场景中的商贩与集市新材质着色器，消除首局首次入镜同步卡顿。
+function warmSceneShadersIdle(): void {
+  if (sceneShaderWarmInFlight || isDisposed || isContextLost || lastPhase !== 'title') return;
+  sceneShaderWarmInFlight = true;
+  const runWarm = () => {
+    sceneShaderWarmInFlight = false;
+    if (isDisposed || isContextLost || lastPhase !== 'title') return;
+    void renderer.compileAsync(scene, camera).catch(() => {});
+  };
+  if (typeof window.requestIdleCallback === 'function') {
+    window.requestIdleCallback(runWarm, { timeout: 500 });
+  } else {
+    window.setTimeout(runWarm, 0);
+  }
 }
 
 // 只预热猫洞自己的材质，不渲染隐藏的门，也不为整条街编译第二套光照程序。
@@ -525,13 +647,79 @@ function applyViewSize(): void {
   game?.refreshCamera();
 }
 
-uiController = new GameUiController(container, uiStage, safeArea, platform, input, leaderboardService, {
+let runVendorLaunchPending = false;
+let marketPropsWarmed = false;
+let marketPropsWarmPromise: Promise<void> | null = null;
+function ensureMarketPropsWarmedOnce(): Promise<void> {
+  if (marketPropsWarmed || !game) return Promise.resolve();
+  if (!marketPropsWarmPromise) {
+    marketPropsWarmPromise = game
+      .preloadMarketProps(maxAnisotropy)
+      .then(() => {
+        marketPropsWarmed = true;
+      })
+      .catch(() => {})
+      .finally(() => {
+        marketPropsWarmPromise = null;
+      });
+  }
+  return Promise.race([
+    marketPropsWarmPromise,
+    new Promise<void>((resolve) => {
+      window.setTimeout(resolve, 3500);
+    }),
+  ]);
+}
+
+async function launchRunWhenVendorsReady(
+  level: number,
+  mode: 'stage' | 'endless',
+  showOverlay: boolean,
+  startAction: () => void,
+): Promise<void> {
+  const needed = getRequiredVendorIdsForRun(level, mode);
+  const vendorsReady = needed.every((id) => isVendorGlbReady(id));
+  if (vendorsReady && marketPropsWarmed) {
+    startAction();
+    return;
+  }
+  if (runVendorLaunchPending) return;
+  runVendorLaunchPending = true;
+  let showedOverlay = false;
+  const overlayTimer = showOverlay
+    ? window.setTimeout(() => {
+        showedOverlay = true;
+        uiController?.setRunPrepareOverlay(
+          true,
+          L('正在布置街巷…', 'Preparing alley…'),
+          L('正在唤醒集市商贩…', 'Waking up market vendors…'),
+        );
+      }, 60)
+    : 0;
+  try {
+    await Promise.all([
+      vendorsReady ? Promise.resolve() : ensureVendorGlbsReady(needed, maxAnisotropy, 4200),
+      ensureMarketPropsWarmedOnce(),
+    ]);
+    if (!isDisposed) vendorUpgradePending = true;
+  } finally {
+    if (overlayTimer) window.clearTimeout(overlayTimer);
+    runVendorLaunchPending = false;
+    if (showedOverlay) {
+      uiController?.setRunPrepareOverlay(false);
+    }
+  }
+  if (!isDisposed) startAction();
+}
+
+function mountUiController(): GameUiController {
+  return new GameUiController(container, uiStage, safeArea, platform, input, leaderboardService, {
   onStart: (level) => {
     const selected = level === undefined ? progression.getState().currentLevel : progression.selectLevel(level);
-    showPatrolDemo(selected, () => game?.startRun(selected));
+    void launchRunWhenVendorsReady(selected, 'stage', true, () => game?.startRun(selected));
   },
   onStartEndless: () => {
-    showPatrolDemo(0, () => game?.startEndlessRun());
+    void launchRunWhenVendorsReady(0, 'endless', true, () => game?.startEndlessRun());
   },
   onPreviewLevel: (level) => {
     game?.setSelectedLevel(level);
@@ -544,7 +732,7 @@ uiController = new GameUiController(container, uiStage, safeArea, platform, inpu
   },
   onNextLevel: () => {
     const level = Math.min(10, (game?.getProbeSnapshot(viewportW, viewportH, currentDpr).game.level ?? 0) + 1);
-    showPatrolDemo(level, () => game?.startNextLevel());
+    void launchRunWhenVendorsReady(level, 'stage', false, () => game?.startNextLevel());
   },
   onReturnTitle: () => {
     dismissActivePatrolDemo?.();
@@ -556,10 +744,10 @@ uiController = new GameUiController(container, uiStage, safeArea, platform, inpu
   onReload: () => window.location.reload(),
   onToggleSound: () => game?.toggleMuted() ?? false,
   onPreloadCat: (catId) => {
-    if (catId !== 'yunduo') void preloadCatGlb(catId, maxAnisotropy);
+    void preloadCatGlb(catId, maxAnisotropy);
   },
   onEnsureCatReady: async (catId) => {
-    if (catId === 'yunduo' || isCatGlbReady(catId)) return true;
+    if (isCatGlbReady(catId)) return true;
     const loaded = await ensureCatGlbReady(catId, maxAnisotropy, 8000);
     if (loaded && !isDisposed) game?.upgradeYuziToGlbIfActive(catId);
     return loaded;
@@ -569,7 +757,7 @@ uiController = new GameUiController(container, uiStage, safeArea, platform, inpu
     const ok = progression.selectCat(catId);
     if (ok) {
       game?.setCat(catId, true);
-      if (catId !== 'yunduo' && !isCatGlbReady(catId)) {
+      if (!isCatGlbReady(catId)) {
         void preloadCatGlb(catId, maxAnisotropy).then((loaded) => {
           if (loaded && !isDisposed) game?.upgradeYuziToGlbIfActive(catId);
         });
@@ -583,7 +771,7 @@ uiController = new GameUiController(container, uiStage, safeArea, platform, inpu
     if (res.ok) {
       game?.setCat(catId, true);
       triggerAchievement('cat_collector');
-      if (catId !== 'yunduo' && !isCatGlbReady(catId)) {
+      if (!isCatGlbReady(catId)) {
         void preloadCatGlb(catId, maxAnisotropy).then((loaded) => {
           if (loaded && !isDisposed) game?.upgradeYuziToGlbIfActive(catId);
         });
@@ -615,14 +803,17 @@ uiController = new GameUiController(container, uiStage, safeArea, platform, inpu
     lastTs = performance.now();
     game?.exitRunWithSettlement();
   },
-  onEndingVideoState: (playing) => {
-    if (playing) {
-      game?.pauseAudioForVideo();
-    } else {
-      game?.resumeAudioAfterVideo();
-    }
-  },
-});
+    onEndingVideoState: (playing) => {
+      if (playing) {
+        game?.pauseAudioForVideo();
+      } else {
+        game?.resumeAudioAfterVideo();
+      }
+    },
+    onPlayStarPop: (starIndex) => game?.playStarPopSound(starIndex),
+    onPlayRewardTick: (progress01) => game?.playRewardTickSound(progress01),
+  });
+}
 
 const triggerAchievement = (id: AchievementId): void => {
   if (!progression.unlockAchievement(id)) return;
@@ -631,120 +822,150 @@ const triggerAchievement = (id: AchievementId): void => {
   game?.playAchievementSound();
 };
 
-setLoadingStage(54, 'building-scene', L('正在给白墙防盗网擦亮…', 'Polishing the white security bars…'));
-const initialProgress = progression.getState();
-game = new CatGoingOutGame(
-  scene,
-  camera,
-  gameConfig as GameConfig,
-  input,
-  {
-    onHudUpdate: (hud) => {
-      if (lastPhase !== hud.phase) { lastPhase = hud.phase; shadowClock.reset(); }
-      busyPlaying = hud.phase === 'playing' && hud.startCountdown <= 0;
-      uiController?.update(hud);
+function mountGameAndSubscriptions(
+  ui: GameUiController,
+  textures: ProceduralTextureSet,
+  deferSegments = false,
+): CatGoingOutGame {
+  const initialProgress = progression.getState();
+  const created = new CatGoingOutGame(
+    scene,
+    camera,
+    gameConfig as GameConfig,
+    input,
+    {
+      onHudUpdate: (hud) => {
+        if (lastPhase !== hud.phase) { lastPhase = hud.phase; shadowClock.reset(); }
+        busyPlaying = hud.phase === 'playing' && hud.startCountdown <= 0;
+        ui.update(hud);
+      },
+      onToast: (toast) => ui.showToast(toast),
+      onDamageFeedback: (dir, heavy) => ui.showDamageArc(dir, heavy),
+      isBankDeliveryInFlight: () => ui.isBankDeliveryInFlight(),
+      prepareFinaleDoor: warmFinaleDoor,
+      onFishEarned: (delta, currentRunFish, mode, level) => {
+        progression.recordSettledFish(delta, currentRunFish, mode === 'endless' ? 'endless' : level);
+      },
+      onBonusWalletFish: (bonus) => {
+        progression.recordBonusWalletFish(bonus);
+      },
+      onAchievementUnlock: (id) => {
+        triggerAchievement(id);
+      },
+      onLevelCleared: (level, runFishEaten, clearTimeMs, stars) => {
+        const rec = progression.recordLevelCleared(level, runFishEaten, clearTimeMs, stars);
+        const latest = progression.getState();
+        platformBridge.trackEvent?.('level_cleared', {
+          level,
+          mode: 'stage',
+          duration_ms: Math.floor(clearTimeMs),
+          score: runFishEaten,
+          result: 'completed',
+        });
+        if (level >= 1) triggerAchievement('stage_1_clear');
+        if (level >= 5 || latest.highestLevelCleared >= 5) {
+          triggerAchievement('stage_5_clear');
+        }
+        if (level >= 10 || latest.highestLevelCleared >= 10) {
+          triggerAchievement('all_stages_clear');
+        }
+        return rec;
+      },
+      onEndlessFinished: (runFishEaten, elapsedMs) => {
+        const rec = progression.recordEndlessRunFinished(runFishEaten, elapsedMs);
+        platformBridge.trackEvent?.('endless_finished', {
+          level: 0,
+          mode: 'endless',
+          duration_ms: Math.floor(elapsedMs),
+          score: runFishEaten,
+          result: 'completed',
+        });
+        if (runFishEaten >= 10) triggerAchievement('endless_10');
+        return rec;
+      },
+      onRunFailed: (info) => {
+        platformBridge.trackEvent?.('run_failed', info);
+      },
+      onRunFinished: (runFishEaten) => {
+        progression.flushRunCheckpoint(runFishEaten);
+      },
+      getProgress: () => progression.getState(),
     },
-    onToast: (toast) => uiController?.showToast(toast),
-    isBankDeliveryInFlight: () => uiController?.isBankDeliveryInFlight() ?? false,
-    prepareFinaleDoor: warmFinaleDoor,
-    onFishEarned: (delta, currentRunFish, mode, level) => {
-      progression.recordSettledFish(delta, currentRunFish, mode === 'endless' ? 'endless' : level);
+    {
+      maxAnisotropy,
+      initialCatId: CAT_SHOP_ENABLED ? initialProgress.selectedCat : DEFAULT_CAT_ID,
+      catShopEnabled: CAT_SHOP_ENABLED,
+      textures,
+      deferSegments,
     },
-    onBonusWalletFish: (bonus) => {
-      progression.recordBonusWalletFish(bonus);
-    },
-    onAchievementUnlock: (id) => {
-      triggerAchievement(id);
-    },
-    onLevelCleared: (level, runFishEaten, clearTimeMs) => {
-      const rec = progression.recordLevelCleared(level, runFishEaten, clearTimeMs);
-      const latest = progression.getState();
-      platformBridge.trackEvent?.('level_cleared', {
-        level,
-        duration_ms: Math.floor(clearTimeMs),
-        score: runFishEaten,
-        result: 'completed',
-      });
-      if (level >= 1) triggerAchievement('stage_1_clear');
-      if (level >= 5 || latest.highestLevelCleared >= 5) {
-        triggerAchievement('stage_5_clear');
-      }
-      if (level >= 10 || latest.highestLevelCleared >= 10) {
-        triggerAchievement('all_stages_clear');
-      }
-      return rec;
-    },
-    onEndlessFinished: (runFishEaten, elapsedMs) => {
-      const rec = progression.recordEndlessRunFinished(runFishEaten, elapsedMs);
-      platformBridge.trackEvent?.('endless_finished', {
-        duration_ms: Math.floor(elapsedMs),
-        score: runFishEaten,
-        result: 'completed',
-      });
-      if (runFishEaten >= 10) triggerAchievement('endless_10');
-      return rec;
-    },
-    onRunFinished: (runFishEaten) => {
-      progression.flushRunCheckpoint(runFishEaten);
-    },
-    getProgress: () => progression.getState(),
-  },
-  {
-    maxAnisotropy,
-    initialCatId: CAT_SHOP_ENABLED ? initialProgress.selectedCat : DEFAULT_CAT_ID,
-    catShopEnabled: CAT_SHOP_ENABLED,
-  },
-);
-game.applySettings(uiController.getSettings());
-uiController.setSoundMuted(game.isMuted());
-uiController.setPlayerName(platformBridge.getPlayerName());
-uiController.setProgressState(initialProgress);
+  );
+  created.applySettings(ui.getSettings());
+  ui.setSoundMuted(created.isMuted());
+  ui.setPlayerName(platformBridge.getPlayerName());
+  ui.setProgressState(initialProgress);
+  ui.setUnlockedAchievements(progression.getUnlockedAchievements());
 
-// 云存档异步读回或关卡/鲜鱼变更后，同步重建 UI 与 3D 出战猫咪
-const unsubProgress = progression.subscribe((state) => {
-  uiController?.setProgressState(state);
-  game?.syncProgressFromStore();
-  if (CAT_SHOP_ENABLED && state.selectedCat !== 'yunduo' && !isCatGlbReady(state.selectedCat)) {
-    void preloadCatGlb(state.selectedCat, maxAnisotropy).then((loaded) => {
-      if (loaded && !isDisposed) game?.upgradeYuziToGlbIfActive(state.selectedCat);
-    });
-  }
-  void leaderboardService.reportRecords(state);
-});
-
-// 新设备或迟到的平台身份也会上报本机已有纪录。
-const unsubPlatformReport = platformBridge.onStateChange((state) => {
-  uiController?.setPlayerName(platformBridge.getPlayerName());
-  if (state === 'active') void leaderboardService.reportRecords(progression.getState());
-});
-void platformBridge.whenReady().then(() => {
-  uiController?.setPlayerName(platformBridge.getPlayerName());
-  return leaderboardService.reportRecords(progression.getState());
-});
-const unsubHostMute = platformBridge.onHostMute?.((muted) => {
-  game?.setHostMuted(muted);
-});
-const unsubHostPause = platformBridge.onHostPause?.((paused) => {
-  if (isHostPaused === paused) return;
-  isHostPaused = paused;
-  if (paused) {
-    input.resetInputs();
-    game?.suspendForBackground();
-  } else {
-    lastTs = performance.now();
-    renderQuality.restartWarmup();
-    if (!isPageHidden && !isContextLost && !isUserPaused && !isRuleDemoPaused) {
-      game?.resumeFromBackground();
-      applyViewSize();
+  // 云存档异步读回或关卡/鲜鱼变更后，同步重建 UI 与 3D 出战猫咪
+  unsubProgress = progression.subscribe((state) => {
+    ui.setProgressState(state);
+    ui.setUnlockedAchievements(progression.getUnlockedAchievements());
+    created.syncProgressFromStore();
+    if (CAT_SHOP_ENABLED && !isCatGlbReady(state.selectedCat)) {
+      void preloadCatGlb(state.selectedCat, maxAnisotropy).then((loaded) => {
+        if (loaded && !isDisposed) created.upgradeYuziToGlbIfActive(state.selectedCat);
+      });
     }
-  }
-});
-const unsubLocale = subscribeLocale(() => {
-  syncMobileActionLabels();
-  uiController?.applyLocale();
-  game?.refreshHudForLocale();
-});
-setLoadingStage(62, 'scene-ready', L('哈基米正在压腿热身…', 'The orange cat is stretching those paws…'));
+    void leaderboardService.reportRecords(state);
+  });
+
+  // 新设备或迟到的平台身份也会上报本机已有纪录。
+  unsubPlatformReport = platformBridge.onStateChange((state) => {
+    ui.setPlayerName(platformBridge.getPlayerName());
+    if (state === 'active') void leaderboardService.reportRecords(progression.getState());
+  });
+  unsubPlayerChange = platformBridge.onPlayerChange?.(() => {
+    ui.setPlayerName(platformBridge.getPlayerName());
+    void platformBridge.listAchievements?.().then((ids) => {
+      if (!isDisposed && ids.length > 0) {
+        progression.mergeUnlockedAchievements(ids);
+      }
+    });
+    void leaderboardService.reportRecords(progression.getState());
+  });
+  void platformBridge.whenReady().then(() => {
+    ui.setPlayerName(platformBridge.getPlayerName());
+    void platformBridge.listAchievements?.().then((ids) => {
+      if (!isDisposed && ids.length > 0) {
+        progression.mergeUnlockedAchievements(ids);
+      }
+    });
+    return leaderboardService.reportRecords(progression.getState());
+  });
+  unsubHostMute = platformBridge.onHostMute?.((muted) => {
+    created.setHostMuted(muted);
+  });
+  unsubHostPause = platformBridge.onHostPause?.((paused) => {
+    if (isHostPaused === paused) return;
+    isHostPaused = paused;
+    if (paused) {
+      input.resetInputs();
+      created.suspendForBackground();
+    } else {
+      lastTs = performance.now();
+      renderQuality.restartWarmup();
+      if (!isPageHidden && !isContextLost && !isUserPaused && !isRuleDemoPaused) {
+        created.resumeFromBackground();
+        applyViewSize();
+      }
+    }
+  });
+  unsubLocale = subscribeLocale(() => {
+    syncMobileActionLabels();
+    ui.applyLocale();
+    created.refreshHudForLocale();
+  });
+  return created;
+}
 
 const resizeObserver = new ResizeObserver(applyViewSize);
 resizeObserver.observe(container);
@@ -809,8 +1030,8 @@ window.addEventListener('pagehide', onPageHide);
 canvas.addEventListener('webglcontextlost', onContextLost);
 canvas.addEventListener('webglcontextrestored', onContextRestored);
 
-// 显式安装真实玩法观测探针
-window.__GAME_PROBE__ = {
+// 显式安装只读玩法观测探针（生产构建仅暴露只读 snapshot()，调试方法严格限定 DEV）
+const probeApi: NonNullable<Window['__GAME_PROBE__']> = {
   snapshot(): GameProbeSnapshot {
     const snap = game!.getProbeSnapshot(viewportW, viewportH, currentDpr);
     snap.locale = getLocale();
@@ -852,28 +1073,86 @@ window.__GAME_PROBE__ = {
     };
     return snap;
   },
-  setDebugMouthOpen(value: number | null): void {
+};
+if (allowDevHooks) {
+  probeApi.setDebugMouthOpen = (value: number | null): void => {
     game?.setDebugMouthOpen(value);
     if (game) {
       game.update(0.016);
       renderer.render(scene, camera);
     }
-  },
-  triggerMeow(): void {
+  };
+  probeApi.triggerMeow = (): void => {
     game?.debugTriggerMeow();
-  },
-  triggerLevelClear(level?: number): void {
+  };
+  probeApi.triggerLevelClear = (level?: number): void => {
     game?.debugTriggerLevelClear(level);
-  },
-  stepFrame(dtSec = 1 / 60): void {
+  };
+  probeApi.startStageLevel = (level: number): void => {
+    game?.debugStartLevel(level);
+  };
+  probeApi.startEndless = (): void => {
+    game?.debugStartEndless();
+  };
+  probeApi.advanceEndlessTime = (elapsedSec: number): void => {
+    game?.debugAdvanceEndlessTime(elapsedSec);
+  };
+  probeApi.forceBossSpawn = (): void => {
+    game?.debugForceBossSpawn();
+  };
+  probeApi.hitBoss = (hits?: number): void => {
+    game?.debugHitBoss(hits);
+  };
+  probeApi.forceNetCast = (): boolean => {
+    return game?.debugForceNetCast() ?? false;
+  };
+  probeApi.stepFrame = (dtSec = 1 / 60): void => {
     if (!game) return;
     input.sample();
     game.update(dtSec);
     input.endFrame();
     renderer.render(scene, camera);
     game.markFrameRendered();
-  },
-};
+  };
+  probeApi.setTitleIdlePreview = async (opts): Promise<boolean> => {
+    if (!game) return false;
+    if (opts.pauseLoop !== undefined) isUserPaused = Boolean(opts.pauseLoop);
+    if (opts.catId) {
+      const ok = await ensureCatGlbReady(opts.catId, maxAnisotropy, 15000);
+      if (ok && !isDisposed) {
+        game.setCat(opts.catId, false);
+      }
+    }
+    if (opts.freezeCamera !== undefined) {
+      game.setTitleCameraSwayFrozen(opts.freezeCamera);
+    }
+    game.setForceFullIdleMotion(true);
+    if (opts.style) {
+      game.setTitleIdleStyle(opts.style);
+    }
+    if (opts.hideUi !== undefined) {
+      const uiRoot = document.getElementById('ui-root');
+      if (uiRoot) uiRoot.style.display = opts.hideUi ? 'none' : '';
+    }
+    game.refreshCamera();
+    game.update(0);
+    renderer.render(scene, camera);
+    game.markFrameRendered();
+    return true;
+  };
+  probeApi.inspectCatPose = async (catId, angle): Promise<boolean> => {
+    if (!game) return false;
+    isUserPaused = true;
+    const ok = await ensureCatGlbReady(catId, maxAnisotropy, 15000);
+    game.setupCatInspection(catId, angle);
+    const uiRoot = document.getElementById('ui-root');
+    if (uiRoot) uiRoot.style.display = 'none';
+    game.update(0);
+    renderer.render(scene, camera);
+    game.markFrameRendered();
+    return ok;
+  };
+}
 
 function renderLoop(now: number): void {
   if (isPageHidden || isHostPaused || isUserPaused || isRuleDemoPaused || isContextLost) {
@@ -889,14 +1168,21 @@ function renderLoop(now: number): void {
 
   if (backgroundVendorsPending && !getLoadingState().visible) {
     backgroundVendorsPending = false;
-    void preloadSecondaryUiAssets(uiStage.root);
-    void preloadCatShopAssets();
+    scheduleIdleSecondaryPreloads();
     scheduleHeavyBackgroundPreloads();
   }
-  // 模型回调只标记；普通模式每帧至多替换一个角色，忙帧先让给操作，低帧率时仍能逐个完成。
-  if (vendorUpgradePending && (!busyPlaying || frameMs < 18 || now - lastVendorUpgrade >= 250)) {
-    vendorUpgradePending = game!.upgradeVendorsToGlb(1) > 0;
+  // 模型回调只标记；标题空闲态允许加速完成装配，游玩激战帧按 450ms 间隔温和装配，防止开局尖峰与 60Hz 饿死。
+  if (
+    vendorUpgradePending &&
+    (!busyPlaying ||
+      (now - lastVendorUpgrade >= 450 && (frameMs < 14 || now - lastVendorUpgrade >= 900)))
+  ) {
+    const batch = lastPhase === 'title' ? 3 : 1;
+    vendorUpgradePending = game!.upgradeVendorsToGlb(batch) > 0;
     lastVendorUpgrade = now;
+    if (!vendorUpgradePending && lastPhase === 'title') {
+      warmSceneShadersIdle();
+    }
   }
   input.sample();
   game!.update(dt, now);
@@ -912,24 +1198,6 @@ function renderLoop(now: number): void {
   rafId = requestAnimationFrame(renderLoop);
 }
 
-// 同步提交首帧并通知预览就绪（保留平台 markReady 时序，同时结束内联 Loading 揭幕）
-if (coverShotParam) {
-  game.setupCoverShowcase(coverMode);
-  const uiRoot = document.getElementById('ui-root');
-  if (uiRoot) uiRoot.style.display = 'none';
-  const loadEl = document.getElementById('app-loading');
-  if (loadEl) loadEl.remove();
-} else if (catPreviewParam && isCatId(catPreviewParam)) {
-  const angle =
-    catAngleParam === 'side' || catAngleParam === 'back' || catAngleParam === 'wall'
-      ? catAngleParam
-      : 'front';
-  game.setupCatInspection(catPreviewParam, angle);
-  const uiRoot = document.getElementById('ui-root');
-  if (uiRoot) uiRoot.style.display = 'none';
-  const loadEl = document.getElementById('app-loading');
-  if (loadEl) loadEl.remove();
-}
 const syncBootCatGlbModel = (loaded: boolean): void => {
   if (!loaded || !game) return;
   if (game.upgradeYuziToGlbIfActive(bootCatId)) {
@@ -954,16 +1222,7 @@ const syncVendorGlbModels = (): void => {
   if (game.upgradeVendorsToGlb() > 0 && coverShotParam) game.setupCoverShowcase(coverMode);
 };
 
-input.sample();
-game.update(0);
-input.endFrame();
-renderer.render(scene, camera);
-game.markFrameRendered();
-preview.afterRender();
-
 // 首帧已完成预热；不在不透明的加载幕布下循环更新、绘制整条街道。
-let isDisposed = false;
-let bootPreloadTimer = 0;
 let heavyBackgroundStarted = false;
 const startBackgroundVendorPreload = (): Promise<void> =>
   preloadRemainingVendorGlbs(maxAnisotropy, syncVendorGlbModels, () => isDisposed);
@@ -971,92 +1230,346 @@ const startBackgroundVendorPreload = (): Promise<void> =>
 function scheduleHeavyBackgroundPreloads(): void {
   if (heavyBackgroundStarted || isDisposed || headlessShotMode) return;
   heavyBackgroundStarted = true;
-  const runHeavy = () => {
+  const runHeavy = async () => {
+    await Promise.allSettled([bootCatGlbPromise, coreVendorGlbPromise]);
+    await waitUntilPatrolDemoClosed();
+    await waitIfBackgroundPreloadPaused();
     if (isDisposed || !game) return;
-    preloadAllPatrolVideos();
-    void game.preloadMarketProps(maxAnisotropy);
-    void startBackgroundVendorPreload();
+    await startBackgroundVendorPreload();
+    warmSceneShadersIdle();
+    await waitUntilPatrolDemoClosed();
+    await waitIfBackgroundPreloadPaused();
+    if (isDisposed || !game) return;
+    await ensureMarketPropsWarmedOnce();
+    warmSceneShadersIdle();
   };
   const softWait = new Promise<void>((resolve) => {
-    heavyPreloadTimer = window.setTimeout(resolve, 1500);
+    heavyPreloadTimer = window.setTimeout(resolve, 1200);
   });
   void Promise.race([bootMusicPromise.then(() => undefined), softWait]).then(() => {
     window.clearTimeout(heavyPreloadTimer);
     heavyPreloadTimer = 0;
-    runHeavy();
+    if (isDisposed) return;
+    heavyPreloadTimer = window.setTimeout(() => {
+      heavyPreloadTimer = 0;
+      void runHeavy();
+    }, 1800);
   });
 }
 
-const assetPreload = headlessShotMode
-  ? {
-      ready: Promise.all([
-        game.preloadMarketProps(maxAnisotropy),
-        bootCatGlbPromise
-          .then((loaded) => {
-            if (!isDisposed) syncBootCatGlbModel(loaded);
-          })
-          .catch(() => {}),
-        coreVendorGlbPromise
-          .then(() => {
-            syncVendorGlbModels();
-          })
-          .catch(() => {}),
-        coverShotParam ? startBackgroundVendorPreload().catch(() => {}) : Promise.resolve(),
-      ]).then(() => undefined),
-      dispose: () => {},
-    }
-  : preloadGameVisualAssets({
-      uiRoot: uiStage.root,
-      extraTasks: [
-        bootCatGlbPromise.then((loaded) => {
-          if (!isDisposed) syncBootCatGlbModel(loaded);
-        }),
-        coreVendorGlbPromise.then(syncVendorGlbModels),
-        Promise.race([
-          bootMusicPromise.then(() => undefined),
-          new Promise<void>((resolve) => {
-            bootPreloadTimer = window.setTimeout(resolve, 4500);
-          }),
-        ]).finally(() => {
-          window.clearTimeout(bootPreloadTimer);
-          bootPreloadTimer = 0;
-        }),
-      ],
-      timeoutMs: 15000,
-      onProgress: (loaded, total) => {
-        if (isDisposed) return;
-        const pct = 64 + Math.round((loaded / Math.max(1, total)) * 32);
-        setLoadingStage(
-          pct,
-          'loading-assets',
-          L(
-            `正在加载立体卡片与街巷素材 (${loaded}/${total})…`,
-            `Loading 3D cards & alley art (${loaded}/${total})…`,
-          ),
-        );
-      },
-    });
-
-void assetPreload.ready.then(() => {
+async function bootstrapSceneAndLoading(): Promise<void> {
+  await yieldForLoadingPaint();
   if (isDisposed) return;
-  if (vendorUpgradePending) vendorUpgradePending = game!.upgradeVendorsToGlb(1) > 0;
-  if (!isContextLost) {
-    renderer.render(scene, camera);
-    game?.markFrameRendered();
-    preview.afterRender();
+
+  let skyEnvPromise: Promise<THREE.Texture> | null = null;
+  if (headlessShotMode) {
+    warmSkyEnvTexture = createWarmSkyEnvironment(renderer);
+    scene.environment = warmSkyEnvTexture;
+    scene.environmentIntensity = 0.42;
+  } else {
+    skyEnvPromise = createWarmSkyEnvironmentAsync(renderer);
   }
-  setLoadingStage(98, 'assets-ready', L('新鲜鱼摊已开张！', 'Fresh fish stalls are open!'));
-  preview.markReady();
-  finishLoadingScreen();
-  lastTs = performance.now();
-  rafId = requestAnimationFrame(renderLoop);
+
+  setLoadingStage(43, 'textures-ready', L('正在调配奶油绘本颜料…', 'Mixing creamy storybook paints…'));
+  await yieldForLoadingPaint();
+  if (isDisposed) return;
+
+  bootTextures = createProceduralTextures({ anisotropy: maxAnisotropy });
   if (!headlessShotMode) {
-    backgroundVendorsPending = true;
-    void preloadSecondaryUiAssets(uiStage.root);
-    void preloadCatShopAssets();
-    game?.startTitleMusic();
+    const texList = Object.values(bootTextures).filter(
+      (t): t is THREE.Texture => t instanceof THREE.Texture,
+    );
+    const mid = Math.ceil(texList.length / 2);
+    for (let i = 0; i < mid; i++) renderer.initTexture(texList[i]);
+    setLoadingStage(46, 'uploading-textures', L('正在调配奶油绘本颜料…', 'Mixing creamy storybook paints…'));
+    await yieldForLoadingPaint();
+    if (isDisposed) return;
+    for (let i = mid; i < texList.length; i++) renderer.initTexture(texList[i]);
+    setLoadingStage(49, 'uploading-textures', L('正在调配奶油绘本颜料…', 'Mixing creamy storybook paints…'));
+    await yieldForLoadingPaint();
+    if (isDisposed) return;
   }
-});
+
+  setLoadingStage(52, 'building-ui', L('正在摆好鱼摊和水果摊…', 'Setting up fish & fruit stalls…'));
+  await yieldForLoadingPaint();
+  if (isDisposed) return;
+
+  uiController = mountUiController();
+
+  setLoadingStage(55, 'building-scene', L('正在给白墙防盗网擦亮…', 'Polishing the white security bars…'));
+  await yieldForLoadingPaint();
+  if (isDisposed) return;
+
+  game = mountGameAndSubscriptions(uiController, bootTextures, !headlessShotMode);
+  if (!headlessShotMode) {
+    let segPct = 56;
+    setLoadingStage(
+      segPct++,
+      'building-segments',
+      L('正在铺设暖阳街巷与粉笔壁画…', 'Laying sunny alley & chalk murals…'),
+    );
+    await yieldForLoadingPaint();
+    if (isDisposed) return;
+
+    while (game.buildNextStreetSegments(2)) {
+      setLoadingStage(
+        Math.min(60, segPct++),
+        'building-segments',
+        L('正在铺设暖阳街巷与粉笔壁画…', 'Laying sunny alley & chalk murals…'),
+      );
+      await yieldForLoadingPaint();
+      if (isDisposed) return;
+    }
+    setLoadingStage(
+      Math.min(60, segPct),
+      'building-segments',
+      L('正在铺设暖阳街巷与粉笔壁画…', 'Laying sunny alley & chalk murals…'),
+    );
+    await yieldForLoadingPaint();
+    if (isDisposed) return;
+  }
+  if (skyEnvPromise) {
+    let skyPct = 60;
+    const skyTimer = window.setInterval(() => {
+      if (isDisposed) return;
+      skyPct = Math.min(61, skyPct + 1);
+      setLoadingStage(
+        skyPct,
+        'sky-ready',
+        L('正在点亮街巷暖阳…', 'Lighting up the sunny alley…'),
+      );
+    }, 160);
+    let envTex: THREE.Texture | null = null;
+    try {
+      envTex = await skyEnvPromise;
+    } finally {
+      window.clearInterval(skyTimer);
+    }
+    if (isDisposed) {
+      envTex?.dispose();
+      return;
+    }
+    warmSkyEnvTexture = envTex;
+    scene.environment = warmSkyEnvTexture;
+    scene.environmentIntensity = 0.42;
+    setLoadingStage(61, 'sky-ready', L('正在点亮街巷暖阳…', 'Lighting up the sunny alley…'));
+    await yieldForLoadingPaint();
+    if (isDisposed) return;
+  }
+  window.__GAME_PROBE__ = probeApi;
+  applyViewSize();
+
+  if (coverShotParam) {
+    game.setupCoverShowcase(coverMode);
+    const uiRoot = document.getElementById('ui-root');
+    if (uiRoot) uiRoot.style.display = 'none';
+    const loadEl = document.getElementById('app-loading');
+    if (loadEl) loadEl.remove();
+  } else if (catPreviewParam && isCatId(catPreviewParam)) {
+    const angle =
+      catAngleParam === 'side' || catAngleParam === 'back' || catAngleParam === 'wall'
+        ? catAngleParam
+        : 'front';
+    game.setupCatInspection(catPreviewParam, angle);
+    const uiRoot = document.getElementById('ui-root');
+    if (uiRoot) uiRoot.style.display = 'none';
+    const loadEl = document.getElementById('app-loading');
+    if (loadEl) loadEl.remove();
+  }
+
+  input.sample();
+  game.update(0);
+  input.endFrame();
+  if (!isContextLost) {
+    if (headlessShotMode) {
+      renderer.render(scene, camera);
+      game.markFrameRendered();
+      preview.afterRender();
+    } else {
+      let compilePct = 62;
+      setLoadingStage(
+        compilePct,
+        'compiling-shaders',
+        L('正在点亮街巷暖阳…', 'Lighting up the sunny alley…'),
+      );
+      const compileTimer = window.setInterval(() => {
+        if (isDisposed) return;
+        compilePct = Math.min(63, compilePct + 1);
+        setLoadingStage(
+          compilePct,
+          'compiling-shaders',
+          L('正在点亮街巷暖阳…', 'Lighting up the sunny alley…'),
+        );
+      }, 160);
+      try {
+        await renderer.compileAsync(scene, camera).catch(() => {});
+      } finally {
+        window.clearInterval(compileTimer);
+      }
+      if (isDisposed) return;
+      setLoadingStage(63, 'compiling-shaders', L('正在点亮街巷暖阳…', 'Lighting up the sunny alley…'));
+      await yieldForLoadingPaint();
+      if (isDisposed) return;
+
+      renderer.shadowMap.autoUpdate = false;
+      renderer.render(scene, camera);
+      renderer.shadowMap.autoUpdate = true;
+      setLoadingStage(64, 'warming-main', L('正在点亮街巷暖阳…', 'Lighting up the sunny alley…'));
+      await yieldForLoadingPaint();
+      if (isDisposed) return;
+
+      if (!isContextLost) {
+        renderer.render(scene, camera);
+        game.markFrameRendered();
+        preview.afterRender();
+      }
+    }
+  }
+
+  setLoadingStage(65, 'scene-ready', L('哈基米正在压腿热身…', 'The orange cat is stretching those paws…'));
+  await yieldForLoadingPaint();
+  if (isDisposed) return;
+
+  let assetPct = 65;
+  let lastAssetTickAt = performance.now();
+  assetPreload = headlessShotMode
+    ? {
+        ready: Promise.all([
+          game.preloadMarketProps(maxAnisotropy).then(() => {
+            marketPropsWarmed = true;
+          }),
+          bootCatGlbPromise
+            .then((loaded) => {
+              if (!isDisposed) syncBootCatGlbModel(loaded);
+            })
+            .catch(() => {}),
+          coreVendorGlbPromise
+            .then(() => {
+              syncVendorGlbModels();
+            })
+            .catch(() => {}),
+          coverShotParam ? startBackgroundVendorPreload().catch(() => {}) : Promise.resolve(),
+        ]).then(() => undefined),
+        dispose: () => {},
+      }
+    : preloadGameVisualAssets({
+        uiRoot: uiStage.root,
+        weightedTasks: [
+          {
+            promise: bootCatGlbPromise.then((loaded) => {
+              if (!isDisposed) syncBootCatGlbModel(loaded);
+            }),
+            weightBytes: 1_650_000,
+          },
+          {
+            promise: coreVendorGlbPromise.then(syncVendorGlbModels),
+            weightBytes: 1_225_000,
+          },
+          {
+            promise: Promise.race([
+              bootMusicPromise.then(() => undefined),
+              new Promise<void>((resolve) => {
+                bootPreloadTimer = window.setTimeout(resolve, 4500);
+              }),
+            ]).finally(() => {
+              window.clearTimeout(bootPreloadTimer);
+              bootPreloadTimer = 0;
+            }),
+            weightBytes: 750_000,
+          },
+        ],
+        timeoutMs: 15000,
+        onByteProgress: (loadedBytes, totalBytes, loadedCount, totalCount) => {
+          if (isDisposed) return;
+          const ratio = Math.max(0, Math.min(1, loadedBytes / Math.max(1, totalBytes)));
+          const pct = 65 + Math.round(ratio * 30);
+          if (pct > assetPct) {
+            assetPct = pct;
+            lastAssetTickAt = performance.now();
+          }
+          setLoadingStage(
+            Math.max(assetPct, pct),
+            'loading-assets',
+            L(
+              `正在加载立体卡片与街巷素材 (${loadedCount}/${totalCount})…`,
+              `Loading 3D cards & alley art (${loadedCount}/${totalCount})…`,
+            ),
+          );
+        },
+      });
+
+  if (!headlessShotMode) {
+    if (assetWaitTimer) window.clearInterval(assetWaitTimer);
+    assetWaitTimer = window.setInterval(() => {
+      if (isDisposed) return;
+      if (performance.now() - lastAssetTickAt >= 200 && assetPct < 95) {
+        assetPct += 1;
+        lastAssetTickAt = performance.now();
+        setLoadingStage(assetPct, 'loading-assets');
+      }
+    }, 220);
+  }
+
+  void assetPreload.ready.then(async () => {
+    if (assetWaitTimer) {
+      window.clearInterval(assetWaitTimer);
+      assetWaitTimer = 0;
+    }
+    if (isDisposed) return;
+    if (!headlessShotMode) {
+      setLoadingStage(96, 'upgrading-models', L('正在唤醒橘猫与鱼摊老板…', 'Waking up Yuzu & fishmonger…'));
+      await yieldForLoadingPaint();
+      if (isDisposed) return;
+    }
+    if (vendorUpgradePending) vendorUpgradePending = game!.upgradeVendorsToGlb(1) > 0;
+    if (!headlessShotMode && !isContextLost) {
+      await renderer.compileAsync(scene, camera).catch(() => {});
+      if (isDisposed) return;
+      setLoadingStage(97, 'compiling-characters', L('正在整理小猫毛发…', 'Fluffing up orange fur…'));
+      await yieldForLoadingPaint();
+      if (isDisposed) return;
+    }
+    if (!isContextLost) {
+      renderer.render(scene, camera);
+      game?.markFrameRendered();
+      preview.afterRender();
+    }
+    await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    if (isDisposed) return;
+    setLoadingStage(98, 'assets-ready', L('新鲜鱼摊已开张！', 'Fresh fish stalls are open!'));
+    await yieldForLoadingPaint();
+    if (isDisposed) return;
+    let readyNotified = false;
+    const notifyPlatformReady = (): void => {
+      if (readyNotified || isDisposed) return;
+      readyNotified = true;
+      window.clearTimeout(readyFallbackTimer);
+      readyFallbackTimer = 0;
+      preview.markReady();
+      if (!headlessShotMode && !isLocalStorageAvailable()) {
+        uiController?.showToast({
+          id: -1,
+          text: L(
+            '当前处于无痕或受限浏览环境，进度将在关闭页面后重置',
+            'Private or restricted storage — progress may not save locally',
+          ),
+          tone: 'warn',
+        });
+      }
+    };
+    readyFallbackTimer = window.setTimeout(notifyPlatformReady, 4500);
+    finishLoadingScreen(notifyPlatformReady);
+    lastTs = performance.now();
+    rafId = requestAnimationFrame(renderLoop);
+    if (!headlessShotMode) {
+      backgroundVendorsPending = true;
+      scheduleIdleSecondaryPreloads();
+      game?.startTitleMusic();
+    }
+  });
+}
+
+void bootstrapSceneAndLoading();
 
 if (import.meta.hot) {
   import.meta.hot.accept();
@@ -1064,13 +1577,13 @@ if (import.meta.hot) {
     isDisposed = true;
     window.clearTimeout(bootPreloadTimer);
     window.clearTimeout(heavyPreloadTimer);
+    window.clearTimeout(readyFallbackTimer);
+    window.clearTimeout(idleUiPreloadTimer);
+    window.clearInterval(assetWaitTimer);
     dismissActivePatrolDemo?.();
-    for (const url of patrolVideoBlobUrls.values()) {
-      URL.revokeObjectURL(url);
-    }
-    patrolVideoBlobUrls.clear();
-    patrolVideoLoads.clear();
-    assetPreload.dispose();
+    setBackgroundPreloadPaused(false);
+    flushPatrolDemoClosedWaiters();
+    assetPreload?.dispose();
     cancelAnimationFrame(rafId);
     resizeObserver.disconnect();
     window.removeEventListener('resize', applyViewSize);
@@ -1085,11 +1598,12 @@ if (import.meta.hot) {
     canvas.removeEventListener('webglcontextlost', onContextLost);
     canvas.removeEventListener('webglcontextrestored', onContextRestored);
     delete window.__GAME_PROBE__;
-    unsubProgress();
-    unsubPlatformReport();
+    unsubProgress?.();
+    unsubPlatformReport?.();
+    unsubPlayerChange?.();
     unsubHostMute?.();
     unsubHostPause?.();
-    unsubLocale();
+    unsubLocale?.();
     uiController?.dispose();
     game?.dispose();
     input.dispose();
@@ -1098,6 +1612,8 @@ if (import.meta.hot) {
     preview.dispose();
     progression.dispose();
     platformBridge.dispose();
+    scene.environment = null;
+    warmSkyEnvTexture?.dispose();
     renderer.dispose();
     canvas.remove();
   });

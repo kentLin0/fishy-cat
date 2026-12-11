@@ -127,15 +127,16 @@ export class ChaserMarkers {
     }
     const root = this.root, grid = this.grid;
     const cellW = 148, cellH = 48;
-    const cols = Math.min(this.used, Math.max(2, Math.floor(stage.logical.logicW * 0.65 / cellW)));
-    const rows = Math.ceil(this.used / cols), lines = Math.min(3, rows);
-    root.style.display = ''; root.style.width = `${cols * cellW + (rows > lines ? 12 : 0)}px`;
-    root.style.height = `${lines * cellH}px`; root.style.overflowY = rows > lines ? 'auto' : 'hidden';
-    root.style.pointerEvents = rows > lines ? 'auto' : 'none';
+    const maxCols = Math.min(4, Math.max(2, Math.floor(stage.logical.logicW * 0.65 / cellW)));
+    const maxRows = 2;
+    const sortedMeters = this.meters.slice(0, this.used).sort((a, b) => a - b);
+    const visibleCount = Math.min(sortedMeters.length, maxCols * maxRows);
+    const cols = Math.min(visibleCount, maxCols), rows = Math.ceil(visibleCount / cols);
+    root.style.display = ''; root.style.width = `${cols * cellW}px`;
+    root.style.height = `${rows * cellH}px`; root.style.overflowY = 'hidden';
+    root.style.pointerEvents = 'none';
     grid.style.height = `${rows * cellH}px`;
-    const start = Math.min(rows - lines, Math.floor(root.scrollTop / cellH)) * cols;
-    const n = Math.min((lines + 1) * cols, this.used - start);
-    for (let i = 0; i < n; i++) {
+    for (let i = 0; i < visibleCount; i++) {
       let cell = this.cells[i];
       if (!cell) {
         const node = document.createElement('span');
@@ -145,12 +146,11 @@ export class ChaserMarkers {
         const text = document.createTextNode(''); node.append(arrow, text); grid.append(node);
         cell = this.cells[i] = { node, text };
       }
-      const slot = start + i;
-      cell.node.style.display = 'flex'; cell.node.style.left = `${(slot % cols) * cellW + 3}px`;
-      cell.node.style.top = `${Math.floor(slot / cols) * cellH + 3}px`;
-      const value = `${this.meters[slot]} m`; if (cell.text.data !== value) cell.text.data = value;
+      cell.node.style.display = 'flex'; cell.node.style.left = `${(i % cols) * cellW + 3}px`;
+      cell.node.style.top = `${Math.floor(i / cols) * cellH + 3}px`;
+      const value = `${sortedMeters[i]} m`; if (cell.text.data !== value) cell.text.data = value;
     }
-    for (let i = n; i < this.cells.length; i++) this.cells[i].node.style.display = 'none';
+    for (let i = visibleCount; i < this.cells.length; i++) this.cells[i].node.style.display = 'none';
   }
   hide(): void { if (this.root && this.root.style.display !== 'none') this.root.style.display = 'none'; }
   dispose(): void { this.root?.remove(); this.root = undefined; this.grid = undefined; this.cells.length = this.meters.length = 0; this.used = 0; }

@@ -9,7 +9,6 @@ import {
   SnakeBody,
   createContactShadowMesh,
   createMouthItems,
-  createLightningBoltMesh,
   enableShadows,
   softVolume,
   type CatPoseMetrics,
@@ -1087,10 +1086,8 @@ const CAT_SPECS: Record<CatId, CatAnatomySpec> = {
  * - 全部兼容上墙防盗网连续蛇形变身与高速变白闪电特效，并拥有完整自释放机制。
  */
 export function createDetailedCatModel(catId: CatId, mats: MaterialLibrary): CatRig {
-  if (catId === 'yuzi' || catId === 'lizi' || catId === 'fantuan' || catId === 'yuyuan') {
-    const glbRig = createYuziGlbCatRig(mats, catId);
-    if (glbRig) return glbRig;
-  }
+  const glbRig = createYuziGlbCatRig(mats, catId);
+  if (glbRig) return glbRig;
   const def = getCatDefinition(catId);
   const spec = CAT_SPECS[catId];
   const pal = def.palette;
@@ -1119,7 +1116,7 @@ export function createDetailedCatModel(catId: CatId, mats: MaterialLibrary): Cat
     const m = trackMat(
       new THREE.MeshStandardMaterial({
         color: colorHex,
-        map: map ?? undefined,
+        ...(map ? { map } : {}),
         roughness,
         metalness: 0.02,
         emissive: softWhiteEmissive,
@@ -1700,41 +1697,7 @@ export function createDetailedCatModel(catId: CatId, mats: MaterialLibrary): Cat
 
   const lightningGroup = new THREE.Group();
   lightningGroup.visible = false;
-  const boltTemplates: Array<Array<[number, number, number]>> = [
-    [
-      [-0.24, 0.62, -0.52],
-      [-0.52, 0.78, 0.05],
-      [-0.28, 0.56, 0.62],
-      [-0.56, 0.74, 1.35],
-      [-0.22, 0.48, 2.08],
-    ],
-    [
-      [0.24, 0.62, -0.48],
-      [0.54, 0.82, 0.12],
-      [0.26, 0.58, 0.72],
-      [0.58, 0.76, 1.44],
-      [0.24, 0.5, 2.15],
-    ],
-    [
-      [0, 0.88, -0.42],
-      [-0.22, 1.04, 0.18],
-      [0.24, 0.92, 0.82],
-      [-0.18, 0.98, 1.48],
-      [0.12, 0.74, 2.18],
-    ],
-    [
-      [-0.3, 0.46, -0.18],
-      [0.28, 0.56, 0.42],
-      [-0.26, 0.46, 1.08],
-      [0.32, 0.54, 1.78],
-    ],
-  ];
   const lightningBolts: THREE.Group[] = [];
-  for (const pts of boltTemplates) {
-    const bolt = createLightningBoltMesh(mats, geo, pts, 0.024);
-    lightningGroup.add(bolt);
-    lightningBolts.push(bolt);
-  }
   root.add(lightningGroup);
 
   enableShadows(bodyGroup, true, true);

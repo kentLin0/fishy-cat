@@ -10,7 +10,8 @@ export type CaughtKind = 'vendor' | 'pushed';
 
 /** 原创墙头 DJ 的乐谱。一个小格是半拍；同一个音符驱动主旋律、判定线和横栏。 */
 export type WallKey = 'left' | 'right' | 'up' | 'down';
-export interface WallNote { key: WallKey; tick: number; time: number }
+export type WallNoteSpecial = 'cross' | 'rope_up';
+export interface WallNote { key: WallKey; tick: number; time: number; special?: WallNoteSpecial; holdDuration?: number }
 export const WALL_WINDOW = 0.22;
 const WALL_FIRST_TICK = 2;
 
@@ -36,19 +37,105 @@ export function wallPhrase(visit: number, tickSeconds: number): WallNote[] {
   });
 }
 
-// 第一箭从 0.55 至 0.75 秒开始，随后每两拍一个箭头。
+// 第一箭从 0.55 至 0.75 秒开始，随后每两拍一个箭头，前 4 拍随机方向、末拍固定且唯一为 ↓。
 const WALL_CHART_FIRST_TICK = 3;
+const WALL_CHART_TICKS = [3, 7, 11, 15, 19] as const;
+const WALL_RANDOM_KEYS: readonly WallKey[] = ['left', 'right', 'up'];
 /** 两条口令均在上墙一秒内完成。 */
 export const WALL_CUE_GO_AT = 0.4;
 export const WALL_CUE_END = 0.95;
-const WALL_CHART_HOOKS = ['L...R...U...R...D', 'R...L...U...L...D', 'U...L...U...R...D', 'R...U...L...R...D'] as const;
 
-/** 墙头箭头谱面：四拍准备起步，每个箭头间隔两拍，节奏舒展、留足反应时间。 */
-export function wallChartPhrase(visit: number, tickSeconds: number): WallNote[] {
-  const hook = WALL_CHART_HOOKS[visit % WALL_CHART_HOOKS.length];
-  return Array.from(hook).flatMap((letter, i) => {
-    const tick = WALL_CHART_FIRST_TICK + i;
-    return letter === '.' ? [] : [{ key: WALL_KEYS[letter], tick, time: tick * tickSeconds }];
+export interface WallChartPhraseOptions {
+  /** 伪随机源（默认 Math.random；单测可注入固定序列） */
+  rng?: () => number;
+  /** 需要尽量避开的近期历史谱面键值（如 'left,right,up,left'），防连续上墙重样 */
+  avoidPatterns?: ReadonlySet<string> | readonly string[];
+  /** 教学模式保底至少包含 1 个 'up'（所在位置仍随机），确保新手能学到跳栏 */
+  ensureUp?: boolean;
+  /** 创意 B：跨街晾衣绳配置；若传入则将第 3 拍（slot 2）设为跨街方向音符 cross，可选第 4 拍（slot 3）为绳上跳床单 rope_up */
+  clothesline?: { fromSide: 'left' | 'right'; withObstacle?: boolean };
+}
+
+/** 墙头箭头谱面：四拍准备起步，前 4 拍随机出现 ←/→/↑（防四连全同且避近期重样），第 5 拍唯一固定为 ↓ 存鱼下墙。 */
+export function wallChartPhrase(
+  _visit: number,
+  tickSeconds: number,
+  options: WallChartPhraseOptions = {},
+): WallNote[] {
+  const rawRng = options.rng ?? Math.random;
+  const nextRand = (): number => {
+    const v = rawRng();
+    return Number.isFinite(v) ? Math.min(0.999999, Math.max(0, v)) : 0;
+  };
+  const avoidSet = options.avoidPatterns
+    ? options.avoidPatterns instanceof Set
+      ? options.avoidPatterns
+      : new Set(options.avoidPatterns)
+    : null;
+  const ensureUp = Boolean(options.ensureUp);
+
+  const buildCandidate = (): WallKey[] => {
+    const keys: WallKey[] = [
+      WALL_RANDOM_KEYS[Math.floor(nextRand() * 3)],
+      WALL_RANDOM_KEYS[Math.floor(nextRand() * 3)],
+      WALL_RANDOM_KEYS[Math.floor(nextRand() * 3)],
+      WALL_RANDOM_KEYS[Math.floor(nextRand() * 3)],
+    ];
+    if (ensureUp && !keys.includes('up')) {
+      keys[Math.floor(nextRand() * 4)] = 'up';
+    }
+    if (keys.every((k) => k === keys[0])) {
+      const slotIdx = Math.floor(nextRand() * 4);
+      const alts = WALL_RANDOM_KEYS.filter((k) => k !== keys[0]);
+      keys[slotIdx] = alts[Math.floor(nextRand() * alts.length)];
+    }
+    return keys;
+  };
+
+  let chosen = buildCandidate();
+  if (avoidSet && avoidSet.size > 0) {
+    for (let attempt = 1; attempt < 6; attempt++) {
+      if (!avoidSet.has(chosen.join(','))) break;
+      chosen = buildCandidate();
+    }
+  }
+
+  const clothesline = options.clothesline;
+  if (clothesline) {
+    const crossKey: WallKey = clothesline.fromSide === 'left' ? 'right' : 'left';
+    chosen[2] = crossKey;
+    if (clothesline.withObstacle) {
+      chosen[3] = 'up';
+    }
+    if (chosen.every((k) => k === chosen[0])) {
+      const alts = WALL_RANDOM_KEYS.filter((k) => k !== chosen[2]);
+      chosen[0] = alts[Math.floor(nextRand() * alts.length)];
+    }
+    if (ensureUp && !chosen.includes('up')) {
+      chosen[1] = 'up';
+    }
+  }
+
+  return WALL_CHART_TICKS.map((tick, idx) => {
+    const special: WallNoteSpecial | undefined = clothesline
+      ? idx === 2
+        ? 'cross'
+        : clothesline.withObstacle && idx === 3
+          ? 'rope_up'
+          : undefined
+      : undefined;
+    // 创意 B 方案 A：第 3 拍跨街音符携带长按滑绳时长，有床单时提前收尾给第 4 拍 ↑ 预留换手间隙
+    const holdDuration =
+      special === 'cross'
+        ? (clothesline?.withObstacle ? 2.6 : 2.8) * tickSeconds
+        : undefined;
+    return {
+      key: idx < 4 ? chosen[idx] : 'down',
+      tick,
+      time: tick * tickSeconds,
+      ...(special ? { special } : {}),
+      ...(holdDuration !== undefined ? { holdDuration } : {}),
+    };
   });
 }
 

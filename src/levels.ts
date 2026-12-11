@@ -1,4 +1,5 @@
 import type { StallKind } from './types';
+import type { UiGlyphKind } from './ui/hud-art';
 
 export const TOTAL_LEVELS = 10;
 export const STAGE_TIME_LIMIT_SEC = 60;
@@ -13,7 +14,7 @@ export interface LevelConfig {
   /** 关卡卡片特色标签 */
   featureTag: string;
   /** 卡片主题图标 */
-  icon: string;
+  icon: UiGlyphKind;
   /** 本关需从墙头送回的鱼数 */
   targetFish: number;
   /** 本关限时（秒）；0 表示无限模式 */
@@ -40,6 +41,10 @@ export interface LevelConfig {
   hasGoldenFish: boolean;
   /** 通关后是否触发终章结局动画视频（仅第 10 关） */
   hasEndingVideo: boolean;
+  /** 是否为第 10 关终极 Boss 决战（不限时、果蔬轰击打空总管 20 格血条过关） */
+  isBossLevel?: boolean;
+  /** 终极 Boss 血条上限 */
+  bossMaxHp?: number;
   /** 14 个循环摊位的品类编排（索引 0 固定在左侧最近位置） */
   stallPattern: readonly StallKind[];
 }
@@ -68,10 +73,16 @@ const CHALLENGING_STALL_PATTERN: readonly StallKind[] = [
   'veggie', 'fish', 'bakery', 'fish', 'fruit', 'fish', 'veggie',
 ];
 
-/** 第 8～10 关：闹市密集错摊，配合双倍大金鱼冲刺 */
+/** 第 8～9 关：闹市密集错摊，配合双倍大金鱼冲刺 */
 const MASTER_STALL_PATTERN: readonly StallKind[] = [
   'fish', 'fruit', 'veggie', 'bakery', 'fish', 'fish', 'fruit',
   'veggie', 'bakery', 'fish', 'fruit', 'fish', 'veggie', 'fish',
+];
+
+/** 第 10 关终极 Boss 战：高频水果与蔬菜反击弹药，辅以鱼摊与面包补充护身道具 */
+const BOSS_STALL_PATTERN: readonly StallKind[] = [
+  'fruit', 'veggie', 'fish', 'fruit', 'bakery', 'veggie', 'fruit',
+  'fish', 'veggie', 'fruit', 'veggie', 'bakery', 'fruit', 'veggie',
 ];
 
 export const ALL_LEVELS: readonly LevelConfig[] = [
@@ -80,7 +91,7 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     name: '新手偷鱼课',
     subtitle: '偷到鱼可以上墙，也可以再偷一摊。踩中末拍 ↓，把嘴里的鱼送回家。',
     featureTag: `连偷教学 · ${STAGE_TIME_LIMIT_SEC} 秒`,
-    icon: '🐾',
+    icon: 'paw',
     targetFish: 1,
     timeLimitSec: STAGE_TIME_LIMIT_SEC,
     hasStartCountdown: false,
@@ -101,7 +112,7 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     name: '街巷初探',
     subtitle: '认准菱形鱼牌连偷，追兵太近时用滚橙拉开距离再上墙。',
     featureTag: '滚橙脱身 · 面包护身',
-    icon: '⏱️',
+    icon: 'orange',
     targetFish: 2,
     timeLimitSec: STAGE_TIME_LIMIT_SEC,
     hasStartCountdown: true,
@@ -120,9 +131,9 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
   {
     level: 3,
     name: '早市抢鱼',
-    subtitle: '在四类摊位里认准鱼摊，抢到鱼就能上墙送回。',
-    featureTag: '四类摊位混排',
-    icon: '🐟',
+    subtitle: '拾取街头发光猫薄荷可 4 秒狂奔撞飞追兵，掠过鱼摊直接顺走鲜鱼！',
+    featureTag: '猫薄荷狂奔 · 四摊混排',
+    icon: 'fish',
     targetFish: 3,
     timeLimitSec: STAGE_TIME_LIMIT_SEC,
     hasStartCountdown: true,
@@ -141,9 +152,9 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
   {
     level: 4,
     name: '商贩暴走',
-    subtitle: '商贩提速，路中有双人巡逻。及时上墙，把鱼分趟送回。',
-    featureTag: '暴走追兵 · 双人窄道',
-    icon: '⚡',
+    subtitle: '双人窄道前会刷出猫薄荷花盆助你破局撞飞阿姨，也能趁隙上墙送鱼。',
+    featureTag: '暴走追兵 · 薄荷破窄道',
+    icon: 'bolt',
     targetFish: 3,
     timeLimitSec: STAGE_TIME_LIMIT_SEC,
     hasStartCountdown: true,
@@ -162,9 +173,9 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
   {
     level: 5,
     name: '墙头惊魂',
-    subtitle: '踩准 ↑ 越过横栏，末拍 ↓ 送鱼。金鱼一条算两条。',
+    subtitle: '踩准 ↑ 越过横栏，末拍 ↓ 送鱼；窄道前善用猫薄荷无伤冲刺，金鱼算两条。',
     featureTag: '白墙障碍 · 双倍大金鱼',
-    icon: '🚧',
+    icon: 'barrier',
     targetFish: 4,
     timeLimitSec: STAGE_TIME_LIMIT_SEC,
     hasStartCountdown: true,
@@ -183,16 +194,16 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
   {
     level: 6,
     name: '窄巷突围',
-    subtitle: '摊位越来越近，留意落地后的下一摊，再跑一趟。',
-    featureTag: '紧凑摊位 · 灵活上下墙',
-    icon: '🏘️',
+    subtitle: '墙头新开跨街晾衣绳！踩准跨绳音符飞渡对侧围墙，清除电弧并抖落小鱼干。',
+    featureTag: '跨街晾衣绳 · 紧凑摊位',
+    icon: 'houses',
     targetFish: 4,
     timeLimitSec: STAGE_TIME_LIMIT_SEC,
     hasStartCountdown: true,
     isTutorial: false,
-    baseSpeed: 13.5,
-    vendorBaseSpeed: 15.7,
-    stallSpacing: 14.6,
+    baseSpeed: 13.4,
+    vendorBaseSpeed: 15.6,
+    stallSpacing: 14.8,
     patrolCount: 3,
     patrolSpeedScale: 1.26,
     doublePatrolLane: true,
@@ -204,16 +215,16 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
   {
     level: 7,
     name: '集市急行',
-    subtitle: '鱼摊和水果摊挨得很近，多偷几条一起送回，也要提防摊主抢鱼。',
+    subtitle: '巧用晾衣绳跨街避开高额仇恨，落地瞄准双倍大金鱼一口满载！',
     featureTag: '眼力辨摊 · 极速抢鱼',
-    icon: '👀',
+    icon: 'eyes',
     targetFish: 5,
     timeLimitSec: STAGE_TIME_LIMIT_SEC,
     hasStartCountdown: true,
     isTutorial: false,
-    baseSpeed: 13.8,
-    vendorBaseSpeed: 16.0,
-    stallSpacing: 14.4,
+    baseSpeed: 13.7,
+    vendorBaseSpeed: 15.9,
+    stallSpacing: 14.5,
     patrolCount: 3,
     patrolSpeedScale: 1.32,
     doublePatrolLane: true,
@@ -225,15 +236,15 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
   {
     level: 8,
     name: '电光穿梭',
-    subtitle: '跑速和墙头节拍都更快，越过横栏再踩末拍送鱼。',
-    featureTag: '极速街巷 · 高频墙障',
-    icon: '🌩️',
+    subtitle: '高空晾衣绳中段垂下醒目大床单，踏绳跨街时记得踩准金色 ↑ 凌空翻越！',
+    featureTag: '绳上跃床单 · 高频墙障',
+    icon: 'storm',
     targetFish: 5,
     timeLimitSec: STAGE_TIME_LIMIT_SEC,
     hasStartCountdown: true,
     isTutorial: false,
-    baseSpeed: 14.1,
-    vendorBaseSpeed: 16.3,
+    baseSpeed: 14.0,
+    vendorBaseSpeed: 16.2,
     stallSpacing: 14.2,
     patrolCount: 3,
     patrolSpeedScale: 1.36,
@@ -246,15 +257,15 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
   {
     level: 9,
     name: '满街追兵',
-    subtitle: '借水果和菜叶缠住追兵，带着保住的鱼上墙。',
-    featureTag: '高密错摊 · 极限抢鱼',
-    icon: '🔥',
+    subtitle: '鱼贩会提前铺红圈撒网封路，趁他蓄力时踩水果或蔬菜摊反制打断拿赏金！',
+    featureTag: '鱼贩红圈撒网 · 果蔬反制',
+    icon: 'fire',
     targetFish: 6,
     timeLimitSec: STAGE_TIME_LIMIT_SEC,
     hasStartCountdown: true,
     isTutorial: false,
-    baseSpeed: 14.4,
-    vendorBaseSpeed: 16.6,
+    baseSpeed: 14.2,
+    vendorBaseSpeed: 16.5,
     stallSpacing: 14.0,
     patrolCount: 3,
     patrolSpeedScale: 1.4,
@@ -266,24 +277,26 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
   },
   {
     level: 10,
-    name: '回家开饭',
-    subtitle: '末拍送足最后一篮，安全下墙，跟着猫咪回家开饭。',
-    featureTag: '终章 · 专属温情结局',
-    icon: '🎬',
-    targetFish: 7,
-    timeLimitSec: STAGE_TIME_LIMIT_SEC,
+    name: '终战鱼市总管',
+    subtitle: '没有时间限制，鱼市总管全力穷追不舍！狂踩水果和蔬菜轰击他 20 次打空血条，看喜剧彩蛋收尾！',
+    featureTag: '终章决战 · 20发果蔬击倒总管',
+    icon: 'video',
+    targetFish: 0,
+    timeLimitSec: 0,
     hasStartCountdown: true,
     isTutorial: false,
-    baseSpeed: 14.6,
-    vendorBaseSpeed: 16.8,
+    isBossLevel: true,
+    bossMaxHp: 20,
+    baseSpeed: 14.5,
+    vendorBaseSpeed: 16.7,
     stallSpacing: 13.8,
-    patrolCount: 3,
+    patrolCount: 0,
     patrolSpeedScale: 1.42,
-    doublePatrolLane: true,
+    doublePatrolLane: false,
     baitRingScale: 0.8,
     hasGoldenFish: true,
     hasEndingVideo: true,
-    stallPattern: MASTER_STALL_PATTERN,
+    stallPattern: BOSS_STALL_PATTERN,
   },
 ];
 
@@ -306,9 +319,9 @@ const ENDLESS_STALL_PATTERN: readonly StallKind[] = [
 export const ENDLESS_LEVEL_CONFIG: LevelConfig = {
   level: 0,
   name: '无限模式',
-  subtitle: '速度随时间不断攀升，尽可能多偷鲜鱼冲上全服鱼数榜！',
-  featureTag: '越跑越快 · 无限偷鱼',
-  icon: '⚡',
+  subtitle: '速度随时间攀升，30s/60s/90s/120s 依次解锁猫薄荷、跨街晾衣绳、渔网反制与总管突袭！',
+  featureTag: '事件轮换 · 越跑越快',
+  icon: 'bolt',
   targetFish: 0,
   timeLimitSec: 0,
   hasStartCountdown: true,

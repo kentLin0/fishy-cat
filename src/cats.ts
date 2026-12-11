@@ -60,9 +60,11 @@ export interface CatDefinition {
   name: string;
   breedLabel: string;
   tagline: string;
-  /** 兑换所需鲜鱼条数（0 表示主角默认拥有） */
+  /** 兑换所需鲜鱼条数（0 表示主角默认拥有或特殊途径解锁） */
   price: number;
-  /** 是否在猫舍兑换列表中展示（05 云朵为 false，不列出） */
+  /** 是否通过集齐全部 9 项成就自动免费解锁 */
+  unlockByAllAchievements?: boolean;
+  /** 是否在猫舍兑换列表中展示 */
   listedInShop: boolean;
   /** 是否默认已拥有 */
   defaultUnlocked: boolean;
@@ -92,14 +94,14 @@ export const CAT_DEFINITIONS: Record<CatId, CatDefinition> = {
     defaultUnlocked: true,
     stealCapacity: 2,
     perk: {
-      wallWindowBonusMs: 20,
+      wallWindowBonusMs: 0,
       laneSpeedMul: 1,
       wallSpeedCapMul: 1,
       perfectDashBonusSec: 0,
       stunDurationMul: 1,
       peddlerPushMul: 1,
-      labelZh: '墙头判定窗 +20ms',
-      labelEn: 'Wall beat window +20ms',
+      labelZh: '特爱吃鱼',
+      labelEn: 'Loves eating fish',
     },
     palette: {
       primary: '#ea8934',
@@ -128,14 +130,14 @@ export const CAT_DEFINITIONS: Record<CatId, CatDefinition> = {
     defaultUnlocked: false,
     stealCapacity: 3,
     perk: {
-      wallWindowBonusMs: 0,
+      wallWindowBonusMs: 20,
       laneSpeedMul: 1.15,
       wallSpeedCapMul: 1,
       perfectDashBonusSec: 0,
       stunDurationMul: 1,
       peddlerPushMul: 1,
-      labelZh: '横向变道速度 +15%',
-      labelEn: 'Lateral weave +15%',
+      labelZh: '墙头判定窗 +20ms · 变道 +15%',
+      labelEn: 'Wall beat +20ms · Lateral weave +15%',
     },
     palette: {
       primary: '#efe0c8',
@@ -164,14 +166,14 @@ export const CAT_DEFINITIONS: Record<CatId, CatDefinition> = {
     defaultUnlocked: false,
     stealCapacity: 4,
     perk: {
-      wallWindowBonusMs: 0,
+      wallWindowBonusMs: 20,
       laneSpeedMul: 1,
       wallSpeedCapMul: 1.12,
       perfectDashBonusSec: 0.5,
       stunDurationMul: 1,
       peddlerPushMul: 1,
-      labelZh: '墙头极速 +12% · 完美冲刺更久',
-      labelEn: 'Wall top speed +12% · Longer dash',
+      labelZh: '墙头判定窗 +20ms · 极速 +12% · 冲刺更久',
+      labelEn: 'Wall beat +20ms · Wall speed +12% · Longer dash',
     },
     palette: {
       primary: '#252830',
@@ -200,14 +202,14 @@ export const CAT_DEFINITIONS: Record<CatId, CatDefinition> = {
     defaultUnlocked: false,
     stealCapacity: 5,
     perk: {
-      wallWindowBonusMs: 0,
+      wallWindowBonusMs: 20,
       laneSpeedMul: 1,
       wallSpeedCapMul: 1,
       perfectDashBonusSec: 0,
       stunDurationMul: 0.7,
       peddlerPushMul: 0.55,
-      labelZh: '眩晕 -30% · 挑担抗推减半',
-      labelEn: 'Stun -30% · Half peddler pushback',
+      labelZh: '墙头判定窗 +20ms · 眩晕 -30% · 挑担抗推减半',
+      labelEn: 'Wall beat +20ms · Stun -30% · Half pushback',
     },
     palette: {
       primary: '#a29eb5',
@@ -230,20 +232,21 @@ export const CAT_DEFINITIONS: Record<CatId, CatDefinition> = {
     code: '05',
     name: '云朵',
     breedLabel: '雪白长毛',
-    tagline: '波浪卷刘海与狮鬃大围脖，蓬松如云的隐藏长毛白猫。',
+    tagline: '集齐全部 9 枚成就金币唤醒的蓬松雪白长毛传奇小猫！',
     price: 0,
-    listedInShop: false,
+    unlockByAllAchievements: true,
+    listedInShop: true,
     defaultUnlocked: false,
-    stealCapacity: 2,
+    stealCapacity: 4,
     perk: {
-      wallWindowBonusMs: 0,
-      laneSpeedMul: 1,
-      wallSpeedCapMul: 1,
-      perfectDashBonusSec: 0,
-      stunDurationMul: 1,
-      peddlerPushMul: 1,
-      labelZh: '轻盈隐身小猫',
-      labelEn: 'Fluffy cloud cat',
+      wallWindowBonusMs: 30,
+      laneSpeedMul: 1.15,
+      wallSpeedCapMul: 1.15,
+      perfectDashBonusSec: 0.5,
+      stunDurationMul: 0.65,
+      peddlerPushMul: 0.55,
+      labelZh: '全能传奇 · 判定+30ms · 变道+15% · 极速+15% · 冲刺更久 · 眩晕-35% · 抗推减半',
+      labelEn: 'Legend · Beat +30ms · Weave +15% · Speed +15% · Longer dash · Stun -35% · Half push',
     },
     palette: {
       primary: '#fcfaf5',
@@ -263,12 +266,13 @@ export const CAT_DEFINITIONS: Record<CatId, CatDefinition> = {
   },
 };
 
-/** 猫舍兑换界面公开展示的角色顺序（绝不包含 05 云朵） */
+/** 猫舍兑换界面公开展示的角色顺序 */
 export const SHOP_CAT_LIST: readonly CatDefinition[] = [
   CAT_DEFINITIONS.yuzi,
   CAT_DEFINITIONS.lizi,
   CAT_DEFINITIONS.fantuan,
   CAT_DEFINITIONS.yuyuan,
+  CAT_DEFINITIONS.yunduo,
 ];
 
 export function isCatId(value: unknown): value is CatId {

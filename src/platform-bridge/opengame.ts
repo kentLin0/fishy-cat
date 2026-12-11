@@ -48,6 +48,7 @@ export function createOpenGamePlatformBridge(): PlatformBridge {
   let hostMuted = isEmbedded;
 
   const stateListeners = new Set<(next: PlatformState) => void>();
+  const playerListeners = new Set<(player: { id: string; name: string }) => void>();
   const pauseListeners = new Set<(paused: boolean) => void>();
   const muteListeners = new Set<(muted: boolean) => void>();
   const sdkUnsubs: Array<() => void> = [];
@@ -94,8 +95,20 @@ export function createOpenGamePlatformBridge(): PlatformBridge {
 
     sdkUnsubs.push(
       og.player.onChange((player) => {
-        playerId = typeof player.id === 'string' ? player.id : '';
-        playerName = typeof player.handle === 'string' ? player.handle : '';
+        const nextId = typeof player.id === 'string' ? player.id : '';
+        const nextName = typeof player.handle === 'string' ? player.handle : '';
+        const changed = nextId !== playerId || nextName !== playerName;
+        playerId = nextId;
+        playerName = nextName;
+        if (!disposed && changed) {
+          for (const fn of playerListeners) {
+            try {
+              fn({ id: playerId, name: playerName });
+            } catch {
+              // 忽略单个监听器异常
+            }
+          }
+        }
       }),
     );
 
@@ -165,14 +178,22 @@ export function createOpenGamePlatformBridge(): PlatformBridge {
     configure(_spec: LeaderboardBoardSpec) {
       // 榜单结构已在 opengame.json 静态声明并随 og.init({ manifest }) 注入
     },
-    async report(boardKey: string, score: number): Promise<LeaderboardReportResult> {
+    async report(
+      boardKey: string,
+      score: number,
+      _playerName?: string,
+      metadata?: Record<string, string>,
+    ): Promise<LeaderboardReportResult> {
       await startInit();
       if (!hasLeaderboards) return { result: 'LOCAL_ONLY' };
       const safeScore = Math.floor(score);
       if (!Number.isFinite(safeScore) || safeScore <= 0) {
         return { result: 'INVALID_SCORE' };
       }
-      const res = await og.leaderboard(boardKey).submit(safeScore);
+      const hasMeta = metadata && Object.keys(metadata).length > 0;
+      const res = hasMeta
+        ? await og.leaderboard(boardKey).submit(safeScore, metadata)
+        : await og.leaderboard(boardKey).submit(safeScore);
       if (res.ok) {
         return { result: 'OK' };
       }
@@ -261,6 +282,15 @@ export function createOpenGamePlatformBridge(): PlatformBridge {
         stateListeners.delete(listener);
       };
     },
+    onPlayerChange(listener: (player: { id: string; name: string }) => void) {
+      playerListeners.add(listener);
+      if (playerId || playerName) {
+        listener({ id: playerId, name: playerName });
+      }
+      return () => {
+        playerListeners.delete(listener);
+      };
+    },
     onHostPause(listener: (paused: boolean) => void) {
       pauseListeners.add(listener);
       listener(hostPaused);
@@ -287,6 +317,25 @@ export function createOpenGamePlatformBridge(): PlatformBridge {
       if (disposed || unlockedThisSession.has(id)) return;
       unlockedThisSession.add(id);
       void og.achievements.unlock(id).catch(() => {});
+    },
+    async listAchievements(): Promise<string[]> {
+      if (disposed) return [];
+      await startInit();
+      if (disposed || state !== 'active') return [];
+      try {
+        const res = await og.achievements.list();
+        if (!res.ok || !Array.isArray(res.value)) return [];
+        const ids: string[] = [];
+        for (const item of res.value) {
+          if (item && item.unlocked) {
+            const id = item.achievementId;
+            if (typeof id === 'string' && id) ids.push(id);
+          }
+        }
+        return ids;
+      } catch {
+        return [];
+      }
     },
     connectPreview(_canvas: HTMLCanvasElement, _options: PreviewConnectOptions): PreviewBridge {
       return {
@@ -318,6 +367,7 @@ export function createOpenGamePlatformBridge(): PlatformBridge {
         }
       }
       stateListeners.clear();
+      playerListeners.clear();
       pauseListeners.clear();
       muteListeners.clear();
       og.dispose();

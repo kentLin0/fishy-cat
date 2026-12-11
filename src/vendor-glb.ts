@@ -20,6 +20,7 @@ import {
   type VendorRig,
 } from './geometry';
 import type { StallKind } from './types';
+import { runPausedQueue, waitIfBackgroundPreloadPaused } from './ui/asset-preloader';
 
 export type VendorGlbId = 'fish' | 'fruit' | 'veggie' | 'bakery' | 'auntie';
 
@@ -143,6 +144,39 @@ const VENDOR_SPECS: Record<VendorGlbId, VendorSpec> = {
 };
 
 const ALL_VENDOR_IDS: readonly VendorGlbId[] = ['fish', 'fruit', 'veggie', 'bakery', 'auntie'];
+
+const hasRaf = typeof requestAnimationFrame === 'function';
+function yieldFrames(frames = 1): Promise<void> {
+  return new Promise((resolve) => {
+    let left = Math.max(1, frames);
+    const step = () => {
+      left -= 1;
+      if (left <= 0) {
+        resolve();
+        return;
+      }
+      if (hasRaf) requestAnimationFrame(step);
+      else window.setTimeout(step, 16);
+    };
+    if (hasRaf) requestAnimationFrame(step);
+    else window.setTimeout(step, 16);
+  });
+}
+
+let vendorBakeQueue: Promise<void> = Promise.resolve();
+function enqueueVendorBake<T>(task: () => T): Promise<T> {
+  const run = vendorBakeQueue.then(async () => {
+    await yieldFrames(1);
+    const result = task();
+    await yieldFrames(2);
+    return result;
+  });
+  vendorBakeQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run;
+}
 
 /** 挑担扶杆手的手腕绕小臂轴旋转角（70°：大拇指靠头、四指端正横跨扁担顶面） */
 const CARRY_WRIST_TWIST = (70 * Math.PI) / 180;
@@ -354,10 +388,14 @@ function loadVendorOne(id: VendorGlbId, maxAnisotropy: number): Promise<boolean>
   const spec = VENDOR_SPECS[id];
   const p = getLoader()
     .loadAsync(spec.url)
-    .then((gltf) => {
-      vendorCache.set(id, createHumanoidAutoRigPrototype(gltf.scene, spec.rig, maxAnisotropy));
-      return true;
-    })
+    .then((gltf) =>
+      enqueueVendorBake(() => {
+        if (!vendorCache.has(id)) {
+          vendorCache.set(id, createHumanoidAutoRigPrototype(gltf.scene, spec.rig, maxAnisotropy));
+        }
+        return true;
+      }),
+    )
     .catch((err) => {
       console.warn(`[vendor-glb] 加载商贩 ${id} 失败，保留程序化模型兜底:`, err);
       return false;
@@ -384,24 +422,58 @@ export function preloadBroomGlb(maxAnisotropy = 4): Promise<boolean> {
 }
 
 /**
- * 首屏核心预加载：仅加载首页最先入镜的「卖鱼大叔 + 木柄扫把」，不拖慢开屏速度。
+ * 首屏核心预加载：串行加载「卖鱼大叔 -> 木柄扫把」，仅占用 1 条 HTTP 连接，避免拖慢弱网开屏。
  */
-export function preloadCoreVendorGlbs(maxAnisotropy = 4): Promise<boolean> {
-  return Promise.all([loadVendorOne('fish', maxAnisotropy), preloadBroomGlb(maxAnisotropy)]).then(
-    ([fishOk, broomOk]) => fishOk || broomOk,
-  );
+export async function preloadCoreVendorGlbs(maxAnisotropy = 4): Promise<boolean> {
+  const fishOk = await loadVendorOne('fish', maxAnisotropy);
+  const broomOk = await preloadBroomGlb(maxAnisotropy);
+  return fishOk || broomOk;
 }
 
-/** 后备模型逐个下载、解码与烘焙骨架，不让四个昂贵回调挤在同一批帧内。 */
+/** 后备模型逐个下载、解码与烘焙骨架，错峰分帧让出主线程并在播放规则演示时暂停让路。 */
 export async function preloadRemainingVendorGlbs(
   maxAnisotropy = 4,
   onAnyReady?: (id: VendorGlbId) => void,
   cancelled?: () => boolean,
 ): Promise<void> {
   for (const id of ALL_VENDOR_IDS) {
+    await waitIfBackgroundPreloadPaused();
     if (cancelled?.()) return;
     if (id === 'fish') continue;
-    if (await loadVendorOne(id, maxAnisotropy)) onAnyReady?.(id);
+    if (await loadVendorOne(id, maxAnisotropy)) {
+      onAnyReady?.(id);
+      await yieldFrames(2);
+    }
+  }
+}
+
+export function getRequiredVendorIdsForRun(level: number, mode: 'stage' | 'endless'): VendorGlbId[] {
+  const ids: VendorGlbId[] = ['fish', 'fruit', 'veggie', 'bakery'];
+  if (mode === 'endless' || level >= 2) {
+    ids.push('auntie');
+  }
+  return ids;
+}
+
+export async function ensureVendorGlbsReady(
+  ids: readonly VendorGlbId[],
+  maxAnisotropy = 4,
+  timeoutMs = 4200,
+): Promise<void> {
+  const pending = ids.filter((id) => !vendorCache.has(id));
+  if (pending.length === 0) return;
+  let timer = 0;
+  try {
+    await Promise.race([
+      runPausedQueue(pending, 2, async (id) => {
+        await loadVendorOne(id, maxAnisotropy);
+      }),
+      new Promise<void>((resolve) => {
+        timer = window.setTimeout(resolve, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) window.clearTimeout(timer);
   }
 }
 
@@ -438,7 +510,8 @@ export function createGlbVendorRig(
   root.add(bodyGroup);
 
   // 柔和地面接触影（远处关闭昂贵阴影贴图投射时仍保留立体贴地感）
-  root.add(createContactShadowMesh(mats, geo, 1.48, 1.48));
+  const contactShadow = createContactShadowMesh(mats, geo, 1.48, 1.48);
+  root.add(contactShadow);
 
   // 实例化独立 7 骨 SkinnedMesh（与同款商贩 100% 共享 GPU 顶点缓冲和贴图）
   const rigged = instantiateHumanoidAutoRig(proto);
@@ -578,6 +651,7 @@ export function createGlbVendorRig(
     carryBaseY: carryLocalY,
     carryArmPose,
     armBaseY: spec.rig.shoulderY,
+    contactShadow,
     shadowMeshes,
     bones: rigged.bones,
   };

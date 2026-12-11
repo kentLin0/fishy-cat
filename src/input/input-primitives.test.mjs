@@ -5,7 +5,8 @@ import { build } from 'esbuild';
 
 const built = await build({
   stdin: {
-    contents: "export { normalizeKeyboardCode, sanitizePressTime, createKeyboard, createActionInput } from './input-primitives.ts';",
+    contents:
+      "export { normalizeKeyboardCode, sanitizePressTime, createKeyboard, createActionInput } from './input-primitives.ts'; export { assignKeyBindingWithSwap, DEFAULT_KEY_BINDINGS, formatKeyCodeLabel } from '../settings.ts';",
     resolveDir: fileURLToPath(new URL('.', import.meta.url)),
     loader: 'ts',
   },
@@ -15,9 +16,15 @@ const built = await build({
   format: 'esm',
 });
 
-const { normalizeKeyboardCode, sanitizePressTime, createKeyboard, createActionInput } = await import(
-  `data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`
-);
+const {
+  normalizeKeyboardCode,
+  sanitizePressTime,
+  createKeyboard,
+  createActionInput,
+  assignKeyBindingWithSwap,
+  DEFAULT_KEY_BINDINGS,
+  formatKeyCodeLabel,
+} = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
 
 class FakeTarget {
   constructor() {
@@ -143,4 +150,29 @@ test('sanitizePressTime 屏蔽跨时钟域偏差与未来时间戳，仅采信�
   assert.equal(sanitizePressTime(now - 120_000, now, origin), now);
   assert.equal(sanitizePressTime(-50, now, origin), now);
   assert.equal(sanitizePressTime(Number.NaN, now, origin), now);
+});
+
+test('assignKeyBindingWithSwap 支持键位冲突自动互换 (Swap) 并拒收系统保留键', () => {
+  const base = { ...DEFAULT_KEY_BINDINGS };
+  assert.equal(base.moveLeft, 'KeyA');
+  assert.equal(base.moveRight, 'KeyD');
+
+  // 将左移重映射为已被右移占用的 KeyD：自动互换为 moveLeft=KeyD, moveRight=KeyA
+  const swapped = assignKeyBindingWithSwap(base, 'moveLeft', 'KeyD');
+  assert.ok(swapped);
+  assert.equal(swapped.moveLeft, 'KeyD');
+  assert.equal(swapped.moveRight, 'KeyA');
+  assert.equal(swapped.jumpWall, 'Space');
+  assert.equal(swapped.dropWall, 'KeyS');
+
+  // 支持修饰键/数字键等合法键位
+  const shifted = assignKeyBindingWithSwap(swapped, 'jumpWall', 'ShiftLeft');
+  assert.ok(shifted);
+  assert.equal(shifted.jumpWall, 'ShiftLeft');
+  assert.equal(formatKeyCodeLabel(shifted.jumpWall), 'Shift');
+
+  // 禁止绑定系统功能或全局快捷保留键
+  for (const forbidden of ['Escape', 'Tab', 'Enter', 'KeyP', 'KeyM', 'KeyH', 'F5']) {
+    assert.equal(assignKeyBindingWithSwap(shifted, 'dropWall', forbidden), null);
+  }
 });

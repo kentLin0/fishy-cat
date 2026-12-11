@@ -1,6 +1,91 @@
 /**
- * 玩家无障碍与音画偏好设置（持久化至 localStorage）。
+ * 玩家无障碍、键位自定义与音画偏好设置（持久化至 localStorage）。
  */
+
+export type RemappableAction = 'moveLeft' | 'moveRight' | 'jumpWall' | 'dropWall';
+
+export interface KeyBindingMap {
+  moveLeft: string;
+  moveRight: string;
+  jumpWall: string;
+  dropWall: string;
+}
+
+export const DEFAULT_KEY_BINDINGS: Readonly<KeyBindingMap> = {
+  moveLeft: 'KeyA',
+  moveRight: 'KeyD',
+  jumpWall: 'Space',
+  dropWall: 'KeyS',
+};
+
+const FORBIDDEN_REMAP_CODES = new Set([
+  'Escape',
+  'Tab',
+  'Enter',
+  'NumpadEnter',
+  'KeyP',
+  'KeyM',
+  'KeyH',
+  'MetaLeft',
+  'MetaRight',
+  'ContextMenu',
+  'CapsLock',
+  'NumLock',
+  'ScrollLock',
+]);
+
+export function isValidCustomKeyCode(code: string): boolean {
+  if (!code || FORBIDDEN_REMAP_CODES.has(code)) return false;
+  if (/^F([1-9]|1[0-2])$/.test(code)) return false;
+  return (
+    /^Key[A-Z]$/.test(code) ||
+    /^Digit[0-9]$/.test(code) ||
+    code === 'Space' ||
+    code === 'ShiftLeft' ||
+    code === 'ShiftRight' ||
+    code === 'ControlLeft' ||
+    code === 'ControlRight' ||
+    code === 'AltLeft' ||
+    code === 'AltRight' ||
+    /^Numpad[0-9]$/.test(code) ||
+    /^(Comma|Period|Slash|Semicolon|Quote|BracketLeft|BracketRight)$/.test(code)
+  );
+}
+
+/**
+ * 为指定动作重设按键，若新键正被另一动作占用则自动与原动作互换（Swap），
+ * 确保 4 项核心操作永远两两互不冲突且不留空。返回 null 表示系统保留键不可绑定。
+ */
+export function assignKeyBindingWithSwap(
+  current: KeyBindingMap,
+  action: RemappableAction,
+  rawCode: string,
+): KeyBindingMap | null {
+  if (!isValidCustomKeyCode(rawCode)) return null;
+  const next: KeyBindingMap = { ...current };
+  const prevCode = current[action];
+  if (prevCode === rawCode) return next;
+  const actions: RemappableAction[] = ['moveLeft', 'moveRight', 'jumpWall', 'dropWall'];
+  for (const other of actions) {
+    if (other !== action && next[other] === rawCode) {
+      next[other] = prevCode;
+      break;
+    }
+  }
+  next[action] = rawCode;
+  return next;
+}
+
+export function formatKeyCodeLabel(code: string): string {
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  if (code.startsWith('Numpad')) return `Num${code.slice(6)}`;
+  if (code === 'ShiftLeft' || code === 'ShiftRight') return 'Shift';
+  if (code === 'ControlLeft' || code === 'ControlRight') return 'Ctrl';
+  if (code === 'AltLeft' || code === 'AltRight') return 'Alt';
+  if (code === 'Space') return 'Space';
+  return code;
+}
 
 export interface AccessibilityAndAudioSettings {
   /** 背景音乐相对音量 0..1 */
@@ -11,6 +96,16 @@ export interface AccessibilityAndAudioSettings {
   reduceFlashing: boolean;
   /** 允许镜头震动与冲刺视场微动 */
   cameraShake: boolean;
+  /** 墙头节拍音频延迟校准 (-150..+150 ms) */
+  audioOffsetMs: number;
+  /** 宽松墙头节拍判定窗口（适度放宽上墙按拍容错） */
+  relaxedWallBeat: boolean;
+  /** 纯净无 HUD 视野模式 */
+  zeroHud: boolean;
+  /** 手柄左摇杆死区 (0.10..0.35) */
+  gamepadDeadzone: number;
+  /** 自定义 PC 主按键映射（方向键作为辅助保底始终可用） */
+  keyBindings: KeyBindingMap;
 }
 
 const SETTINGS_STORAGE_KEY = 'fishy_hajimi_settings_v1';
@@ -30,12 +125,41 @@ export function getDefaultSettings(): AccessibilityAndAudioSettings {
     sfxVolume: 1,
     reduceFlashing: sysReduced,
     cameraShake: !sysReduced,
+    audioOffsetMs: 0,
+    relaxedWallBeat: false,
+    zeroHud: false,
+    gamepadDeadzone: 0.2,
+    keyBindings: { ...DEFAULT_KEY_BINDINGS },
   };
 }
 
 function clamp01(v: unknown, fallback: number): number {
   const n = typeof v === 'number' && Number.isFinite(v) ? v : fallback;
   return Math.max(0, Math.min(1, n));
+}
+
+function clampAudioOffsetMs(v: unknown, fallback: number): number {
+  const n = typeof v === 'number' && Number.isFinite(v) ? Math.round(v / 10) * 10 : fallback;
+  return Math.max(-150, Math.min(150, n));
+}
+
+function clampDeadzone(v: unknown, fallback: number): number {
+  const n = typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 20) / 20 : fallback;
+  return Math.max(0.1, Math.min(0.35, n));
+}
+
+function sanitizeKeyBindings(raw: unknown): KeyBindingMap {
+  let result: KeyBindingMap = { ...DEFAULT_KEY_BINDINGS };
+  if (!raw || typeof raw !== 'object') return result;
+  const obj = raw as Partial<Record<RemappableAction, unknown>>;
+  for (const action of ['moveLeft', 'moveRight', 'jumpWall', 'dropWall'] as const) {
+    const val = obj[action];
+    if (typeof val === 'string') {
+      const updated = assignKeyBindingWithSwap(result, action, val);
+      if (updated) result = updated;
+    }
+  }
+  return result;
 }
 
 export function loadGameSettings(): AccessibilityAndAudioSettings {
@@ -49,6 +173,11 @@ export function loadGameSettings(): AccessibilityAndAudioSettings {
       sfxVolume: clamp01(parsed.sfxVolume, defaults.sfxVolume),
       reduceFlashing: typeof parsed.reduceFlashing === 'boolean' ? parsed.reduceFlashing : defaults.reduceFlashing,
       cameraShake: typeof parsed.cameraShake === 'boolean' ? parsed.cameraShake : defaults.cameraShake,
+      audioOffsetMs: clampAudioOffsetMs(parsed.audioOffsetMs, defaults.audioOffsetMs),
+      relaxedWallBeat: typeof parsed.relaxedWallBeat === 'boolean' ? parsed.relaxedWallBeat : defaults.relaxedWallBeat,
+      zeroHud: typeof parsed.zeroHud === 'boolean' ? parsed.zeroHud : defaults.zeroHud,
+      gamepadDeadzone: clampDeadzone(parsed.gamepadDeadzone, defaults.gamepadDeadzone),
+      keyBindings: sanitizeKeyBindings(parsed.keyBindings),
     };
   } catch {
     return defaults;

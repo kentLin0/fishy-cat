@@ -1,3 +1,5 @@
+import type { UiGlyphKind } from './ui/hud-art';
+
 /**
  * 9 项技巧成就清单（与 opengame.json `achievements[].id` 严格对齐）。
  */
@@ -15,7 +17,7 @@ export type AchievementId =
 
 export interface AchievementMeta {
   id: AchievementId;
-  icon: string;
+  icon: UiGlyphKind;
   titleZh: string;
   titleEn: string;
   descZh: string;
@@ -25,7 +27,7 @@ export interface AchievementMeta {
 export const ACHIEVEMENTS: readonly AchievementMeta[] = [
   {
     id: 'stage_1_clear',
-    icon: '🐟',
+    icon: 'fish',
     titleZh: '初试偷鱼',
     titleEn: 'First Catch',
     descZh: '通关第 1 关，带着第一条鲜鱼回家',
@@ -33,7 +35,7 @@ export const ACHIEVEMENTS: readonly AchievementMeta[] = [
   },
   {
     id: 'stage_5_clear',
-    icon: '⚡',
+    icon: 'bolt',
     titleZh: '墙头杂技师',
     titleEn: 'Alley Acrobat',
     descZh: '突破墙头横栏，通关第 5 关',
@@ -41,7 +43,7 @@ export const ACHIEVEMENTS: readonly AchievementMeta[] = [
   },
   {
     id: 'all_stages_clear',
-    icon: '🎉',
+    icon: 'party',
     titleZh: '猫咪一家团圆宴',
     titleEn: 'Feast for the Family',
     descZh: '通关全部 10 关，解锁温馨团圆结局',
@@ -49,7 +51,7 @@ export const ACHIEVEMENTS: readonly AchievementMeta[] = [
   },
   {
     id: 'big_haul',
-    icon: '🧺',
+    icon: 'basket',
     titleZh: '满载而归',
     titleEn: 'Big Haul',
     descZh: '单趟上墙一次安全送回至少 3 条鱼',
@@ -57,7 +59,7 @@ export const ACHIEVEMENTS: readonly AchievementMeta[] = [
   },
   {
     id: 'perfect_wall',
-    icon: '✨',
+    icon: 'sparkle',
     titleZh: '零失误节拍猫',
     titleEn: 'Purrfect Rhythm',
     descZh: '一轮墙头拍点全部命中并踩中末拍下墙',
@@ -65,7 +67,7 @@ export const ACHIEVEMENTS: readonly AchievementMeta[] = [
   },
   {
     id: 'shock_survivor',
-    icon: '🔋',
+    icon: 'battery',
     titleZh: '电光求生王',
     titleEn: 'Shock Survivor',
     descZh: '在关内被通电围墙电晕掉鱼后仍成功过关',
@@ -73,7 +75,7 @@ export const ACHIEVEMENTS: readonly AchievementMeta[] = [
   },
   {
     id: 'fruit_trickster',
-    icon: '🍊',
+    icon: 'orange',
     titleZh: '蔬果捣蛋鬼',
     titleEn: 'Produce Prankster',
     descZh: '累计 3 次用滚橙或菜叶准确砸晕追兵',
@@ -81,7 +83,7 @@ export const ACHIEVEMENTS: readonly AchievementMeta[] = [
   },
   {
     id: 'cat_collector',
-    icon: '🐱',
+    icon: 'cat',
     titleZh: '猫舍新伙伴',
     titleEn: 'Alley Crew',
     descZh: '在猫舍使用鲜鱼兑换解锁任意一只新猫',
@@ -89,7 +91,7 @@ export const ACHIEVEMENTS: readonly AchievementMeta[] = [
   },
   {
     id: 'endless_10',
-    icon: '🏆',
+    icon: 'trophy',
     titleZh: '无限十鱼传说',
     titleEn: 'Endless Legend',
     descZh: '在无限模式单局安全送回至少 10 条鱼',

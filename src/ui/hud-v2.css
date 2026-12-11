@@ -88,11 +88,34 @@
   position: absolute;
   border: 18px solid transparent;
   border-radius: 24px;
-  background: url('../assets/ui/hud/frames/card-rect.png') center / 100% 100% no-repeat border-box;
+  background: url('../assets/ui/hud/frames/card-rect.webp') center / 100% 100% no-repeat border-box;
   box-shadow: none;
   backdrop-filter: none;
   filter: drop-shadow(0 8px 16px rgba(56, 34, 14, 0.24));
   color: #523722;
+}
+
+/* 真·纯净无 HUD 模式（H 键/设置开关）：隐藏全部屏幕上 HUD 与非必要提示，保留清晰街景视野 */
+[data-layer='hud'].is-zero-hud .hud-stats,
+[data-layer='hud'].is-zero-hud .hud-timer-pill,
+[data-layer='hud'].is-zero-hud .hud-boss-bar,
+[data-layer='hud'].is-zero-hud .hud-mechanic-pill,
+[data-layer='hud'].is-zero-hud .hud-aggro,
+[data-layer='hud'].is-zero-hud .controls-hint,
+[data-layer='hud'].is-zero-hud .hud-top-actions,
+[data-layer='hud'].is-zero-hud .start-countdown-layer,
+[data-layer='hud'].is-zero-hud .final-ten-layer,
+[data-layer='hud'].is-zero-hud .wall-rhythm:not(.wall-rhythm-tutorial),
+[data-clean-view='1'] .cat-toast,
+[data-clean-view='1'] .achievement-toast,
+[data-clean-view='1'] .hit-edge-arc,
+[data-clean-view='1'] .fx-danger,
+[data-clean-view='1'] .fx-speed,
+[data-clean-view='1'] .bank-flight-fish {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  transition: opacity 160ms ease;
 }
 
 /* 猫开始走向洞口时，留出读完最后一次入篮数字的时间。 */
@@ -109,23 +132,32 @@
   }
 }
 
-/* ── 3. 左上「01 行程统计」卡片 ── */
+/* ── 3. 左上「01 行程统计」紧凑卡片（去用时与距离，整合嘴里状态） ── */
 .cat-hud .hud-stats {
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 0;
-  padding: 2px 8px 0;
-  min-width: 452px;
-  max-width: 512px;
+  gap: 4px;
+  padding: 3px 10px 4px;
+  min-width: 248px;
+  max-width: 390px;
 }
 
 .hud-stats-top {
-  display: grid;
-  grid-template-columns: minmax(max-content, 1.18fr) repeat(2, minmax(max-content, 1fr));
-  align-items: start;
-  gap: 12px;
-  padding: 2px 4px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 2px 4px 4px;
+}
+
+.hud-stat-col.hud-stat-fish {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
 }
 
 .hud-col-title {
@@ -198,8 +230,9 @@
 .hud-stats-bottom {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   padding: 0 2px 2px;
 }
 
@@ -213,7 +246,7 @@
   padding: 2px 14px;
   border: 6px solid transparent;
   border-radius: 999px;
-  background: url('../assets/ui/hud/parts/pill-mint.png') center / 100% 100% no-repeat border-box;
+  background: url('../assets/ui/hud/parts/pill-mint.webp') center / 100% 100% no-repeat border-box;
   box-shadow: none;
   font-family: 'Fredoka', 'ZCOOL KuaiLe', system-ui, sans-serif;
   font-size: 21px;
@@ -242,7 +275,7 @@
 }
 
 .cat-hud .endless-hud-chip.is-gold {
-  background-image: url('../assets/ui/hud/parts/pill-gold.png');
+  background-image: url('../assets/ui/hud/parts/pill-gold.webp');
   color: #805c27;
 }
 
@@ -299,14 +332,14 @@
 .cat-hud .fish-goal-bar {
   height: 14px;
   border-radius: 999px;
-  background: url('../assets/ui/hud/parts/bar-track.png') center / 100% 100% no-repeat;
+  background: url('../assets/ui/hud/parts/bar-track.webp') center / 100% 100% no-repeat;
   overflow: hidden;
 }
 
 .cat-hud .fish-goal-bar-fill {
   height: 100%;
   border-radius: 999px;
-  background: url('../assets/ui/hud/parts/bar-escape.png') left center / 100% 100% no-repeat;
+  background: url('../assets/ui/hud/parts/bar-escape.webp') left center / 100% 100% no-repeat;
   transition: width 220ms ease;
 }
 
@@ -321,7 +354,7 @@
   padding: 0 28px;
   border: 14px solid transparent;
   border-radius: 999px;
-  background: url('../assets/ui/hud/frames/card-capsule.png') center / 100% 100% no-repeat border-box;
+  background: url('../assets/ui/hud/frames/card-capsule.webp') center / 100% 100% no-repeat border-box;
   box-shadow: none;
   backdrop-filter: none;
   filter: drop-shadow(0 8px 14px rgba(56, 34, 14, 0.25));
@@ -390,14 +423,22 @@
   color: #aa4029;
 }
 
-/* ── 5. 右上「02 商贩追击」卡片 ── */
+/* ── 5. 右上「02 商贩追击」卡片（空闲安静时视觉弱化让路） ── */
 .cat-hud .hud-aggro {
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 8px;
   padding: 2px 8px 2px;
-  min-width: 378px;
-  max-width: 420px;
+  min-width: 320px;
+  max-width: 390px;
+  transform-origin: top right;
+  transition: opacity 220ms ease, transform 220ms ease, filter 220ms ease;
+}
+
+.cat-hud .hud-aggro.is-calm {
+  opacity: 0.64;
+  transform: scale(0.95);
+  filter: drop-shadow(0 4px 8px rgba(56, 34, 14, 0.16)) saturate(0.84);
 }
 
 .cat-hud .hud-aggro .aggro-row {
@@ -451,7 +492,7 @@
   width: 100%;
   height: 14px;
   border-radius: 999px;
-  background: url('../assets/ui/hud/parts/bar-track.png') center / 100% 100% no-repeat;
+  background: url('../assets/ui/hud/parts/bar-track.webp') center / 100% 100% no-repeat;
   box-shadow: none;
   border: none;
   overflow: hidden;
@@ -460,32 +501,57 @@
 .cat-hud .hud-aggro .bar-fill.hate-fill {
   height: 100%;
   border-radius: 999px;
-  background: url('../assets/ui/hud/parts/bar-heat.png') left center / 100% 100% no-repeat;
+  background: url('../assets/ui/hud/parts/bar-heat.webp') left center / 100% 100% no-repeat;
   box-shadow: none;
 }
 
 .cat-hud .hud-aggro .bar-fill.escape-fill {
   height: 100%;
   border-radius: 999px;
-  background: url('../assets/ui/hud/parts/bar-escape.png') left center / 100% 100% no-repeat;
+  background: url('../assets/ui/hud/parts/bar-escape.webp') left center / 100% 100% no-repeat;
   box-shadow: none;
 }
 
-/* 叼鱼上墙暖米内凹提示槽 */
+/* 叼鱼上墙紧凑胶囊（现已并入左上卡片底部） */
 .cat-hud .carry-pill {
-  display: flex;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 7px 14px;
-  margin: 2px 0 0;
-  border-radius: 15px;
-  background: rgba(242, 224, 189, 0.72);
-  border: 1.5px solid rgba(196, 160, 114, 0.56);
-  box-shadow: inset 0 2px 4px rgba(132, 92, 46, 0.12);
+  gap: 5px;
+  padding: 3px 10px;
+  margin: 0;
+  border-radius: 999px;
+  background: rgba(242, 224, 189, 0.78);
+  border: 1.5px solid rgba(196, 160, 114, 0.6);
+  box-shadow: inset 0 1px 3px rgba(132, 92, 46, 0.12);
   color: #5c3f24;
-  font-size: 20px;
+  font-size: 16px;
   font-weight: 800;
+  white-space: nowrap;
+}
+.cat-hud .carry-ico {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  display: inline-block;
+  vertical-align: middle;
+}
+.cat-hud .carry-cap {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 250, 236, 0.72);
+  color: #8b4714;
+  font-family: 'Fredoka', system-ui, sans-serif;
+  font-size: 14px;
+  font-weight: 700;
+}
+.cat-hud .carry-bread {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.cat-hud .carry-sep {
+  opacity: 0.7;
 }
 
 .cat-hud .carry-pill.is-golden {
@@ -595,7 +661,7 @@
   padding: 2px 14px 4px;
   border: 18px solid transparent;
   border-radius: 22px;
-  background: url('../assets/ui/hud/frames/card-rect.png') center / 100% 100% no-repeat border-box;
+  background: url('../assets/ui/hud/frames/card-rect.webp') center / 100% 100% no-repeat border-box;
   box-shadow: none;
   backdrop-filter: none;
   filter: drop-shadow(0 10px 18px rgba(56, 34, 14, 0.28));
@@ -664,11 +730,11 @@
 }
 
 .gc-key-pill.is-gold {
-  background-image: url('../assets/ui/hud/parts/pill-gold.png');
+  background-image: url('../assets/ui/hud/parts/pill-gold.webp');
 }
 
 .gc-key-pill.is-mint {
-  background-image: url('../assets/ui/hud/parts/pill-mint.png');
+  background-image: url('../assets/ui/hud/parts/pill-mint.webp');
 }
 
 .gc-key-pill.is-up {
@@ -726,14 +792,14 @@
   margin-top: 0;
   border: 12px solid transparent;
   border-radius: 999px;
-  background: url('../assets/ui/hud/frames/card-capsule.png') center / 100% 100% no-repeat border-box;
+  background: url('../assets/ui/hud/frames/card-capsule.webp') center / 100% 100% no-repeat border-box;
   box-shadow: none;
   backdrop-filter: none;
   filter: drop-shadow(0 6px 14px rgba(52, 32, 12, 0.24));
 }
 
 .snr-unlocked-pill {
-  background: url('../assets/ui/hud/parts/pill-mint.png') center / 100% 100% no-repeat border-box;
+  background: url('../assets/ui/hud/parts/pill-mint.webp') center / 100% 100% no-repeat border-box;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -867,21 +933,12 @@
   transition: transform 110ms cubic-bezier(0.34, 1.56, 0.64, 1), filter 120ms ease, box-shadow 110ms ease;
 }
 
-.cat-hud .hud-help-btn {
+.cat-hud .hud-help-btn,
+.cat-hud .hud-exit-btn {
   width: 62px;
   height: 62px;
   padding: 0;
   flex: none;
-}
-
-.cat-hud .hud-exit-btn {
-  gap: 8px;
-  min-height: 62px;
-  padding: 8px 22px;
-  font-size: 24px;
-  font-weight: 700;
-  line-height: 1;
-  white-space: nowrap;
 }
 
 .cat-hud .hud-help-btn:hover,
@@ -913,46 +970,79 @@
 }
 
 .hud-exit-ico {
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   flex: none;
   color: #a94f23;
 }
 
 #game[data-platform='mobile'] .cat-hud .hud-top-actions {
-  gap: 14px;
+  gap: 10px;
 }
 
 #game[data-platform='mobile'] .cat-hud .hud-help-btn,
 #game[data-platform='mobile'] .cat-hud .hud-exit-btn {
-  border-width: 4.5px;
+  position: relative;
+  border-width: 3.5px;
   box-shadow:
-    inset 0 3px 2px #fffdf6,
-    inset 0 0 0 2px rgba(255, 232, 184, 0.88),
-    0 6px 0 #a66531,
-    0 10px 20px rgba(68, 38, 12, 0.3);
+    inset 0 2px 2px #fffdf6,
+    inset 0 0 0 2px rgba(255, 232, 184, 0.86),
+    0 4px 0 #a66531,
+    0 7px 14px rgba(68, 38, 12, 0.24);
 }
 
-#game[data-platform='mobile'] .cat-hud .hud-help-btn {
-  width: var(--touch-min-design-px, 124px);
-  height: var(--touch-min-design-px, 124px);
+#game[data-platform='mobile'] .cat-hud .hud-help-btn::before,
+#game[data-platform='mobile'] .cat-hud .hud-exit-btn::before {
+  content: '';
+  position: absolute;
+  inset: -12px -4px;
+  border-radius: 999px;
 }
 
+#game[data-platform='mobile'] .cat-hud .hud-help-btn,
 #game[data-platform='mobile'] .cat-hud .hud-exit-btn {
-  min-height: var(--touch-min-design-px, 124px);
-  padding: 12px 30px;
-  font-size: 32px;
-  gap: 10px;
+  width: 72px;
+  height: 72px;
+  padding: 0;
 }
 
-#game[data-platform='mobile'] .hud-help-ico {
-  width: 42px;
-  height: 42px;
-}
-
+#game[data-platform='mobile'] .hud-help-ico,
 #game[data-platform='mobile'] .hud-exit-ico {
-  width: 34px;
-  height: 34px;
+  width: 32px;
+  height: 32px;
+}
+
+#game[data-platform='mobile'] #ui-stage .cat-hud .hud-aggro {
+  justify-content: center;
+  border-width: 14px;
+  padding: 2px 12px 4px;
+  gap: 6px;
+  box-sizing: border-box;
+}
+
+#game[data-platform='mobile'] #ui-stage .cat-hud .hud-aggro .hud-ico-md {
+  height: 22px;
+}
+
+#game[data-platform='mobile'] #ui-stage .cat-hud .hud-aggro .hud-aggro-title,
+#game[data-platform='mobile'] #ui-stage .cat-hud .hud-aggro .hud-escape-title {
+  font-size: 20px;
+}
+
+#game[data-platform='mobile'] #ui-stage .cat-hud .hud-aggro .aggro-num {
+  font-size: 26px;
+}
+
+#game[data-platform='mobile'] #ui-stage .cat-hud .hud-aggro .bar-track {
+  height: 13px;
+}
+
+#game[data-platform='mobile'] #ui-stage .cat-hud .hud-timer-pill {
+  box-sizing: border-box;
+  height: auto;
+  min-height: 86px;
+  padding: 6px 24px;
+  border-width: 14px;
 }
 
 /* ── 11. 局内暂停退出确认弹窗（市井 3D 软黏土木摊 + 顶部小橘猫，极简鱼数与存留后果，同时保留 settingsModal 复用基础类） ── */
@@ -1324,11 +1414,65 @@
 
 .pause-stall-actions {
   width: 100%;
-  max-width: 720px;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 24px;
+  max-width: 560px;
+  display: flex;
+  flex-direction: column;
   align-items: center;
+  gap: 12px;
+}
+
+.pause-wood-btn.is-resume {
+  max-width: 360px;
+}
+
+.pause-secondary-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.pause-mini-dot {
+  color: rgba(142, 92, 42, 0.55);
+  font-weight: 900;
+  font-size: 18px;
+  user-select: none;
+}
+
+.pause-mini-action {
+  border: 2px solid transparent;
+  background: rgba(255, 249, 234, 0.72);
+  color: #7c4c1e;
+  font-family: var(--ui-font-art);
+  font-size: 20px;
+  font-weight: 700;
+  padding: 6px 15px;
+  border-radius: 999px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 120ms ease, background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.pause-mini-action:hover {
+  background: #fff7e2;
+  color: #5c320d;
+  transform: translateY(-1px);
+}
+
+.pause-mini-action:active {
+  transform: scale(0.95);
+}
+
+.pause-mini-action.is-quit-link {
+  color: #b4432a;
+}
+
+.pause-mini-action.is-armed {
+  background: #d8432b;
+  border-color: #ffe2b8;
+  color: #fffef8;
+  box-shadow: 0 3px 10px rgba(176, 40, 20, 0.34);
 }
 
 .pause-wood-btn {
@@ -1461,16 +1605,26 @@
 }
 
 #game[data-platform='mobile'] .pause-stall-actions {
-  max-width: 760px;
-  gap: 20px;
+  max-width: 620px;
+  gap: 14px;
+}
+
+#game[data-platform='mobile'] .pause-wood-btn.is-resume {
+  max-width: 420px;
+}
+
+#game[data-platform='mobile'] .pause-mini-action {
+  font-size: 24px;
+  min-height: 52px;
+  padding: 8px 18px;
 }
 
 #game[data-platform='mobile'] .pause-wood-btn {
-  min-height: max(124px, var(--touch-min-design-px, 124px));
+  min-height: max(112px, var(--touch-min-design-px, 112px));
 }
 
 #game[data-platform='mobile'] .pause-wood-btn-label {
-  font-size: 31px;
+  font-size: 33px;
 }
 
 #ui-stage[data-orientation='portrait'] .pause-stall-stage {
@@ -1479,4 +1633,141 @@
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .pause-stall-stage {
   width: 1080px;
+}
+
+.hud-mechanic-pill {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 5px 16px;
+  border-radius: 999px;
+  border: 2.5px solid #ffd88a;
+  background: rgba(58, 36, 18, 0.9);
+  color: #fff6dc;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 4px 12px rgba(34, 18, 8, 0.36);
+}
+.hud-mechanic-pill .mech-ico {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  display: inline-block;
+  vertical-align: middle;
+}
+.hud-mechanic-pill[data-tone="frenzy"] {
+  border-color: #7df5a2;
+  background: rgba(14, 72, 39, 0.92);
+  color: #dcffe8;
+}
+.hud-mechanic-pill[data-tone="groggy"] {
+  border-color: #d6b6ff;
+  background: rgba(58, 38, 84, 0.92);
+  color: #f3e8ff;
+}
+.hud-mechanic-pill[data-tone="warn"] {
+  border-color: #ffb86b;
+  background: rgba(114, 34, 12, 0.94);
+  color: #ffebd6;
+}
+.hud-mechanic-pill[data-tone="boss"] {
+  border-color: #ff6959;
+  background: rgba(132, 20, 18, 0.95);
+  color: #ffe8e5;
+}
+.hud-mechanic-pill[data-tone="stage"] {
+  border-color: #ffda7a;
+  background: rgba(68, 44, 16, 0.9);
+  color: #fff2c2;
+}
+
+/* ── 第 10 关顶部中央「鱼市总管 20 格血条」暖木赤金面板 ── */
+.cat-hud .hud-boss-bar {
+  position: absolute;
+  top: 32px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 316px;
+  max-width: 416px;
+  padding: 2px 14px 4px;
+  border: 14px solid transparent;
+  border-radius: 22px;
+  background: url('../assets/ui/hud/frames/card-rect.webp') center / 100% 100% no-repeat border-box;
+  filter: drop-shadow(0 8px 16px rgba(56, 34, 14, 0.3));
+  pointer-events: none;
+  transition: transform 140ms ease, filter 160ms ease;
+}
+
+.cat-hud .hud-boss-bar.is-hit {
+  transform: translateX(-50%) scale(1.06);
+  filter: drop-shadow(0 0 14px rgba(255, 86, 48, 0.72));
+}
+
+.hud-boss-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hud-boss-icon {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+}
+
+.hud-boss-title {
+  flex: 1;
+  font-family: var(--ui-font-art);
+  font-size: 18px;
+  font-weight: 800;
+  color: #7c2015;
+  text-align: left;
+  line-height: 1.1;
+  text-shadow: 0 1px 0 rgba(255, 250, 236, 0.85);
+}
+
+.hud-boss-hp-num {
+  font-family: 'Fredoka', system-ui, sans-serif;
+  font-size: 20px;
+  font-weight: 800;
+  color: #a92718;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.hud-boss-track {
+  width: 100%;
+  height: 14px;
+  border-radius: 999px;
+  background: rgba(82, 46, 20, 0.24);
+  box-shadow: inset 0 2px 4px rgba(42, 20, 8, 0.28);
+  overflow: hidden;
+  padding: 2px;
+}
+
+.hud-boss-fill {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #df3226 0%, #f9682e 55%, #ffc542 100%);
+  box-shadow: inset 0 2px 2px rgba(255, 245, 210, 0.45);
+  transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+#ui-stage[data-orientation='portrait'] .cat-hud .hud-boss-bar {
+  min-width: 280px;
+  max-width: 440px;
 }

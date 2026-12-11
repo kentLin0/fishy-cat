@@ -211,43 +211,43 @@ const LEVEL_EN_COPY: Record<number, LocalizedLevelCopy> = {
   },
   3: {
     name: 'Morning Rush',
-    subtitle: 'Pick out the fish stalls and take your catch up the wall.',
-    featureTag: '4 Stall Types Mixed',
+    subtitle: 'Grab glowing catnip pots for 4s frenzy—bash vendors and snatch fish straight off the stall!',
+    featureTag: 'Catnip Frenzy · 4 Stalls',
   },
   4: {
     name: 'Vendor Fury',
-    subtitle: 'Dodge paired patrols and bank smaller catches before the vendors close in.',
-    featureTag: 'Fast Chasers · Twin Crowds',
+    subtitle: 'Catnip pots spawn ahead of paired patrols to smash through bottlenecks, or climb the wall.',
+    featureTag: 'Twin Crowds · Catnip Key',
   },
   5: {
     name: 'Wall Hazards',
-    subtitle: 'Hit ↑ to clear a barrier, then ↓ on the last beat to bank your fish. Gold counts double.',
+    subtitle: 'Hop barriers with ↑ and bank on ↓. Use catnip pots before double patrols—golden fish count double!',
     featureTag: 'Wall Blocks · 2x Golden Fish',
   },
   6: {
     name: 'Tight Alley',
-    subtitle: 'The stalls are closer now. Look for your next catch as you land.',
-    featureTag: 'Dense Stalls · Quick Drops',
+    subtitle: 'Clotheslines now span the street! Hit the cross beat to zip across walls and discharge electricity.',
+    featureTag: 'Cross-Street Clothesline',
   },
   7: {
     name: 'Market Dash',
-    subtitle: 'Watch for golden fish. Carry more in one trip if you can hold off the vendors.',
+    subtitle: 'Cross on clotheslines to lose heat and carry double-value golden fish in a clutch trip.',
     featureTag: 'Closely Spaced Stalls',
   },
   8: {
     name: 'Bolt Weave',
-    subtitle: 'The street and wall beats are faster. Clear each barrier before the final ↓.',
-    featureTag: 'High Speed · Frequent Blocks',
+    subtitle: 'Hanging sheets block the clothesline midpoint—hit gold ↑ to hop mid-cross before banking!',
+    featureTag: 'Mid-Rope Sheet · Fast Wall',
   },
   9: {
     name: 'Full Pursuit',
-    subtitle: 'Use fruit and leaves to slow pursuers, then bank the fish you kept.',
-    featureTag: 'Dense Decoys · Clutch Heist',
+    subtitle: 'Vendors cast red-ring fishnets! Smash fruit or veggie stalls while they wind up to counter for +1 fish.',
+    featureTag: 'Net Hazards · Produce Counter',
   },
   10: {
-    name: 'Dinner Time',
-    subtitle: 'Bank the last catch and drop from the wall to follow the cat home for dinner.',
-    featureTag: 'Finale · Heartwarming Ending',
+    name: 'Boss Showdown',
+    subtitle: 'No timer! The relentless Market Boss will never let up—smash 20 fruit & veggie stalls to drain his HP and trigger the comedy splash!',
+    featureTag: 'Final Boss · 20 Produce Hits',
   },
 };
 
@@ -288,8 +288,8 @@ const CAT_EN_COPY: Record<CatId, LocalizedCatCopy> = {
   },
   yunduo: {
     name: 'Cloud',
-    breedLabel: 'White Longhair',
-    tagline: 'Fluffy snowy mane and wavy bangs—a hidden cloud-like feline.',
+    breedLabel: 'Snowy Longhair',
+    tagline: 'Fluffy snowy longhair legend unlocked by collecting all 9 achievement coins!',
   },
 };
 

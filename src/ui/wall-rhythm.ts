@@ -1,5 +1,6 @@
 import { getUiStage } from '../display/ui-stage';
 import { L } from '../i18n';
+import type { ActiveInputDevice } from '../input/input-layer';
 import { WALL_CUE_END, WALL_CUE_GO_AT, WALL_WINDOW, type WallKey, type WallNote } from '../sfx';
 import { hudIconHtml } from './hud-art';
 import './wall-rhythm.css';
@@ -8,11 +9,51 @@ const ARROW: Record<WallKey, string> = { left: '←', right: '→', up: '↑', d
 const LINE = 12; // 百分比；所有箭头的中心在到拍瞬间和竖线重合。
 const VISIBLE_TICKS = 8;
 
-function waitPromptForKey(key: WallKey): string {
+function waitPromptForKey(key: WallKey, device: ActiveInputDevice, special?: WallNote['special']): string {
+  if (special === 'cross') {
+    const dir = key === 'right' ? '→' : '←';
+    if (device === 'xbox') return L(`按住 ${dir} 不放滑绳跨街！`, `Hold ${dir} Cross Rope!`);
+    if (device === 'playstation') return L(`按住 ${dir} 不放滑绳跨街！`, `Hold ${dir} Cross Rope!`);
+    return L(`按住 ${dir} 不放滑绳跨街！`, `Hold ${dir} Cross Rope!`);
+  }
+  if (special === 'rope_up') {
+    if (device === 'xbox') return L('松手点 ↑ / Y 越床单！', 'Release & Tap ↑ / Y!');
+    if (device === 'playstation') return L('松手点 ↑ / △ 越床单！', 'Release & Tap ↑ / △!');
+    return L('松手点 ↑ 越床单！', 'Release & Tap ↑!');
+  }
+  if (device === 'xbox') {
+    if (key === 'left') return L('按 ← / X 左移', 'Tap ← / X');
+    if (key === 'right') return L('按 → / B 右移', 'Tap → / B');
+    if (key === 'up') return L('按 ↑ / Y 跳栏！', 'Tap ↑ / Y Jump!');
+    return L('按 ↓ / A 送鱼！', 'Tap ↓ / A Bank!');
+  }
+  if (device === 'playstation') {
+    if (key === 'left') return L('按 ← / □ 左移', 'Tap ← / □');
+    if (key === 'right') return L('按 → / ○ 右移', 'Tap → / ○');
+    if (key === 'up') return L('按 ↑ / △ 跳栏！', 'Tap ↑ / △ Jump!');
+    return L('按 ↓ / ✕ 送鱼！', 'Tap ↓ / ✕ Bank!');
+  }
   if (key === 'left') return L('按 ← 左移', 'Tap ←');
   if (key === 'right') return L('按 → 右移', 'Tap →');
   if (key === 'up') return L('按 ↑ 跳栏！', 'Tap ↑ Jump!');
   return L('按 ↓ 送鱼！', 'Tap ↓ Bank!');
+}
+
+function buildHelpText(
+  tutorialMode: boolean,
+  mobile: boolean,
+  device: ActiveInputDevice,
+  dropHintKey?: string,
+): string {
+  const key = mobile
+    ? '↓'
+    : dropHintKey ||
+      (device === 'playstation' ? '↓ / ✕' : device === 'xbox' ? '↓ / A' : '↓ / S');
+  return tutorialMode
+    ? device === 'xbox' || device === 'playstation'
+      ? L('慢动作教学：箭头到黄线时按对应方向键或手柄按键', 'Slow-mo: tap matching direction or button at the gold line')
+      : L('慢动作教学：箭头到黄线时按对应方向键', 'Slow-mo: tap arrow at the gold line')
+    : L(`末拍 ${key} 下墙存鱼，早按或漏按会晕`, `Bank and drop on final ${key}. Early or late: stun`);
 }
 
 function ariaForKey(key: WallKey): string {
@@ -22,60 +63,130 @@ function ariaForKey(key: WallKey): string {
   return L('末拍存鱼并下墙', 'Bank fish and drop on the final beat');
 }
 
+interface CarriageView {
+  root: HTMLElement;
+  btn: HTMLButtonElement;
+  tail: HTMLElement | null;
+  fill: HTMLElement | null;
+  baseTailPct: number;
+}
+
 /** 只在一次上墙期间挂载；沿用同一个 HUD 层，无自建渲染或计时循环。 */
 export class WallRhythmHud {
   private readonly root = document.createElement('div');
   private readonly rail: HTMLElement;
   private readonly cue: HTMLElement;
   private readonly counter: HTMLElement;
-  private views: HTMLElement[] = [];
+  private readonly helpEl: HTMLElement;
+  private device: ActiveInputDevice;
+  private dropHintKey?: string;
+  private views: CarriageView[] = [];
   private responseUntil = -1;
   private response = '';
   private nudgeUntil = -1;
   private nudgeText = '';
 
   constructor(
-    mobile: boolean,
+    private readonly mobile: boolean,
     private readonly tickSeconds: number,
     private readonly tutorialMode: boolean,
     private readonly onKey: (key: WallKey, eventTime: number) => void,
+    dropHintKey?: string,
+    initialDevice: ActiveInputDevice = 'keyboard',
+    private readonly onKeyRelease?: (key: WallKey) => void,
   ) {
+    this.device = initialDevice;
+    this.dropHintKey = dropHintKey;
     this.root.className = `wall-rhythm${mobile ? ' wall-rhythm-mobile' : ''}${tutorialMode ? ' wall-rhythm-tutorial' : ''}`;
     this.root.dataset.qa = 'wall-rhythm';
-    const key = mobile ? '↓' : '↓ / S';
-    const help = tutorialMode
-      ? L('慢动作教学：箭头到黄线时按对应方向键', 'Slow-mo guide: tap the arrow at the gold line')
-      : L(`末拍 ${key} 下墙存鱼，早按或漏按会晕`, `Bank and drop on final ${key}. Early or late: stun`);
+    const help = buildHelpText(tutorialMode, mobile, initialDevice, dropHintKey);
     this.root.innerHTML = `<div class="wr-cue"></div><div class="wr-board"><div class="wr-head"><b>${hudIconHtml('bolt')} ${L('墙头节拍', 'WALL BEAT')}</b><span>${help}</span><strong></strong></div><div class="wr-rail"><i class="wr-line"></i></div></div>`;
     this.rail = this.root.querySelector('.wr-rail')!;
     this.cue = this.root.querySelector('.wr-cue')!;
     this.counter = this.root.querySelector('.wr-head strong')!;
+    this.helpEl = this.root.querySelector('.wr-head span')!;
     getUiStage().layer('hud').append(this.root);
   }
 
+  setInputDevice(device: ActiveInputDevice, dropHintKey?: string): void {
+    if (this.device === device && this.dropHintKey === dropHintKey) return;
+    this.device = device;
+    this.dropHintKey = dropHintKey;
+    this.helpEl.textContent = buildHelpText(this.tutorialMode, this.mobile, device, dropHintKey);
+  }
+
   batch(notes: readonly WallNote[]): void {
-    for (const el of this.views) el.remove();
+    for (const v of this.views) v.root.remove();
+    const travel = VISIBLE_TICKS * this.tickSeconds;
     this.views = notes.map(note => {
       const el = document.createElement('div');
       el.className = 'wr-carriage';
       el.dataset.key = note.key;
       el.dataset.tick = String(note.tick);
+      if (note.special) el.dataset.special = note.special;
+      const isHold = note.special === 'cross' && Boolean(note.holdDuration && note.holdDuration > 0);
+      let baseTailPct = 0;
+      let tail: HTMLElement | null = null;
+      let fill: HTMLElement | null = null;
+      if (isHold && note.holdDuration) {
+        el.dataset.hold = '1';
+        baseTailPct = (note.holdDuration / travel) * (92 - LINE);
+        tail = document.createElement('span');
+        tail.className = 'wr-hold-tail';
+        tail.style.width = `${baseTailPct.toFixed(3)}%`;
+        fill = document.createElement('i');
+        fill.className = 'wr-hold-fill';
+        const endKnob = document.createElement('b');
+        endKnob.className = 'wr-hold-end';
+        tail.append(fill, endKnob);
+        el.append(tail);
+      }
+
       const cap = document.createElement('button');
       cap.type = 'button';
-      cap.setAttribute('aria-label', ariaForKey(note.key));
+      const baseAria = ariaForKey(note.key);
+      cap.setAttribute(
+        'aria-label',
+        note.special === 'cross'
+          ? L('长按沿晾衣绳跨街甩开追兵并清除对侧通电', 'Hold to cross clothesline and clear opposite wall')
+          : note.special === 'rope_up'
+            ? L('松手起跳越过晾衣绳大床单', 'Release and hop over clothesline sheet')
+            : baseAria,
+      );
+      let pointerHeld = false;
+      const release = (): void => {
+        if (!pointerHeld) return;
+        pointerHeld = false;
+        this.onKeyRelease?.(note.key);
+      };
       cap.addEventListener('pointerdown', event => {
         if (!event.isPrimary || event.button !== 0) return;
         event.preventDefault();
         event.stopPropagation();
+        pointerHeld = true;
+        try {
+          cap.setPointerCapture(event.pointerId);
+        } catch {
+          /* ignore */
+        }
         this.onKey(note.key, event.timeStamp);
       });
+      cap.addEventListener('pointerup', release);
+      cap.addEventListener('pointercancel', release);
+      cap.addEventListener('lostpointercapture', release);
       cap.addEventListener('click', event => {
         if (!event.detail) this.onKey(note.key, event.timeStamp);
       });
       cap.textContent = ARROW[note.key];
+      if (isHold) {
+        const badge = document.createElement('span');
+        badge.className = 'wr-hold-badge';
+        badge.textContent = L('按住', 'HOLD');
+        cap.append(badge);
+      }
       el.append(cap);
       this.rail.append(el);
-      return el;
+      return { root: el, btn: cap, tail, fill, baseTailPct };
     });
   }
 
@@ -95,10 +206,21 @@ export class WallRhythmHud {
     cursor: number,
     time: number,
     combo: number,
-    opts?: { tutorial?: boolean; waiting?: boolean },
+    opts?: {
+      tutorial?: boolean;
+      waiting?: boolean;
+      windowSec?: number;
+      holdingIndex?: number;
+      holdProgress?: number;
+      ropePhase?: 'none' | 'holding' | 'await_jump' | 'vaulting' | 'done' | 'aborted';
+    },
   ): void {
     const nowSec = performance.now() * 0.001;
     const waiting = Boolean(opts?.waiting);
+    const win = opts?.windowSec ?? WALL_WINDOW;
+    const holdingIndex = opts?.holdingIndex ?? -1;
+    const holdProgress = Math.max(0, Math.min(1, opts?.holdProgress ?? 0));
+    const ropePhase = opts?.ropePhase ?? 'none';
     const next = notes[cursor];
     let text: string;
     let state: string;
@@ -106,8 +228,15 @@ export class WallRhythmHud {
       text = this.nudgeText;
       state = 'nudge';
     } else if (waiting && next) {
-      text = waitPromptForKey(next.key);
+      text = waitPromptForKey(next.key, this.device, next.special);
       state = 'wait';
+    } else if (ropePhase === 'holding' && holdingIndex >= 0 && notes[holdingIndex]) {
+      const dir = notes[holdingIndex].key === 'right' ? '→' : '←';
+      text = L(`按住 ${dir} 滑行中…`, `HOLD ${dir}…`);
+      state = 'cross';
+    } else if (ropePhase === 'await_jump') {
+      text = L('松手点 ↑ 越床单！', 'TAP ↑ HOP SHEET!');
+      state = 'rope_up';
     } else if (time < this.responseUntil) {
       text = this.response;
       state = 'hit';
@@ -117,6 +246,13 @@ export class WallRhythmHud {
     } else if (time < WALL_CUE_END) {
       text = 'GO';
       state = 'go';
+    } else if (next?.special === 'cross' && time >= next.time - 0.68) {
+      const dir = next.key === 'right' ? '→' : '←';
+      text = L(`长按 ${dir} 滑绳跨街！`, `HOLD ${dir} CROSS!`);
+      state = 'cross';
+    } else if (next?.special === 'rope_up' && time >= next.time - 0.45) {
+      text = L('松手点 ↑ 越床单！', 'TAP ↑ HOP SHEET!');
+      state = 'rope_up';
     } else {
       text = '';
       state = '';
@@ -133,17 +269,34 @@ export class WallRhythmHud {
     this.root.classList.toggle('wr-waiting', waiting);
     this.root.classList.toggle(
       'wr-in-window',
-      waiting || (!!next && time >= next.time - WALL_WINDOW && time <= next.time + WALL_WINDOW),
+      waiting || ropePhase === 'holding' || (!!next && time >= next.time - win && time <= next.time + win),
     );
     const travel = VISIBLE_TICKS * this.tickSeconds;
     for (let i = 0; i < notes.length; i++) {
-      const el = this.views[i];
-      el.hidden = i < cursor;
-      el.classList.toggle('is-wait-target', waiting && i === cursor);
-      if (!el.hidden) {
+      const v = this.views[i];
+      const isHolding = i === holdingIndex;
+      v.root.hidden = i < cursor && !isHolding;
+      v.root.classList.toggle('is-wait-target', waiting && i === cursor);
+      v.root.classList.toggle('is-holding', isHolding);
+      if (!v.root.hidden) {
         const rawPct = LINE + (notes[i].time - time) * (92 - LINE) / travel;
         const offsetPct = waiting && i === cursor ? Math.max(LINE, rawPct) : rawPct;
-        el.style.transform = `translateX(${offsetPct.toFixed(3)}%)`;
+        v.root.style.transform = `translateX(${offsetPct.toFixed(3)}%)`;
+        if (v.tail) {
+          if (isHolding && offsetPct < LINE) {
+            const clipPct = Math.max(0, Math.min(v.baseTailPct, LINE - offsetPct));
+            v.btn.style.left = `${clipPct.toFixed(3)}%`;
+            v.tail.style.left = `${clipPct.toFixed(3)}%`;
+            v.tail.style.width = `${Math.max(0, v.baseTailPct - clipPct).toFixed(3)}%`;
+          } else {
+            v.btn.style.left = '';
+            v.tail.style.left = '';
+            v.tail.style.width = `${v.baseTailPct.toFixed(3)}%`;
+          }
+          if (v.fill) {
+            v.fill.style.width = isHolding ? `${(holdProgress * 100).toFixed(1)}%` : '0%';
+          }
+        }
       }
     }
   }

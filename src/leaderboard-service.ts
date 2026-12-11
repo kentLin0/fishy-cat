@@ -93,19 +93,27 @@ export class GameLeaderboardService {
   }
 
   /** 上报绝对纪录，平台重连和读回云存档时重放不会累加。 */
-  async reportRecords(progress: Pick<PlayerProgressState, 'levelBestTimesMs' | 'endlessBestFish' | 'bestTotalClearMs'>): Promise<void> {
+  async reportRecords(
+    progress: Pick<PlayerProgressState, 'levelBestTimesMs' | 'endlessBestFish' | 'bestTotalClearMs'> &
+      Partial<Pick<PlayerProgressState, 'selectedCat'>>,
+  ): Promise<void> {
     if (!this.board.supported || !this.bridge.isReady()) return;
+    const meta = progress.selectedCat ? { character: progress.selectedCat } : undefined;
     const tasks = [
-      this.reportBest(BOARD_KEY_FASTEST_ALL, progress.bestTotalClearMs),
-      this.reportBest(BOARD_KEY_ENDLESS_FISH, progress.endlessBestFish),
+      this.reportBest(BOARD_KEY_FASTEST_ALL, progress.bestTotalClearMs, meta),
+      this.reportBest(BOARD_KEY_ENDLESS_FISH, progress.endlessBestFish, meta),
     ];
     for (const [level, ms] of Object.entries(progress.levelBestTimesMs)) {
-      tasks.push(this.reportBest(boardKeyForLevel(Number(level)), ms));
+      tasks.push(this.reportBest(boardKeyForLevel(Number(level)), ms, meta));
     }
     await Promise.all(tasks);
   }
 
-  private async reportBest(boardKey: string, score: number): Promise<void> {
+  private async reportBest(
+    boardKey: string,
+    score: number,
+    metadata?: Record<string, string>,
+  ): Promise<void> {
     const key = `${this.bridge.getPlayerId()}/${boardKey}`;
     const { sortOrder, scoreRange: [minimum, maximum] } = boardSpec(boardKey);
     if (!Number.isSafeInteger(score) || score < minimum || score > maximum) return;
@@ -114,7 +122,7 @@ export class GameLeaderboardService {
     if (confirmed !== undefined && bestOf(score, confirmed) === confirmed) return;
     const current = this.pending.get(key);
     if (current && bestOf(current.score, score) === current.score) return current.request;
-    const request = this.board.report(boardKey, score, this.bridge.getPlayerName() || undefined)
+    const request = this.board.report(boardKey, score, this.bridge.getPlayerName() || undefined, metadata)
       .then(result => {
         if (result.result === 'OK') this.reported.set(key, bestOf(this.reported.get(key) ?? score, score));
       }).catch(() => { /* 本机保留纪录，后续结算或重连会重试。 */ });

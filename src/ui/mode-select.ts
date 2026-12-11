@@ -21,7 +21,6 @@ interface ModeCardRefs {
   badge: HTMLSpanElement;
   nameEl: HTMLHeadingElement;
   chipPrimary: HTMLSpanElement;
-  chipSecondary: HTMLSpanElement;
 }
 
 /**
@@ -71,7 +70,6 @@ export class HomeModeSelector {
               <h3 class="mode3d-name" data-role="mode-name" data-text="闯关模式">闯关模式</h3>
               <div class="mode3d-meta-row">
                 <span class="mode3d-chip" data-role="mode-chip-1">${hudIconHtml('paw', 'chip-ico')} 含新手课</span>
-                <span class="mode3d-chip" data-role="mode-chip-2">${hudIconHtml('clock', 'chip-ico')} ${STAGE_TIME_LIMIT_SEC} 秒送鱼</span>
               </div>
             </div>
           </div>
@@ -100,7 +98,6 @@ export class HomeModeSelector {
               <h3 class="mode3d-name" data-role="mode-name" data-text="无限模式">无限模式</h3>
               <div class="mode3d-meta-row">
                 <span class="mode3d-chip" data-role="mode-chip-1">${hudIconHtml('bolt', 'chip-ico')} 极速提速</span>
-                <span class="mode3d-chip" data-role="mode-chip-2">${hudIconHtml('trophy', 'chip-ico')} 鱼数排行</span>
               </div>
             </div>
           </div>
@@ -115,7 +112,6 @@ export class HomeModeSelector {
       const badge = slot.querySelector<HTMLSpanElement>('[data-role="mode-badge"]')!;
       const nameEl = slot.querySelector<HTMLHeadingElement>('[data-role="mode-name"]')!;
       const chipPrimary = slot.querySelector<HTMLSpanElement>('[data-role="mode-chip-1"]')!;
-      const chipSecondary = slot.querySelector<HTMLSpanElement>('[data-role="mode-chip-2"]')!;
 
       slot.addEventListener('pointerenter', (event) => {
         if (event.pointerType === 'touch') return;
@@ -140,7 +136,7 @@ export class HomeModeSelector {
         this.handlers.onEnterMode(mode);
       });
 
-      return { slot, card, badge, nameEl, chipPrimary, chipSecondary };
+      return { slot, card, badge, nameEl, chipPrimary };
     };
 
     this.cards = {
@@ -205,8 +201,7 @@ export class HomeModeSelector {
     stageRefs.chipPrimary.innerHTML =
       cleared > 0
         ? `${hudIconHtml('paw', 'chip-ico')} ${L(`已通 ${cleared}/${TOTAL_LEVELS}`, `${cleared}/${TOTAL_LEVELS} Clear`)}`
-        : `${hudIconHtml('paw', 'chip-ico')} ${L('含新手课', 'With Guide')}`;
-    stageRefs.chipSecondary.innerHTML = `${hudIconHtml('clock', 'chip-ico')} ${L(`${STAGE_TIME_LIMIT_SEC} 秒送鱼`, `${STAGE_TIME_LIMIT_SEC}s to Bank`)}`;
+        : `${hudIconHtml('paw', 'chip-ico')} ${L('选关挑战', 'Pick Stage')}`;
     stageRefs.slot.setAttribute(
       'aria-label',
       L(`进入闯关模式（已通 ${cleared}/${TOTAL_LEVELS} 关）`, `Enter Stage Mode (${cleared}/${TOTAL_LEVELS} cleared)`),
@@ -221,8 +216,7 @@ export class HomeModeSelector {
     endlessRefs.chipPrimary.innerHTML =
       endlessBest > 0
         ? `${hudIconHtml('fish', 'chip-ico')} ${L(`最高 ${endlessBest} 条`, `Best ${endlessBest}`)}`
-        : `${hudIconHtml('bolt', 'chip-ico')} ${L('极速提速', 'Speed Ramp')}`;
-    endlessRefs.chipSecondary.innerHTML = `${hudIconHtml('trophy', 'chip-ico')} ${L('鱼数排行', 'Fish Rank')}`;
+        : `${hudIconHtml('bolt', 'chip-ico')} ${L('即点即跑', 'Instant Run')}`;
     endlessRefs.slot.setAttribute(
       'aria-label',
       L(

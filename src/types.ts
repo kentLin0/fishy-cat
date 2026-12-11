@@ -19,6 +19,9 @@ export type CaughtKind =
   | 'patrol'
   | 'timeout';
 
+export type BossAttackState = 'none' | 'charge' | 'net' | 'wall_slam';
+export type BossPhaseState = 'inactive' | 'pursuit' | 'windup' | 'strike' | 'staggered' | 'finale_splash';
+
 export type GuideStep = 'none' | 'steer_to_fish' | 'chain_choice' | 'wall_beat';
 
 export type GuideHighlightTarget = 'move' | 'jumpWall' | 'wallLeft' | 'wallRight' | 'wallUp' | 'dropWall';
@@ -43,6 +46,10 @@ export interface GuidePromptState {
   message: string;
   /** 当前被要求操作的高亮控件/按键目标 */
   highlightTarget: GuideHighlightTarget | null;
+  /** 特殊跨街晾衣绳引导类型（'cross'=长按滑绳，'rope_up'=松手跳床单） */
+  wallSpecial?: 'cross' | 'rope_up' | null;
+  /** 长按滑绳当前填充进度 (0..1) */
+  holdProgress?: number;
 }
 
 export interface GameConfig {
@@ -161,6 +168,30 @@ export interface HudSnapshot {
   totalFishEarned: number;
   /** 第一关交互式实操引导状态 */
   guide: GuidePromptState;
+  /** 第 3 关起猫薄荷狂奔剩余秒数 */
+  catnipRemaining?: number;
+  /** 猫薄荷结束后迷糊降速剩余秒数 */
+  catnipGroggyRemaining?: number;
+  /** 本局处于激活的跨街晾衣绳横穿中 */
+  ropeCrossing?: boolean;
+  /** 本局在场的预警红圈数量 */
+  activeNetWarnings?: number;
+  /** 本局当前猫咪嘴里最大偷窃容量 */
+  stealCapacity?: number;
+  /** 本局累计额外赏金鱼数（结算清零 pendingBonusFish 前锁定保留） */
+  runBonusFish?: number;
+  /** 本局过关星级（1..3，未过关时为 0） */
+  clearStars?: number;
+  /** 第 10 关/无限事件鱼市总管状态 */
+  isBossLevel?: boolean;
+  bossActive?: boolean;
+  bossState?: BossPhaseState;
+  bossAttack?: BossAttackState;
+  bossHp?: number;
+  bossMaxHp?: number;
+  bossHits?: number;
+  /** 无限模式当前事件解锁阶段（0..4） */
+  endlessEventStage?: 0 | 1 | 2 | 3 | 4;
 }
 
 export interface ToastNotice {
@@ -168,6 +199,8 @@ export interface ToastNotice {
   text: string;
   tone: 'score' | 'warn' | 'danger' | 'boost';
 }
+
+export type DamageDirection = 'left' | 'right' | 'top' | 'bottom';
 
 export interface GameProbeSnapshot {
   engine: 'js3d';
@@ -246,6 +279,28 @@ export interface GameProbeSnapshot {
     catX: number;
     catY: number;
     catZ: number;
+    /** 四大关卡新机制调试与 E2E 黑盒探针字段 */
+    catnipRemaining?: number;
+    catnipGroggyRemaining?: number;
+    catnipPickups?: number;
+    catnipKnocks?: number;
+    ropeCrossing?: boolean;
+    ropeCrossCount?: number;
+    hasClotheslineThisWall?: boolean;
+    activeNetWarnings?: number;
+    activeLandedNets?: number;
+    netCounters?: number;
+    netHits?: number;
+    isBossLevel?: boolean;
+    bossActive?: boolean;
+    bossState?: BossPhaseState;
+    bossAttack?: BossAttackState;
+    bossHp?: number;
+    bossMaxHp?: number;
+    bossHits?: number;
+    bossStaggers?: number;
+    bossSplashPlayed?: boolean;
+    endlessEventStage?: 0 | 1 | 2 | 3 | 4;
   };
   guide: GuidePromptState;
   audio: {

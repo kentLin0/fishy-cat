@@ -2,7 +2,7 @@
   "$schema": "https://opengame.io/schema/opengame.json",
   "title": "Fishy Cat",
   "tagline": "Snatch fresh fish, nail rhythmic wall-top dashes, dodge electrified rails, and outrun angry vendors!",
-  "description": "Dash down sunlit 3D market alleys as four unlockable cats with unique perks! Steal fresh fish and golden double-fish from street stalls, vault onto white walls for rhythm-synced lightning dashes, discharge alternating electrified rails, distract pursuing vendors with tossed fruit, and bring home the big haul across 10 handcrafted time-of-day stages plus an Endless Rush mode.",
+  "description": "Dash down sunlit 3D market alleys as five playable cats with unique perks! Steal fresh fish and golden double-fish from street stalls, vault onto white walls for rhythm-synced lightning dashes, discharge alternating electrified rails, distract pursuing vendors with tossed fruit, and bring home the big haul across 10 handcrafted time-of-day stages plus an Endless Rush mode.",
   "genre": "action-adventure",
   "kind": "game",
   "build": {

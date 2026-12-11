@@ -143,7 +143,11 @@ export class GuideOverlay {
   }
 
   setBannerTop(topLogicPx: number): void {
-    this.banner.style.top = `${Math.max(120, Math.round(topLogicPx))}px`;
+    this.banner.style.top = `${Math.max(48, Math.round(topLogicPx))}px`;
+  }
+
+  getBannerSize(): { w: number; h: number } {
+    return { w: this.banner.offsetWidth, h: this.banner.offsetHeight };
   }
 
   update(state: GuidePromptState): void {
@@ -162,9 +166,10 @@ export class GuideOverlay {
     this.banner.classList.toggle('is-slowmo', state.slowMo);
     this.banner.classList.toggle('is-waiting-pause', state.waitingForInput);
 
-    // 3 步进度指示按设计稿使用 done / now / later 矢量符号
+    // 3 步进度指示仅在多步新手课时展示；第 6/8 关单点技巧教学隐藏圆点
+    this.dotsHost.classList.toggle('hidden', state.totalSteps <= 1);
     const clampedStep = Math.max(1, Math.min(state.totalSteps, state.stepIndex || 1));
-    if (clampedStep !== this.lastDotStep) {
+    if (state.totalSteps > 1 && clampedStep !== this.lastDotStep) {
       this.lastDotStep = clampedStep;
       let dotsHtml = '';
       for (let idx = 1; idx <= state.totalSteps; idx++) {
@@ -174,7 +179,7 @@ export class GuideOverlay {
       this.dotsHost.innerHTML = dotsHtml;
     }
 
-    const stepKey = `${state.step}|${state.steerDir ?? ''}|${state.wallKey ?? ''}|${state.waitingForInput ? '1' : '0'}|${state.highlightTarget ?? ''}`;
+    const stepKey = `${state.step}|${state.steerDir ?? ''}|${state.wallKey ?? ''}|${state.wallSpecial ?? ''}|${state.waitingForInput ? '1' : '0'}|${state.highlightTarget ?? ''}`;
     if (stepKey !== this.lastStepKey) {
       this.lastStepKey = stepKey;
       this.bannerText.innerHTML = this.renderIconCue(state);
@@ -236,18 +241,37 @@ export class GuideOverlay {
               ? '↑ / W'
               : '↓ / S';
       const badgeCls = `gc-wall-badge is-${k}${state.waitingForInput ? ' is-waiting' : ''}`;
-      const actionText = state.waitingForInput
-        ? k === 'up'
-          ? L(`⏸ 已暂停 · 按 ${glyph} 跳过横栏`, `⏸ Paused · Tap ${glyph} to jump`)
-          : k === 'down'
-            ? L(`⏸ 已暂停 · 按 ${glyph} 下墙送鱼过关`, `⏸ Paused · Tap ${glyph} to bank & win`)
-            : k === 'left'
-              ? L(`⏸ 已暂停 · 按 ${glyph} 左移`, `⏸ Paused · Tap ${glyph}`)
-              : L(`⏸ 已暂停 · 按 ${glyph} 右移`, `⏸ Paused · Tap ${glyph}`)
-        : L(`慢动作 · 准备按 ${glyph}`, `Slow-mo · Get ready for ${glyph}`);
-      const subHint = state.waitingForInput && mobile
-        ? `<small class="gc-wall-sub">${L('点击发光箭头或下方方向键均可', 'Tap the glowing arrow or arrow keys below')}</small>`
-        : '';
+      let actionText = '';
+      let subHintText = '';
+      if (state.wallSpecial === 'cross') {
+        actionText = state.waitingForInput
+          ? L(`⏸ 停顿 · 按住 ${glyph} 不放滑绳`, `⏸ Paused · Hold ${glyph} to slide`)
+          : L(`慢动作 · 准备长按 ${glyph}`, `Slow-mo · Ready to hold ${glyph}`);
+        subHintText = state.waitingForInput
+          ? L('一直按住直到长条滑完再松手', 'Hold until the bar reaches the end')
+          : '';
+      } else if (state.wallSpecial === 'rope_up') {
+        actionText = state.waitingForInput
+          ? L(`⏸ 停顿 · 松手点 ${glyph} 越床单`, `⏸ Paused · Release & tap ${glyph}`)
+          : L(`慢动作 · 准备点 ${glyph} 跳床单`, `Slow-mo · Ready to tap ${glyph}`);
+        subHintText = state.waitingForInput
+          ? L('松开方向键，点 1 下 ↑ 飞越大床单', 'Release arrow and tap ↑ over the sheet')
+          : '';
+      } else {
+        actionText = state.waitingForInput
+          ? k === 'up'
+            ? L(`⏸ 已暂停 · 按 ${glyph} 跳过横栏`, `⏸ Paused · Tap ${glyph} to jump`)
+            : k === 'down'
+              ? L(`⏸ 已暂停 · 按 ${glyph} 下墙送鱼过关`, `⏸ Paused · Tap ${glyph} to bank & win`)
+              : k === 'left'
+                ? L(`⏸ 已暂停 · 按 ${glyph} 左移`, `⏸ Paused · Tap ${glyph}`)
+                : L(`⏸ 已暂停 · 按 ${glyph} 右移`, `⏸ Paused · Tap ${glyph}`)
+          : L(`慢动作 · 准备按 ${glyph}`, `Slow-mo · Get ready for ${glyph}`);
+        subHintText = state.waitingForInput && mobile
+          ? L('点击发光箭头或下方方向键均可', 'Tap the glowing arrow or arrow keys below')
+          : '';
+      }
+      const subHint = subHintText ? `<small class="gc-wall-sub">${subHintText}</small>` : '';
       return `<div class="gc-wall-cue"><span class="${badgeCls}">${badgeLabel}</span><span class="gc-wall-text"><strong>${actionText}</strong>${subHint}</span></div>`;
     }
     if (state.step === 'chain_choice') {

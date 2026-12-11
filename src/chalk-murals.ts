@@ -1,0 +1,245 @@
+import * as THREE from 'three';
+import chalkYuziUrl from './assets/textures/chalk-murals/chalk-yuzi.webp';
+import chalkLiziUrl from './assets/textures/chalk-murals/chalk-lizi.webp';
+import chalkFantuanUrl from './assets/textures/chalk-murals/chalk-fantuan.webp';
+import chalkYuyuanUrl from './assets/textures/chalk-murals/chalk-yuyuan.webp';
+import chalkYunduoUrl from './assets/textures/chalk-murals/chalk-yunduo.webp';
+import chalkFamilyUrl from './assets/textures/chalk-murals/chalk-family.webp';
+
+export type ChalkMuralId = 'yuzi' | 'lizi' | 'fantuan' | 'yuyuan' | 'yunduo' | 'family';
+
+export interface ChalkMuralEntry {
+  readonly id: ChalkMuralId;
+  readonly material: THREE.MeshStandardMaterial;
+  readonly aspect: number;
+  readonly wide: boolean;
+}
+
+export interface ChalkMuralLibrary {
+  readonly entries: readonly ChalkMuralEntry[];
+  readonly ready: Promise<void>;
+  dispose(): void;
+}
+
+interface ChalkMuralSpec {
+  readonly id: ChalkMuralId;
+  readonly url: string;
+  readonly aspect: number;
+  readonly wide: boolean;
+}
+
+const CHALK_MURAL_SPECS: readonly ChalkMuralSpec[] = [
+  { id: 'yuzi', url: chalkYuziUrl, aspect: 1.023, wide: false },
+  { id: 'lizi', url: chalkLiziUrl, aspect: 1.0, wide: false },
+  { id: 'fantuan', url: chalkFantuanUrl, aspect: 1.036, wide: false },
+  { id: 'yuyuan', url: chalkYuyuanUrl, aspect: 1.011, wide: false },
+  { id: 'yunduo', url: chalkYunduoUrl, aspect: 1.013, wide: false },
+  { id: 'family', url: chalkFamilyUrl, aspect: 0.999, wide: false },
+];
+
+/**
+ * 加载并管理房屋外墙彩色粉笔画贴图材质库（支持无 DOM 的 Node 单测环境并防异步销毁泄漏）。
+ */
+export function createChalkMuralLibrary(anisotropy = 1): ChalkMuralLibrary {
+  const maxAniso = Math.min(16, Math.max(1, anisotropy));
+  const textures: THREE.Texture[] = [];
+  const entries: ChalkMuralEntry[] = CHALK_MURAL_SPECS.map((spec) => {
+    const material = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      map: null,
+      transparent: true,
+      opacity: 0,
+      visible: false,
+      roughness: 0.96,
+      metalness: 0,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    return {
+      id: spec.id,
+      material,
+      aspect: spec.aspect,
+      wide: spec.wide,
+    };
+  });
+
+  let disposed = false;
+  let ready: Promise<void>;
+
+  if (typeof document !== 'undefined') {
+    const loader = new THREE.TextureLoader();
+    const loadPromises = CHALK_MURAL_SPECS.map(
+      (spec, idx) =>
+        new Promise<void>((resolve) => {
+          const mat = entries[idx].material;
+          loader.load(
+            spec.url,
+            (tex) => {
+              if (disposed) {
+                tex.dispose();
+                resolve();
+                return;
+              }
+              tex.colorSpace = THREE.SRGBColorSpace;
+              tex.anisotropy = maxAniso;
+              tex.wrapS = THREE.ClampToEdgeWrapping;
+              tex.wrapT = THREE.ClampToEdgeWrapping;
+              tex.generateMipmaps = true;
+              tex.minFilter = THREE.LinearMipmapLinearFilter;
+              textures.push(tex);
+
+              mat.map = tex;
+              mat.opacity = 0.97;
+              mat.visible = true;
+              mat.needsUpdate = true;
+              resolve();
+            },
+            undefined,
+            () => {
+              resolve();
+            },
+          );
+        }),
+    );
+    ready = Promise.all(loadPromises).then(() => undefined);
+  } else {
+    ready = Promise.resolve();
+  }
+
+  return {
+    entries,
+    ready,
+    dispose(): void {
+      if (disposed) return;
+      disposed = true;
+      for (const tex of textures) tex.dispose();
+      textures.length = 0;
+      for (const entry of entries) entry.material.dispose();
+    },
+  };
+}
+
+export interface SegmentMuralPair<T> {
+  /** 对应 houseZList[0]（较小局部 -Z，玩家后经过的前方房屋）与 houseZList[1]（较大局部 +Z，玩家先经过的后方房屋） */
+  readonly left: readonly [T | undefined, T | undefined];
+  readonly right: readonly [T | undefined, T | undefined];
+}
+
+function hashRand(seed: number): number {
+  let t = (seed | 0) + 0x6d2b79f5;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+
+function pickBalancedCandidate<T extends { readonly id: string }>(
+  pool: readonly T[],
+  counts: Map<string, number>,
+  seed: number,
+): T {
+  let minCount = Infinity;
+  for (const item of pool) {
+    const count = counts.get(item.id) ?? 0;
+    if (count < minCount) minCount = count;
+  }
+  const leastUsed = pool.filter((item) => (counts.get(item.id) ?? 0) === minCount);
+  const chosen = leastUsed[Math.floor(hashRand(seed) * leastUsed.length) % leastUsed.length];
+  counts.set(chosen.id, (counts.get(chosen.id) ?? 0) + 1);
+  return chosen;
+}
+
+/**
+ * 为全部循环街道段一次性规划环形防重粉笔画分配（沿 +Z → -Z 真实行进顺序）：
+ * 当壁画种类 >= 6 时，数学上保证同侧前后相邻、左侧隔一栋及正/斜对门均不重复（含跨段与首尾循环接缝）。
+ */
+export function planStreetMuralRing<T extends { readonly id: string }>(
+  entries: readonly T[],
+  segmentCount: number,
+  runSeed: number,
+): SegmentMuralPair<T>[] {
+  if (segmentCount <= 0) return [];
+  if (entries.length === 0) {
+    return Array.from({ length: segmentCount }, () => ({
+      left: [undefined, undefined] as const,
+      right: [undefined, undefined] as const,
+    }));
+  }
+
+  const totalPerSide = segmentCount * 2;
+  const leftRing: Array<T | undefined> = Array(totalPerSide).fill(undefined);
+  const rightRing: Array<T | undefined> = Array(totalPerSide).fill(undefined);
+  const counts = new Map<string, number>();
+
+  for (let k = 0; k < totalPerSide; k++) {
+    const stepSeed = runSeed * 977 + k * 53 + 17;
+    if (entries.length >= 6) {
+      const hardAvoid = new Set<string>();
+      for (const offset of [-1, 1, -2, 2]) {
+        const neighbor = leftRing[(k + offset + totalPerSide) % totalPerSide];
+        if (neighbor) hardAvoid.add(neighbor.id);
+      }
+      const pool = entries.filter((e) => !hardAvoid.has(e.id));
+      leftRing[k] = pickBalancedCandidate(pool.length ? pool : entries, counts, stepSeed);
+    } else {
+      const prev = leftRing[(k - 1 + totalPerSide) % totalPerSide]?.id;
+      const next = leftRing[(k + 1) % totalPerSide]?.id;
+      const pool = entries.filter((e) => e.id !== prev && e.id !== next);
+      const fallback = entries.filter((e) => e.id !== prev);
+      leftRing[k] = pickBalancedCandidate(
+        pool.length ? pool : fallback.length ? fallback : entries,
+        counts,
+        stepSeed,
+      );
+    }
+  }
+
+  for (let k = 0; k < totalPerSide; k++) {
+    const stepSeed = runSeed * 977 + k * 59 + 409;
+    if (entries.length >= 6) {
+      const hardAvoid = new Set<string>();
+      for (const offset of [-1, 1]) {
+        const sideNeighbor = rightRing[(k + offset + totalPerSide) % totalPerSide];
+        if (sideNeighbor) hardAvoid.add(sideNeighbor.id);
+        const diagLeft = leftRing[(k + offset + totalPerSide) % totalPerSide];
+        if (diagLeft) hardAvoid.add(diagLeft.id);
+      }
+      const oppositeLeft = leftRing[k];
+      if (oppositeLeft) hardAvoid.add(oppositeLeft.id);
+
+      const hardPool = entries.filter((e) => !hardAvoid.has(e.id));
+      const softAvoid = new Set(hardAvoid);
+      for (const offset of [-2, 2]) {
+        const skipNeighbor = rightRing[(k + offset + totalPerSide) % totalPerSide];
+        if (skipNeighbor) softAvoid.add(skipNeighbor.id);
+      }
+      const softPool = entries.filter((e) => !softAvoid.has(e.id));
+      const candidates = softPool.length ? softPool : hardPool.length ? hardPool : entries;
+      rightRing[k] = pickBalancedCandidate(candidates, counts, stepSeed);
+    } else {
+      const prev = rightRing[(k - 1 + totalPerSide) % totalPerSide]?.id;
+      const next = rightRing[(k + 1) % totalPerSide]?.id;
+      const opp = leftRing[k]?.id;
+      const strictPool = entries.filter((e) => e.id !== prev && e.id !== next && e.id !== opp);
+      const adjPool = entries.filter((e) => e.id !== prev && e.id !== next);
+      const prevPool = entries.filter((e) => e.id !== prev);
+      rightRing[k] = pickBalancedCandidate(
+        strictPool.length
+          ? strictPool
+          : adjPool.length
+            ? adjPool
+            : prevPool.length
+              ? prevPool
+              : entries,
+        counts,
+        stepSeed,
+      );
+    }
+  }
+
+  return Array.from({ length: segmentCount }, (_, segIdx) => ({
+    left: [leftRing[segIdx * 2 + 1], leftRing[segIdx * 2]] as const,
+    right: [rightRing[segIdx * 2 + 1], rightRing[segIdx * 2]] as const,
+  }));
+}

@@ -5,6 +5,7 @@ import {
   normalizeCatId,
   type CatId,
 } from './cats';
+import { ACHIEVEMENTS } from './achievements';
 import { TOTAL_LEVELS } from './levels';
 import type {
   CloudSaveAdapter,
@@ -30,6 +31,8 @@ export interface PlayerProgressState {
   levelBestFish: Record<number, number>;
   /** 每一关历史最快通关耗时（毫秒，key 为 1..10） */
   levelBestTimesMs: Record<number, number>;
+  /** 每一关历史最高星级评价（1..3，key 为 1..10） */
+  levelBestStars: Record<number, number>;
   /** 1～10 关全通关最快总耗时（毫秒，仅当全部 10 关都有纪录时 > 0） */
   bestTotalClearMs: number;
   /** 无限模式单局历史最多偷鱼条数（用于无限偷鱼榜降序排名） */
@@ -164,6 +167,7 @@ function buildDefaultState(): PlayerProgressState {
     currentLevel: 1,
     levelBestFish: {},
     levelBestTimesMs: {},
+    levelBestStars: {},
     bestTotalClearMs: 0,
     endlessBestFish: 0,
     endlessBestTimeMs: 0,
@@ -195,6 +199,7 @@ export class PlayerProgression {
     this.saveAdapter.setDebounceMs(200);
     this.state = this.loadLocalCache();
     this.loadAchievementsCache();
+    this.syncAchievementRewardCats();
     this.startCloudBootstrap();
   }
 
@@ -221,14 +226,44 @@ export class PlayerProgression {
     }
   }
 
+  private syncAchievementRewardCats(): boolean {
+    const allUnlocked = ACHIEVEMENTS.every((item) => this.unlockedAchievements.has(item.id));
+    if (!allUnlocked || this.state.unlockedCats.includes('yunduo')) return false;
+    this.state.unlockedCats = Array.from(new Set([...this.state.unlockedCats, 'yunduo']));
+    this.persistLocalCache();
+    void this.persistToSaveManager(true);
+    return true;
+  }
+
   hasAchievement(id: string): boolean {
     return this.unlockedAchievements.has(id);
+  }
+
+  getUnlockedAchievements(): string[] {
+    return [...this.unlockedAchievements];
+  }
+
+  mergeUnlockedAchievements(ids: readonly string[]): boolean {
+    let changed = false;
+    for (const id of ids) {
+      if (id && !this.unlockedAchievements.has(id)) {
+        this.unlockedAchievements.add(id);
+        changed = true;
+      }
+    }
+    const rewardAdded = this.syncAchievementRewardCats();
+    if (!changed && !rewardAdded) return false;
+    if (changed) this.persistAchievementsCache();
+    this.emit();
+    return true;
   }
 
   unlockAchievement(id: string): boolean {
     if (!id || this.unlockedAchievements.has(id)) return false;
     this.unlockedAchievements.add(id);
     this.persistAchievementsCache();
+    this.syncAchievementRewardCats();
+    this.emit();
     return true;
   }
 
@@ -248,6 +283,7 @@ export class PlayerProgression {
       ...this.state,
       levelBestFish: { ...this.state.levelBestFish },
       levelBestTimesMs: { ...this.state.levelBestTimesMs },
+      levelBestStars: { ...this.state.levelBestStars },
       unlockedCats: [...this.state.unlockedCats],
     };
   }
@@ -307,8 +343,13 @@ export class PlayerProgression {
     void this.persistToSaveManager(false);
   }
 
-  /** 通关结算：推进最高已通关关数、更新本关最快耗时，立即刷盘并同步云端 */
-  recordLevelCleared(level: number, currentRunFish: number, clearTimeMs: number): LevelClearRecord {
+  /** 通关结算：推进最高已通关关数、更新本关最快耗时与最高星级，立即刷盘并同步云端 */
+  recordLevelCleared(
+    level: number,
+    currentRunFish: number,
+    clearTimeMs: number,
+    stars = 1,
+  ): LevelClearRecord {
     const cleared = Math.max(1, Math.min(TOTAL_LEVELS, Math.floor(level)));
     const safeMs = Math.max(500, Math.round(clearTimeMs));
     const prevBestMs = this.state.levelBestTimesMs[cleared] ?? 0;
@@ -319,6 +360,14 @@ export class PlayerProgression {
       ...this.state.levelBestTimesMs,
       [cleared]: bestMs,
     };
+    const clampedStars = Math.max(1, Math.min(3, Math.round(stars || 1)));
+    const prevStars = this.state.levelBestStars[cleared] ?? 0;
+    if (clampedStars > prevStars) {
+      this.state.levelBestStars = {
+        ...this.state.levelBestStars,
+        [cleared]: clampedStars,
+      };
+    }
     if (cleared > this.state.highestLevelCleared) {
       this.state.highestLevelCleared = cleared;
     }
@@ -405,6 +454,9 @@ export class PlayerProgression {
       return { ok: false, reason: 'already_unlocked', catId };
     }
     const def = getCatDefinition(catId);
+    if (def.unlockByAllAchievements) {
+      return { ok: false, reason: 'not_for_sale', catId };
+    }
     if (this.state.fishBalance < def.price) {
       return {
         ok: false,
@@ -454,7 +506,8 @@ export class PlayerProgression {
           merged.unlockedCats.length > remote.unlockedCats.length ||
           merged.fishSpent > remote.fishSpent ||
           serializeLevelRecords(merged.levelBestFish) !== serializeLevelRecords(remote.levelBestFish) ||
-          serializeLevelRecords(merged.levelBestTimesMs) !== serializeLevelRecords(remote.levelBestTimesMs);
+          serializeLevelRecords(merged.levelBestTimesMs) !== serializeLevelRecords(remote.levelBestTimesMs) ||
+          serializeLevelRecords(merged.levelBestStars) !== serializeLevelRecords(remote.levelBestStars);
         this.state = { ...merged, lastSyncSource: 'cloud' };
         this.persistLocalCache();
         this.emit();
@@ -499,6 +552,7 @@ export class PlayerProgression {
       current_level: state.currentLevel,
       level_best_fish: serializeLevelRecords(state.levelBestFish),
       level_best_ms: serializeLevelRecords(state.levelBestTimesMs),
+      level_best_stars: serializeLevelRecords(state.levelBestStars),
       unlocked_cats: state.unlockedCats.join(','),
       selected_cat: state.selectedCat,
     };
@@ -530,6 +584,11 @@ export class PlayerProgression {
       highestLevelCleared,
     );
     const levelBestTimesMs = parseLevelRecords(fields.level_best_ms, 500, Math.min);
+    const rawStars = parseLevelRecords(fields.level_best_stars, 1, Math.max);
+    const levelBestStars: Record<number, number> = {};
+    for (const [k, v] of Object.entries(rawStars)) {
+      levelBestStars[Number(k)] = Math.max(1, Math.min(3, v));
+    }
     const bestTotalClearMs = computeTotalClearMs(levelBestTimesMs, highestLevelCleared);
     const normalizedSelected = normalizeCatId(fields.selected_cat);
     const selectedCat: CatId =
@@ -543,6 +602,7 @@ export class PlayerProgression {
       currentLevel,
       levelBestFish: parseLevelRecords(fields.level_best_fish, 1, Math.max),
       levelBestTimesMs,
+      levelBestStars,
       bestTotalClearMs,
       endlessBestFish,
       endlessBestTimeMs,
@@ -598,6 +658,7 @@ export class PlayerProgression {
       currentLevel,
       levelBestFish: mergeLevelRecords(local.levelBestFish, remote.levelBestFish, Math.max),
       levelBestTimesMs,
+      levelBestStars: mergeLevelRecords(local.levelBestStars, remote.levelBestStars, Math.max),
       bestTotalClearMs,
       endlessBestFish,
       endlessBestTimeMs,
@@ -670,6 +731,11 @@ export class PlayerProgression {
           highestLevelCleared,
         );
         const levelBestTimesMs = parseLevelRecords(parsed.levelBestTimesMs, 500, Math.min);
+        const rawStars = parseLevelRecords(parsed.levelBestStars, 1, Math.max);
+        const levelBestStars: Record<number, number> = {};
+        for (const [k, v] of Object.entries(rawStars)) {
+          levelBestStars[Number(k)] = Math.max(1, Math.min(3, v));
+        }
         const bestTotalClearMs = computeTotalClearMs(levelBestTimesMs, highestLevelCleared);
         const normalizedSelected = normalizeCatId(parsed.selectedCat);
         const selectedCat: CatId =
@@ -685,6 +751,7 @@ export class PlayerProgression {
           currentLevel,
           levelBestFish: parseLevelRecords(parsed.levelBestFish, 1, Math.max),
           levelBestTimesMs,
+          levelBestStars,
           bestTotalClearMs,
           endlessBestFish,
           endlessBestTimeMs,
@@ -721,6 +788,7 @@ export class PlayerProgression {
         currentLevel: 1,
         levelBestFish: {},
         levelBestTimesMs: {},
+        levelBestStars: {},
         bestTotalClearMs: 0,
         endlessBestFish: 0,
         endlessBestTimeMs: 0,
@@ -746,6 +814,7 @@ export class PlayerProgression {
           currentLevel: this.state.currentLevel,
           levelBestFish: this.state.levelBestFish,
           levelBestTimesMs: this.state.levelBestTimesMs,
+          levelBestStars: this.state.levelBestStars,
           endlessBestFish: this.state.endlessBestFish,
           endlessBestTimeMs: this.state.endlessBestTimeMs,
           unlockedCats: this.state.unlockedCats,

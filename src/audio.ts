@@ -4,6 +4,9 @@ import meow1Url from './assets/audio/cat-meow-1.mp3?url';
 import meow2Url from './assets/audio/cat-meow-2.mp3?url';
 import voiceReadyUrl from './assets/audio/voice-ready.wav?url';
 import voiceGoUrl from './assets/audio/voice-go.wav?url';
+import foleySplashUrl from './assets/audio/foley-basin-splash.mp3?url';
+import foleyBroomUrl from './assets/audio/foley-broom-whoosh.mp3?url';
+import foleyPawUrl from './assets/audio/foley-paw-land.mp3?url';
 import {
   LightningHum,
   spark,
@@ -17,6 +20,7 @@ import {
   type WallNote,
   type CaughtKind,
 } from './sfx';
+import { waitIfBackgroundPreloadPaused } from './ui/asset-preloader';
 
 /**
  * 《哈基米偷鱼吃》音频：Web Audio 三路总线（主 → 压缩 → 输出；音效总线；音乐总线 → 低通 → 闪避）。
@@ -178,24 +182,30 @@ class ResilientAudioCache {
 }
 
 const primaryMusicCache = new ResilientAudioCache(musicLoopUrl, {
-  timeoutMs: 8500,
+  timeoutMs: 25000,
   maxAttempts: 3,
   baseDelayMs: 450,
   cooldownMs: 1200,
 });
 const chaseMusicCache = new ResilientAudioCache(musicChaseUrl, {
-  timeoutMs: 8500,
+  timeoutMs: 25000,
   maxAttempts: 3,
   baseDelayMs: 450,
   cooldownMs: 1200,
 });
 const meowCaches = [
-  new ResilientAudioCache(meow1Url, { timeoutMs: 8000, maxAttempts: 2, baseDelayMs: 350, cooldownMs: 1200 }),
-  new ResilientAudioCache(meow2Url, { timeoutMs: 8000, maxAttempts: 2, baseDelayMs: 350, cooldownMs: 1200 }),
+  new ResilientAudioCache(meow1Url, { timeoutMs: 18000, maxAttempts: 2, baseDelayMs: 350, cooldownMs: 1200 }),
+  new ResilientAudioCache(meow2Url, { timeoutMs: 18000, maxAttempts: 2, baseDelayMs: 350, cooldownMs: 1200 }),
 ] as const;
 const voiceCaches = {
-  ready: new ResilientAudioCache(voiceReadyUrl, { timeoutMs: 8000, maxAttempts: 2, baseDelayMs: 350, cooldownMs: 1200 }),
-  go: new ResilientAudioCache(voiceGoUrl, { timeoutMs: 8000, maxAttempts: 2, baseDelayMs: 350, cooldownMs: 1200 }),
+  ready: new ResilientAudioCache(voiceReadyUrl, { timeoutMs: 18000, maxAttempts: 2, baseDelayMs: 350, cooldownMs: 1200 }),
+  go: new ResilientAudioCache(voiceGoUrl, { timeoutMs: 18000, maxAttempts: 2, baseDelayMs: 350, cooldownMs: 1200 }),
+};
+type FoleySampleKind = 'splash' | 'broom' | 'paw';
+const foleyCaches: Record<FoleySampleKind, ResilientAudioCache> = {
+  splash: new ResilientAudioCache(foleySplashUrl, { timeoutMs: 12000, maxAttempts: 2, baseDelayMs: 300, cooldownMs: 1200 }),
+  broom: new ResilientAudioCache(foleyBroomUrl, { timeoutMs: 12000, maxAttempts: 2, baseDelayMs: 300, cooldownMs: 1200 }),
+  paw: new ResilientAudioCache(foleyPawUrl, { timeoutMs: 12000, maxAttempts: 2, baseDelayMs: 300, cooldownMs: 1200 }),
 };
 
 /** 尽早发起主旋律预加载并与首屏共享字节缓存；网络异常时安全返回 null，后续可随时重拉。 */
@@ -295,6 +305,15 @@ export class GameAudio {
     source: AudioBufferSourceNode | null;
   } | null = null;
   private readonly sfxCounts: Record<string, number> = {};
+  private foleyNoiseBuf: AudioBuffer | null = null;
+  private foleySamples: Partial<Record<FoleySampleKind, AudioBuffer>> = {};
+  private foleysDecoding: Promise<void> | null = null;
+  private readonly foleyBags: Record<'splash' | 'wood' | 'thud' | 'whoosh', number[]> = {
+    splash: [],
+    wood: [],
+    thud: [],
+    whoosh: [],
+  };
   private readonly onNetworkOnline = (): void => {
     if (this.isSilenced()) return;
     if (!this.baseBuffer || !this.chaseBuffer) {
@@ -304,11 +323,17 @@ export class GameAudio {
   };
 
   constructor() {
-    // 主旋律通常已由 main.ts 在首屏率先发起下载；此处再补追逐层、猫叫与语音预取（均支持失败自愈）
-    void preloadPrimaryMusicBytes();
-    void chaseMusicCache.load().catch(() => undefined);
-    void Promise.all(meowCaches.map((c) => c.load())).catch(() => undefined);
-    void Promise.all([voiceCaches.ready.load(), voiceCaches.go.load()]).catch(() => undefined);
+    // 首屏仅先拉主旋律；待主旋律完成后再在非演示时段顺次轻量预热追逐层、猫叫与语音（避免 6 请求同时并发挤爆弱网）
+    void preloadPrimaryMusicBytes().finally(async () => {
+      await waitIfBackgroundPreloadPaused();
+      await chaseMusicCache.load().catch(() => undefined);
+      await waitIfBackgroundPreloadPaused();
+      await Promise.all(meowCaches.map((c) => c.load())).catch(() => undefined);
+      await waitIfBackgroundPreloadPaused();
+      await Promise.all([voiceCaches.ready.load(), voiceCaches.go.load()]).catch(() => undefined);
+      await waitIfBackgroundPreloadPaused();
+      await Promise.all([foleyCaches.splash.load(), foleyCaches.broom.load(), foleyCaches.paw.load()]).catch(() => undefined);
+    });
     if (typeof window !== 'undefined') {
       window.addEventListener('online', this.onNetworkOnline);
     }
@@ -349,6 +374,7 @@ export class GameAudio {
     void this.ensureMusicDecoded(false);
     void this.ensureMeowsDecoded();
     void this.ensureVoicesDecoded();
+    void this.ensureFoleysDecoded();
     this.tryStartWantedMusic();
   }
 
@@ -366,6 +392,7 @@ export class GameAudio {
     void this.ensureMusicDecoded(true);
     void this.ensureMeowsDecoded();
     void this.ensureVoicesDecoded();
+    void this.ensureFoleysDecoded();
     this.tryStartWantedMusic();
   }
 
@@ -437,6 +464,7 @@ export class GameAudio {
     if (this.master) this.rampParam(this.master.gain, MASTER_LEVEL, 0.12);
     void this.ensureMeowsDecoded();
     void this.ensureVoicesDecoded();
+    void this.ensureFoleysDecoded();
     void this.ensureMusicDecoded(true).then(() => {
       if (this.wanted !== 'off' && !this.voice && this.canPlayMusic()) this.tryStartWantedMusic();
     });
@@ -491,10 +519,12 @@ export class GameAudio {
     this.wallTrack = null;
     this.meowBuffers = null;
     this.voiceBuffers = null;
+    this.foleySamples = {};
     this.baseDecoding = null;
     this.chaseDecoding = null;
     this.meowsDecoding = null;
     this.voicesDecoding = null;
+    this.foleysDecoding = null;
   }
 
   getDebugState(): AudioDebugState {
@@ -745,6 +775,31 @@ export class GameAudio {
     return task;
   }
 
+  private ensureFoleysDecoded(): Promise<void> {
+    if (this.foleySamples.splash && this.foleySamples.broom && this.foleySamples.paw) {
+      return Promise.resolve();
+    }
+    if (this.foleysDecoding) return this.foleysDecoding;
+    const ctx = this.ctx;
+    if (!ctx) return Promise.resolve();
+    const kinds: FoleySampleKind[] = ['splash', 'broom', 'paw'];
+    const task: Promise<void> = Promise.all(
+      kinds.map(async (kind) => {
+        if (this.foleySamples[kind]) return;
+        const raw = await foleyCaches[kind].load();
+        const buf = await decodeAudio(ctx, raw.slice(0));
+        if (this.ctx === ctx) this.foleySamples[kind] = buf;
+      }),
+    )
+      .then(() => undefined)
+      .catch(() => undefined)
+      .finally(() => {
+        if (this.foleysDecoding === task) this.foleysDecoding = null;
+      });
+    this.foleysDecoding = task;
+    return task;
+  }
+
   private stopActiveMeow(fade: number): void {
     const cur = this.activeMeow;
     this.activeMeow = null;
@@ -903,8 +958,15 @@ export class GameAudio {
       glue.ratio.value = 3;
       glue.attack.value = 0.004;
       glue.release.value = 0.22;
+      const limiter = ctx.createDynamicsCompressor();
+      limiter.threshold.value = -1.2;
+      limiter.knee.value = 0;
+      limiter.ratio.value = 20;
+      limiter.attack.value = 0.001;
+      limiter.release.value = 0.08;
       master.connect(glue);
-      glue.connect(ctx.destination);
+      glue.connect(limiter);
+      limiter.connect(ctx.destination);
 
       const sfxMasterGain = ctx.createGain();
       sfxMasterGain.gain.value = this.sfxVolume;
@@ -1021,6 +1083,124 @@ export class GameAudio {
     }
   }
 
+  private ensureFoleyNoise(ctx: AudioContext): AudioBuffer {
+    if (this.foleyNoiseBuf && this.foleyNoiseBuf.sampleRate === ctx.sampleRate) {
+      return this.foleyNoiseBuf;
+    }
+    const len = Math.max(1024, Math.ceil(ctx.sampleRate * 0.35));
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    let b0 = 0;
+    for (let i = 0; i < len; i++) {
+      const white = Math.random() * 2 - 1;
+      b0 = 0.62 * b0 + 0.38 * white;
+      data[i] = b0 * 0.72 + white * 0.28;
+    }
+    this.foleyNoiseBuf = buf;
+    return buf;
+  }
+
+  private nextFoleySlot(kind: 'splash' | 'wood' | 'thud' | 'whoosh'): number {
+    const bag = this.foleyBags[kind];
+    if (bag.length === 0) {
+      bag.push(0, 1, 2, 3);
+      for (let i = bag.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = bag[i];
+        bag[i] = bag[j];
+        bag[j] = tmp;
+      }
+    }
+    return bag.pop() ?? 0;
+  }
+
+  private playFoleyBurst(
+    kind: 'splash' | 'wood' | 'thud' | 'whoosh',
+    gainPeak: number,
+    delay = 0,
+  ): void {
+    const o = this.sfxOut();
+    if (!o) return;
+    try {
+      const slot = this.nextFoleySlot(kind);
+      const pitchMul = [0.94, 0.99, 1.04, 1.09][slot] ?? 1;
+      const now = o.ctx.currentTime + delay;
+      const src = o.ctx.createBufferSource();
+      src.buffer = this.ensureFoleyNoise(o.ctx);
+      src.playbackRate.value = pitchMul;
+
+      const filter = o.ctx.createBiquadFilter();
+      const gain = o.ctx.createGain();
+      let dur = 0.085;
+      if (kind === 'splash') {
+        dur = 0.095;
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(1850 * pitchMul, now);
+        filter.Q.value = 1.3;
+      } else if (kind === 'wood') {
+        dur = 0.065;
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(480 * pitchMul, now);
+        filter.Q.value = 3.2;
+      } else if (kind === 'thud') {
+        dur = 0.085;
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(260 * pitchMul, now);
+        filter.Q.value = 0.9;
+      } else {
+        dur = 0.09;
+        filter.type = 'bandpass';
+        filter.frequency.setValueAtTime(880 * pitchMul, now);
+        filter.frequency.exponentialRampToValueAtTime(1480 * pitchMul, now + dur);
+        filter.Q.value = 1.1;
+      }
+
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(gainPeak, now + 0.008);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(o.bus);
+      src.onended = () => {
+        src.disconnect();
+        filter.disconnect();
+        gain.disconnect();
+      };
+      src.start(now, (slot * 0.06) % 0.2, dur + 0.015);
+    } catch {
+      // 安全降级
+    }
+  }
+
+  private playFoleySample(kind: FoleySampleKind, gainPeak: number, delay = 0): boolean {
+    const o = this.sfxOut();
+    const buf = this.foleySamples[kind];
+    if (!o || !buf) return false;
+    try {
+      const bagKey = kind === 'splash' ? 'splash' : kind === 'broom' ? 'whoosh' : 'thud';
+      const slot = this.nextFoleySlot(bagKey);
+      const pitchMul = [0.94, 0.99, 1.04, 1.08][slot] ?? 1;
+      const now = o.ctx.currentTime + Math.max(0, delay);
+      const src = o.ctx.createBufferSource();
+      src.buffer = buf;
+      src.playbackRate.value = pitchMul;
+      const gain = o.ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(gainPeak, now + 0.006);
+      src.connect(gain);
+      gain.connect(o.bus);
+      src.onended = () => {
+        src.disconnect();
+        gain.disconnect();
+      };
+      src.start(now);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   playUiTap(): void {
     this.playTone(620, 880, 0.06, 'sine', 0.08);
   }
@@ -1028,13 +1208,21 @@ export class GameAudio {
   playFishSteal(): void {
     this.playTone(580, 880, 0.11, 'sine', 0.13, 0);
     this.playTone(880, 1120, 0.12, 'triangle', 0.11, 0.08);
-    // 木盆翻倒碰地闷响
+    // 木盆翻倒碰地闷响 + 冰水泼溅/实木撞击质感
     this.playTone(230, 95, 0.16, 'triangle', 0.12, 0.12);
     this.playTone(150, 70, 0.14, 'sine', 0.1, 0.2);
+    if (!this.playFoleySample('splash', 0.24, 0.005)) {
+      this.playFoleyBurst('splash', 0.075, 0.01);
+    }
+    this.playFoleyBurst('wood', 0.11, 0.12);
+    this.countSfx('fish-steal');
   }
 
   playTableHop(): void {
     this.playTone(340, 560, 0.11, 'sine', 0.1, 0);
+    if (!this.playFoleySample('paw', 0.13, 0)) {
+      this.playFoleyBurst('whoosh', 0.05, 0);
+    }
   }
 
   /** 落地软垫闷响，strength 0~1 */
@@ -1042,6 +1230,17 @@ export class GameAudio {
     const s = Math.max(0.2, Math.min(1, strength));
     this.playTone(170, 85, 0.1, 'sine', 0.13 * s, 0);
     this.playTone(520, 360, 0.035, 'triangle', 0.035 * s, 0);
+    if (!this.playFoleySample('paw', 0.22 * s, 0)) {
+      this.playFoleyBurst('thud', 0.085 * s, 0);
+    }
+  }
+
+  /** 追兵近身挥扫把前 0.28s 蓄力破风预警音 */
+  playBroomWindup(): void {
+    if (!this.playFoleySample('broom', 0.26, 0)) {
+      this.playFoleyBurst('whoosh', 0.11, 0);
+    }
+    this.countSfx('broom-windup');
   }
 
   /** 吃鱼三连口 */
@@ -1055,6 +1254,8 @@ export class GameAudio {
   playBumpPasserby(): void {
     this.playTone(210, 145, 0.11, 'sine', 0.1, 0);
     this.playTone(165, 120, 0.09, 'triangle', 0.08, 0.04);
+    this.playFoleyBurst('wood', 0.085, 0);
+    this.playFoleyBurst('thud', 0.09, 0.02);
   }
 
   playVendorAlert(): void {
@@ -1064,6 +1265,7 @@ export class GameAudio {
 
   playJumpWall(): void {
     this.playTone(280, 640, 0.16, 'sine', 0.12, 0);
+    this.playFoleyBurst('whoosh', 0.065, 0);
   }
 
   playDropWall(): void {
@@ -1136,6 +1338,24 @@ export class GameAudio {
     f.setValueAtTime(Math.max(120, f.value), now);
     f.exponentialRampToValueAtTime(waiting ? 2200 : 18000, now + dur);
     this.rampParam(w.bus.gain, waiting ? 0.46 : 0.64, dur);
+  }
+
+  /** 在非教学关（如第 6/8 关首次晾衣绳引导）临时冻结/恢复墙头时钟，保持音画节拍完全对齐。 */
+  setWallDjFrozen(frozen: boolean): void {
+    const w = this.wallDj;
+    if (!w || w.paused === frozen) return;
+    if (frozen) {
+      w.elapsed = this.wallTime();
+      w.paused = true;
+      w.audio = null;
+      this.closeWallBus(0.06);
+    } else {
+      const perf = performance.now();
+      w.perf = perf;
+      w.audio = this.wallOutputTime(perf);
+      w.nextTick = Math.ceil(w.elapsed / w.tickSeconds);
+      w.paused = false;
+    }
   }
 
   /** 把按下时的 DOM 时间戳映射到扬声器正在播放的拍点；无声或时钟异常突跳时退回前台单调时钟。 */
@@ -1297,6 +1517,29 @@ export class GameAudio {
     this.playTone(587.33, 587.33, 0.1, 'sine', 0.11, 0);
     this.playTone(880, 1046.5, 0.16, 'triangle', 0.12, 0.08);
     this.playTone(1174.66, 1396.91, 0.24, 'sine', 0.12, 0.16);
+  }
+
+  /** 结算逐颗弹星演出音效（第 1..3 颗音高递升） */
+  playStarPop(starIndex: 1 | 2 | 3): void {
+    if (starIndex === 1) {
+      this.playTone(523.25, 659.25, 0.12, 'triangle', 0.14, 0);
+      this.playTone(659.25, 783.99, 0.16, 'sine', 0.12, 0.05);
+    } else if (starIndex === 2) {
+      this.playTone(659.25, 783.99, 0.12, 'triangle', 0.14, 0);
+      this.playTone(783.99, 987.77, 0.18, 'sine', 0.13, 0.05);
+    } else {
+      this.playTone(783.99, 1046.5, 0.13, 'triangle', 0.15, 0);
+      this.playTone(1046.5, 1318.51, 0.22, 'sine', 0.15, 0.06);
+      this.playTone(1567.98, 1567.98, 0.18, 'triangle', 0.08, 0.11);
+    }
+    this.countSfx(`star-pop-${starIndex}`);
+  }
+
+  /** 结算鲜鱼入账滚动计数短叮音 */
+  playRewardTick(progress01 = 0.5): void {
+    const t = Math.max(0, Math.min(1, progress01));
+    const base = 660 + t * 320;
+    this.playTone(base, base * 1.18, 0.045, 'sine', 0.075, 0);
   }
 
   /** 末拍下墙的收尾重音：墙头乐句正好在末拍处结束，这一下补上「落地」的鼓点。 */
@@ -1620,6 +1863,9 @@ export class GameAudio {
     const meowIdx = buffers && buffers.length > 1 ? 1 : 0;
     const meowBuf = buffers && buffers.length > 0 ? (buffers[meowIdx] ?? buffers[0]) : null;
     const meowEnv = this.meowEnvelopes?.[meowIdx] ?? this.meowEnvelopes?.[0] ?? null;
+    if (kind === 'vendor') {
+      this.playFoleySample('broom', 0.28, 0);
+    }
     synthCaught(o.ctx, o.bus, o.ctx.currentTime + 0.005, kind, meowBuf);
     this.activeMeowVis = {
       env: meowEnv,
@@ -1633,5 +1879,79 @@ export class GameAudio {
       this.countSfx('meow');
       this.countSfx('meow-caught');
     }
+  }
+
+  /** 吃到猫薄荷狂奔的清亮魔力上扬琶音 */
+  playCatnipPickup(): void {
+    this.duckMusic(0.55, 0.2, 0.45);
+    this.playTone(587.33, 880, 0.12, 'triangle', 0.14, 0);
+    this.playTone(880, 1174.66, 0.14, 'sine', 0.14, 0.06);
+    this.playTone(1174.66, 1567.98, 0.18, 'triangle', 0.12, 0.12);
+    this.countSfx('catnip-pickup');
+  }
+
+  /** 猫薄荷狂奔撞飞商贩/挑担阿姨的喜剧保龄球砰咚音 */
+  playCatnipKnock(): void {
+    this.playTone(260, 92, 0.16, 'sine', 0.22, 0);
+    this.playTone(680, 1320, 0.12, 'triangle', 0.12, 0.03);
+    this.countSfx('catnip-knock');
+  }
+
+  /** 猫薄荷结束迷糊打滚短音 */
+  playCatnipGroggy(): void {
+    this.playTone(540, 310, 0.18, 'sine', 0.11, 0);
+    this.playTone(390, 260, 0.2, 'triangle', 0.09, 0.09);
+    this.countSfx('catnip-groggy');
+  }
+
+  /** 鱼贩蓄力撒网前的紧迫双短警报 */
+  playNetTelegraph(): void {
+    this.playTone(880, 1046.5, 0.08, 'triangle', 0.12, 0);
+    this.playTone(987.77, 1174.66, 0.09, 'triangle', 0.12, 0.11);
+    this.countSfx('net-telegraph');
+  }
+
+  /** 渔网落地的沉闷绳网展开声 */
+  playNetLand(): void {
+    this.playTone(210, 95, 0.16, 'triangle', 0.14, 0);
+    this.playFoleySample('paw', 0.18, 0);
+    this.countSfx('net-land');
+  }
+
+  /** 扔出果蔬命中蓄力商贩/总管打断时的爽脆赏金和弦 */
+  playCounterHit(): void {
+    this.playTone(698.46, 1046.5, 0.12, 'triangle', 0.15, 0);
+    this.playTone(1046.5, 1396.91, 0.22, 'sine', 0.16, 0.07);
+    this.countSfx('net-counter');
+  }
+
+  /** 跨街晾衣绳飞渡的轻快风铃滑索音 */
+  playClotheslineZip(): void {
+    this.playTone(440, 987.77, 0.18, 'sine', 0.13, 0);
+    this.playTone(659.25, 1318.5, 0.22, 'triangle', 0.11, 0.05);
+    this.countSfx('clothesline-zip');
+  }
+
+  /** 第 10 关/无限突袭 鱼市总管低沉威慑号角 */
+  playBossHorn(): void {
+    this.duckMusic(0.45, 0.25, 0.65);
+    this.playTone(146.83, 138.59, 0.34, 'sawtooth', 0.14, 0);
+    this.playTone(220, 207.65, 0.36, 'triangle', 0.12, 0.04);
+    this.countSfx('boss-horn');
+  }
+
+  /** 鱼市总管整排横扫扫把的破风沉重挥击 */
+  playBossSweep(): void {
+    this.playFoleySample('broom', 0.32, 0);
+    this.playTone(320, 120, 0.22, 'sawtooth', 0.12, 0);
+    this.countSfx('boss-sweep');
+  }
+
+  /** 终章总管扑空栽进大木鱼盆的水花四溅滑稽音效 */
+  playBossSplash(): void {
+    this.playFoleySample('splash', 0.36, 0);
+    this.playTone(240, 76, 0.26, 'sine', 0.22, 0);
+    this.playTone(783.99, 523.25, 0.18, 'triangle', 0.12, 0.1);
+    this.countSfx('boss-splash');
   }
 }

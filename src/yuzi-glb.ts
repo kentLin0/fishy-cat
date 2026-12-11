@@ -4,6 +4,7 @@ import yuziModelUrl from './assets/models/cat-orange-new.glb?url';
 import siameseModelUrl from './assets/models/cat-siamese.glb?url';
 import britishModelUrl from './assets/models/cat-british.glb?url';
 import blackModelUrl from './assets/models/cat-black.glb?url';
+import cloudModelUrl from './assets/models/cat-cloud.glb?url';
 import {
   createQuadrupedCatAutoRigPrototype,
   instantiateQuadrupedCatAutoRig,
@@ -17,7 +18,6 @@ import {
   SnakeBody,
   createContactShadowMesh,
   createMouthItems,
-  createLightningBoltMesh,
   enableShadows,
   snakeWeaveX,
   type CatPoseMetrics,
@@ -35,8 +35,14 @@ interface GlbLightningMatEntry {
   emissiveScale: number;
 }
 
-type GlbCatId = 'yuzi' | 'lizi' | 'fantuan' | 'yuyuan';
-const modelUrls: Record<GlbCatId, string> = { yuzi: yuziModelUrl, lizi: siameseModelUrl, fantuan: blackModelUrl, yuyuan: britishModelUrl };
+type GlbCatId = CatId;
+const modelUrls: Record<GlbCatId, string> = {
+  yuzi: yuziModelUrl,
+  lizi: siameseModelUrl,
+  fantuan: blackModelUrl,
+  yuyuan: britishModelUrl,
+  yunduo: cloudModelUrl,
+};
 const prototypes = new Map<GlbCatId, QuadrupedCatAutoRigPrototype>();
 const loadPromises = new Map<GlbCatId, Promise<boolean>>();
 
@@ -45,9 +51,16 @@ export function preloadCatGlb(id: GlbCatId, maxAnisotropy = 4): Promise<boolean>
   if (prototypes.has(id)) return Promise.resolve(true);
   const pending = loadPromises.get(id);
   if (pending) return pending;
-  const promise = new GLTFLoader().loadAsync(modelUrls[id])
-    .then((gltf: GLTF) => {
-      prototypes.set(id, createQuadrupedCatAutoRigPrototype(gltf.scene, maxAnisotropy));
+  const promise = new GLTFLoader()
+    .loadAsync(modelUrls[id])
+    .then(async (gltf: GLTF) => {
+      if (typeof window !== 'undefined') {
+        await new Promise<void>((r) => window.setTimeout(r, 0));
+      }
+      prototypes.set(id, createQuadrupedCatAutoRigPrototype(gltf.scene.clone(true), maxAnisotropy));
+      if (typeof window !== 'undefined') {
+        await new Promise<void>((r) => window.setTimeout(r, 0));
+      }
       return true;
     })
     .catch((err) => {
@@ -68,7 +81,6 @@ export function isCatGlbReady(id: CatId): boolean {
 }
 
 export function isCatGlbLoading(id: CatId): boolean {
-  if (id === 'yunduo') return false;
   return !prototypes.has(id as GlbCatId) && loadPromises.has(id as GlbCatId);
 }
 
@@ -81,7 +93,6 @@ export function ensureCatGlbReady(
   maxAnisotropy = 4,
   timeoutMs = 8000,
 ): Promise<boolean> {
-  if (id === 'yunduo') return Promise.resolve(false);
   const glbId = id as GlbCatId;
   if (prototypes.has(glbId)) return Promise.resolve(true);
 
@@ -186,6 +197,8 @@ export function createYuziGlbCatRig(mats: MaterialLibrary, catId: GlbCatId = 'yu
 
   const { pelvis, spine, head, tailBase, tailTip, fl, fr, bl, br } = rigged.bones;
   const legBones = [fl, fr, bl, br];
+  const flRestPos = fl.position.clone();
+  const frRestPos = fr.position.clone();
 
   // ── 4. 头骨驱动的嘴角挂点（蓝鱼、金鱼、面包） ──
   const mouthAnchor = new THREE.Group();
@@ -233,41 +246,7 @@ export function createYuziGlbCatRig(mats: MaterialLibrary, catId: GlbCatId = 'yu
 
   const lightningGroup = new THREE.Group();
   lightningGroup.visible = false;
-  const boltTemplates: Array<Array<[number, number, number]>> = [
-    [
-      [-0.24, 0.62, -0.52],
-      [-0.52, 0.78, 0.05],
-      [-0.28, 0.56, 0.62],
-      [-0.56, 0.74, 1.35],
-      [-0.22, 0.48, 2.08],
-    ],
-    [
-      [0.24, 0.62, -0.48],
-      [0.54, 0.82, 0.12],
-      [0.26, 0.58, 0.72],
-      [0.58, 0.76, 1.44],
-      [0.24, 0.5, 2.15],
-    ],
-    [
-      [0, 0.88, -0.42],
-      [-0.22, 1.04, 0.18],
-      [0.24, 0.92, 0.82],
-      [-0.18, 0.98, 1.48],
-      [0.12, 0.74, 2.18],
-    ],
-    [
-      [-0.3, 0.46, -0.18],
-      [0.28, 0.56, 0.42],
-      [-0.26, 0.46, 1.08],
-      [0.32, 0.54, 1.78],
-    ],
-  ];
   const lightningBolts: THREE.Group[] = [];
-  for (const pts of boltTemplates) {
-    const bolt = createLightningBoltMesh(mats, geo, pts, 0.024);
-    lightningGroup.add(bolt);
-    lightningBolts.push(bolt);
-  }
   root.add(lightningGroup);
 
   enableShadows(stunGroup, false, false);
@@ -316,16 +295,20 @@ export function createYuziGlbCatRig(mats: MaterialLibrary, catId: GlbCatId = 'yu
       const stridePitch = Math.cos(runPhase) * 0.025 * strideWeight;
       const strideRoll = Math.sin(runPhase) * 0.017 * strideWeight;
       const runBounce = THREE.MathUtils.lerp(0.005 * (1 - Math.cos(2 * runPhase)), 0.012, air) * (p.reducedMotion ? 0.5 : 1);
-      const idleBreath = Math.sin(idlePhase * 3.1) * 0.015;
+      const idleBreath = Math.sin(idlePhase * 2.4) * 0.012;
       pelvis.position.set(
         0,
         rigged.pelvisRestY +
           (1 - m) * THREE.MathUtils.lerp(idleBreath, runBounce, runBlend),
         0,
       );
-      pelvis.rotation.set(stridePitch - 0.10 * air * runBlend * (1 - m), 0, strideRoll);
+      pelvis.rotation.set(
+        stridePitch - 0.10 * air * runBlend * (1 - m),
+        0,
+        strideRoll + (p.idleBodyRoll ?? 0) * (1 - runBlend) * (1 - m),
+      );
       // 胸背随髋部反向伸展，头颈吸收落脚的余振；转向、跃起和咀嚼仍由各自姿态驱动。
-      spine.rotation.set(Math.sin(idlePhase * 3.1) * 0.025 * (1 - runBlend) * (1 - m) - stridePitch * 0.65, 0, 0);
+      spine.rotation.set(Math.sin(idlePhase * 2.4) * 0.014 * (1 - runBlend) * (1 - m) - stridePitch * 0.65, 0, 0);
 
       // 双节 S 形摇尾（眩晕/被抓时夹尾轻抖，平时悠闲 S 形摆尾，冲刺时高扬快摆）
       const tailDown = p.mode === 'stunned' || p.mode === 'caught';
@@ -333,11 +316,12 @@ export function createYuziGlbCatRig(mats: MaterialLibrary, catId: GlbCatId = 'yu
         tailBase.rotation.set(0.42, Math.sin(idlePhase * 14) * 0.12, 0);
         tailTip.rotation.set(0.28, Math.sin(idlePhase * 14 - 0.8) * 0.16, 0);
       } else {
-        const idleTY1 = Math.sin(idlePhase * 2.8) * 0.34;
-        const idleTY2 = Math.sin(idlePhase * 2.8 - 0.85) * 0.42;
+        const flick = (p.idleTailFlick ?? 0) * (1 - runBlend);
+        const idleTY1 = Math.sin(idlePhase * 2.15) * 0.26;
+        const idleTY2 = Math.sin(idlePhase * 2.15 - 0.95) * 0.36 + flick * 0.22;
         const runTY1 = Math.sin(runPhase * 0.65) * 0.44;
         const runTY2 = Math.sin(runPhase * 0.65 - 0.9) * 0.52;
-        const idleTX1 = -0.18 + Math.sin(idlePhase * 1.9) * 0.06;
+        const idleTX1 = -0.16 + Math.sin(idlePhase * 1.45) * 0.045 - Math.abs(flick) * 0.10;
         const runTX1 = -0.24 + Math.sin(runPhase * 1.3) * 0.10;
         tailBase.rotation.set(
           THREE.MathUtils.lerp(idleTX1, runTX1, runBlend),
@@ -345,10 +329,19 @@ export function createYuziGlbCatRig(mats: MaterialLibrary, catId: GlbCatId = 'yu
           0,
         );
         tailTip.rotation.set(
-          -0.08 + Math.sin(runPhase * 1.3 - 0.7) * 0.07 * runBlend,
+          -0.08 - Math.abs(flick) * 0.12 + Math.sin(runPhase * 1.3 - 0.7) * 0.07 * runBlend,
           THREE.MathUtils.lerp(idleTY2, runTY2, runBlend),
           0,
         );
+      }
+
+      if (p.mode === 'idle' && runBlend < 0.02) {
+        const kL = Math.max(0, Math.min(1, p.idleKneadL ?? 0)) * (1 - m);
+        const kR = Math.max(0, Math.min(1, p.idleKneadR ?? 0)) * (1 - m);
+        fl.position.set(flRestPos.x, flRestPos.y + kL * 0.048, flRestPos.z);
+        fl.rotation.set(-kL * 0.20, 0, 0);
+        fr.position.set(frRestPos.x, frRestPos.y + kR * 0.048, frRestPos.z);
+        fr.rotation.set(-kR * 0.20, 0, 0);
       }
 
       // 头部转向 + 吃鱼/喵叫可爱仰头咀嚼动作
@@ -385,10 +378,11 @@ export function createYuziGlbCatRig(mats: MaterialLibrary, catId: GlbCatId = 'yu
 
     const headZ = THREE.MathUtils.lerp(YUZI_GLB_POSE.headRestZ, -0.92, m);
     const headX = m > 0.001 ? snakeWeaveX(p.catZ + headZ, p.weaveAmp) : 0;
+    const snakeTargetZ = -0.84 - (0.88 * (prototype.earZ - (-0.295)) - 0.64 * (prototype.headPivotZ - (-0.205)));
     glbWrapper.position.set(
       headX,
       THREE.MathUtils.lerp(0, -0.14, m),
-      THREE.MathUtils.lerp(0, -0.84, m),
+      THREE.MathUtils.lerp(0, snakeTargetZ, m),
     );
     glbWrapper.scale.setScalar(1);
   };
@@ -415,7 +409,8 @@ export function createYuziGlbCatRig(mats: MaterialLibrary, catId: GlbCatId = 'yu
   const applyLightning = (rawLt: number): SnakeCoatState => {
     const lt = Math.max(0, Math.min(1, rawLt));
     const whiten = Math.pow(lt, 1.25);
-    const emitInt = Math.pow(lt, 1.9) * (catId === 'fantuan' ? 0.25 : 1.15);
+    const emitInt =
+      Math.pow(lt, 1.9) * (catId === 'fantuan' ? 0.25 : catId === 'yunduo' ? 0.55 : 1.15);
     tmpEmissive.copy(lightningColor);
 
     for (const entry of lightningMats) {

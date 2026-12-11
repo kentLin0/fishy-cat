@@ -732,6 +732,151 @@ export interface QuadrupedCatAutoRigPrototype {
   /** 嘴叼鲜鱼相对 head 骨骼原点的本地坐标 */
   mouthLocal: THREE.Vector3;
   pelvisRestY: number;
+  earZ: number;
+  headPivotY: number;
+  headPivotZ: number;
+  tailBasePos: THREE.Vector3;
+  tailTipLocalZ: number;
+}
+
+interface CatAnatomyMetrics {
+  nMinZ: number;
+  nMaxZ: number;
+  earZ: number;
+  soleMidZ: number;
+  soleMaxZ: number;
+  backTopY: number;
+  neckEndZ: number;
+  tailStartZ: number;
+  tailBaseY: number;
+}
+
+/**
+ * 统计归一化网格各部位顶点包络，为不同体型的猫咪（胖橘/暹罗/黑猫/英短）测定解剖地标。
+ */
+function measureCatAnatomy(parts: readonly BakedMeshPart[]): CatAnatomyMetrics {
+  let nMinZ = Infinity;
+  let nMaxZ = -Infinity;
+  let earZSum = 0;
+  let earCnt = 0;
+  let soleMinZ = Infinity;
+  let soleMaxZ = -Infinity;
+  let soleCnt = 0;
+
+  for (const part of parts) {
+    const pos = part.geometry.getAttribute('position');
+    if (!pos) continue;
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      if (z < nMinZ) nMinZ = z;
+      if (z > nMaxZ) nMaxZ = z;
+      if (y > 1.16) {
+        earZSum += z;
+        earCnt++;
+      }
+      if (y <= 0.035) {
+        if (z < soleMinZ) soleMinZ = z;
+        if (z > soleMaxZ) soleMaxZ = z;
+        soleCnt++;
+      }
+    }
+  }
+
+  if (!Number.isFinite(nMinZ)) nMinZ = -0.70;
+  if (!Number.isFinite(nMaxZ)) nMaxZ = 0.88;
+  const earZ = earCnt > 0 ? earZSum / earCnt : -0.35;
+  const effectiveSoleMinZ = soleCnt > 0 ? soleMinZ : -0.36;
+  const effectiveSoleMaxZ = soleCnt > 0 ? soleMaxZ : 0.32;
+  const soleMidZ = (effectiveSoleMinZ + effectiveSoleMaxZ) * 0.5;
+
+  let backTopY = -Infinity;
+  for (const part of parts) {
+    const pos = part.geometry.getAttribute('position');
+    if (!pos) continue;
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      if (z >= soleMidZ + 0.06 && z <= soleMidZ + 0.24 && y > backTopY) {
+        backTopY = y;
+      }
+    }
+  }
+  if (!(backTopY > 0)) backTopY = 0.72;
+
+  // 自耳根向 +Z 扫描，找到后脑勺顶线落回背脊高度的颈窝终点
+  let neckEndZ = earZ + 0.26;
+  for (let zb = earZ + 0.08; zb <= soleMidZ + 0.14; zb += 0.025) {
+    let sliceMaxY = -Infinity;
+    for (const part of parts) {
+      const pos = part.geometry.getAttribute('position');
+      if (!pos) continue;
+      for (let i = 0; i < pos.count; i++) {
+        const y = pos.getY(i);
+        const z = pos.getZ(i);
+        if (z >= zb && z < zb + 0.035 && y > sliceMaxY) sliceMaxY = y;
+      }
+    }
+    if (sliceMaxY > -1e8 && sliceMaxY <= backTopY + 0.045) {
+      neckEndZ = zb;
+      break;
+    }
+  }
+
+  // 自后脚掌后端向 +Z 扫描，定位脱离躯干臀部且截面收窄的真实尾根
+  let tailStartZ = Math.max(0.42, effectiveSoleMaxZ + 0.04);
+  for (let zb = effectiveSoleMaxZ + 0.01; zb <= nMaxZ - 0.08; zb += 0.025) {
+    let sliceMinY = Infinity;
+    let sliceMaxAbsX = 0;
+    let cnt = 0;
+    for (const part of parts) {
+      const pos = part.geometry.getAttribute('position');
+      if (!pos) continue;
+      for (let i = 0; i < pos.count; i++) {
+        const x = pos.getX(i);
+        const y = pos.getY(i);
+        const z = pos.getZ(i);
+        if (z >= zb && z < zb + 0.04) {
+          cnt++;
+          if (y < sliceMinY) sliceMinY = y;
+          const ax = Math.abs(x);
+          if (ax > sliceMaxAbsX) sliceMaxAbsX = ax;
+        }
+      }
+    }
+    if (cnt > 5 && sliceMinY > 0.15 && sliceMaxAbsX < 0.23) {
+      tailStartZ = zb;
+      break;
+    }
+  }
+
+  let tailYSum = 0;
+  let tailYCnt = 0;
+  for (const part of parts) {
+    const pos = part.geometry.getAttribute('position');
+    if (!pos) continue;
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i);
+      const z = pos.getZ(i);
+      if (z >= tailStartZ && z <= tailStartZ + 0.08) {
+        tailYSum += y;
+        tailYCnt++;
+      }
+    }
+  }
+  const tailBaseY = tailYCnt > 0 ? tailYSum / tailYCnt : 0.49;
+
+  return {
+    nMinZ,
+    nMaxZ,
+    earZ,
+    soleMidZ,
+    soleMaxZ: effectiveSoleMaxZ,
+    backTopY,
+    neckEndZ,
+    tailStartZ,
+    tailBaseY,
+  };
 }
 
 export interface QuadrupedCatAutoRigInstance {
@@ -764,6 +909,12 @@ export function createQuadrupedCatAutoRigPrototype(
   });
 
   const H = Math.max(0.5, baked.size.y);
+  const anatomy = measureCatAnatomy(baked.parts);
+  const { nMinZ, nMaxZ, earZ, soleMidZ, soleMaxZ, backTopY, neckEndZ, tailStartZ, tailBaseY } = anatomy;
+  const tailCutZ = tailStartZ - 0.03;
+  const tailSpan = Math.max(0.18, nMaxZ - tailCutZ);
+  const chinFrontZ = earZ - 0.16;
+  const neckFloorY = Math.max(0.62, backTopY - 0.08);
   const tmpW = [0, 0, 0, 0, 0, 0, 0, 0, 0];
 
   for (const part of baked.parts) {
@@ -778,22 +929,30 @@ export function createQuadrupedCatAutoRigPrototype(
       const y = pos.getY(i);
       const z = pos.getZ(i);
 
-      // 1. 双节尾巴（烘焙后 z ∈ [+0.44, +0.88], y ∈ [0.34, 0.70], |x| < 0.20）
-      const wTailTotal =
-        smoothstep(0.39, 0.48, z) *
-        (1 - smoothstep(0.16, 0.28, Math.abs(x))) *
-        smoothstep(0.24, 0.32, y);
-      const tipMix = smoothstep(0.56, 0.72, z);
+      // 1. 双节尾巴（含后爪之后低垂蓬松大尾保护，零臀背牵连与后腿误绑）
+      const tailZMask = smoothstep(tailCutZ - 0.03, tailCutZ + 0.05, z);
+      const tailClearBehindFeet = smoothstep(soleMaxZ + 0.02, soleMaxZ + 0.10, z);
+      const tailSideAndHeight =
+        (1 - smoothstep(0.16, 0.26, Math.abs(x))) * smoothstep(0.18, 0.28, y);
+      const wTailTotal = tailZMask * Math.max(tailSideAndHeight, tailClearBehindFeet);
+      const tipMix = smoothstep(tailCutZ + tailSpan * 0.34, tailCutZ + tailSpan * 0.68, z);
       const wTailTip = wTailTotal * tipMix;
       const wTailBase = wTailTotal * (1 - tipMix);
 
-      // 2. 大圆头（倾斜颈面精准涵盖整颗猫头、脸颊与双耳，同时避开前胸与前爪）
-      const headPlane = (y - 0.58) + (-z - 0.04) * 0.56;
-      const wHead = smoothstep(-0.05, 0.10, headPlane) * (1 - wTailTotal);
+      // 2. 大圆头（纵向颈后硬截断 + 下巴至颈背倾斜底面，保证 z >= neckEndZ 猫背 100% 稳定不跟转）
+      const backGate = 1 - smoothstep(neckEndZ - 0.13, neckEndZ - 0.01, z);
+      const uZ = clamp01((z - chinFrontZ) / Math.max(0.12, neckEndZ - chinFrontZ));
+      const chinFloorY = 0.55 + (neckFloorY - 0.55) * uZ;
+      const underGate = smoothstep(chinFloorY - 0.045, chinFloorY + 0.065, y);
+      const wHead = backGate * underGate * (1 - wTailTotal);
 
-      // 3. 四条小短腿（肚皮悬空下界 y≈0.164，脚掌到小腿 100% 独立迈步，腿根平滑融入身体）
-      const wLegY = (1 - smoothstep(0.18, 0.35, y)) * (1 - wHead) * (1 - wTailTotal);
-      const frontMask = 1 - smoothstep(-0.07, 0.07, z);
+      // 3. 四条小短腿（保持掌底到小腿高度梯度不变，确保步态贴地稳定，并彻底排除后爪之后的蓬松尾尖）
+      const wLegY =
+        (1 - smoothstep(0.18, 0.35, y)) *
+        (1 - wHead) *
+        (1 - wTailTotal) *
+        (1 - tailClearBehindFeet);
+      const frontMask = 1 - smoothstep(soleMidZ - 0.07, soleMidZ + 0.07, z);
       const rightMask = smoothstep(-0.032, 0.032, x);
       const wFL = wLegY * frontMask * (1 - rightMask);
       const wFR = wLegY * frontMask * rightMask;
@@ -822,7 +981,7 @@ export function createQuadrupedCatAutoRigPrototype(
       }
 
       const wTorso = Math.max(0, 1 - limbSum);
-      const spineMix = 1 - smoothstep(-0.16, 0.14, z);
+      const spineMix = 1 - smoothstep(soleMidZ - 0.15, soleMidZ + 0.15, z);
       const wSpine = wTorso * spineMix;
       const wPelvis = wTorso * (1 - spineMix);
 
@@ -842,14 +1001,23 @@ export function createQuadrupedCatAutoRigPrototype(
     part.geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeights, 4));
   }
 
-  // 头枢轴位于世界 (0, 0.63, -0.20)，嘴部微笑含鱼点位于世界 (0, 0.66, -0.66)
-  const mouthLocal = new THREE.Vector3(0, 0.66 - 0.63, -0.66 - -0.20);
+  const headPivotZ = earZ + 0.09;
+  const headPivotY = Math.max(0.63, Math.min(0.74, backTopY - 0.16));
+  const mouthWorldZ = Math.min(-0.66, nMinZ + 0.025);
+  const mouthLocal = new THREE.Vector3(0, 0.66 - headPivotY, mouthWorldZ - headPivotZ);
+  const tailBasePos = new THREE.Vector3(0, tailBaseY, tailCutZ + 0.02);
+  const tailTipLocalZ = Math.max(0.16, tailSpan * 0.48);
 
   return {
     parts: baked.parts,
     height: H,
     mouthLocal,
     pelvisRestY: 0.45,
+    earZ,
+    headPivotY,
+    headPivotZ,
+    tailBasePos,
+    tailTipLocalZ,
   };
 }
 
@@ -873,17 +1041,17 @@ export function instantiateQuadrupedCatAutoRig(
 
   const head = new THREE.Bone();
   head.name = 'Head';
-  head.position.set(0, 0.10, -0.08); // 世界 (0, 0.63, -0.20)
+  head.position.set(0, proto.headPivotY - 0.53, proto.headPivotZ - (-0.12));
   spine.add(head);
 
   const tailBase = new THREE.Bone();
   tailBase.name = 'TailBase';
-  tailBase.position.set(0, 0.04, 0.44); // 世界 (0, 0.49, +0.44)
+  tailBase.position.set(0, proto.tailBasePos.y - proto.pelvisRestY, proto.tailBasePos.z);
   pelvis.add(tailBase);
 
   const tailTip = new THREE.Bone();
   tailTip.name = 'TailTip';
-  tailTip.position.set(0, 0.03, 0.22); // 世界 (0, 0.52, +0.66)
+  tailTip.position.set(0, 0.02, proto.tailTipLocalZ);
   tailBase.add(tailTip);
 
   const fl = new THREE.Bone();

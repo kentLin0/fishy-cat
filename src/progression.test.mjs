@@ -5,7 +5,8 @@ import { build } from 'esbuild';
 
 const built = await build({
   stdin: {
-    contents: "export { PlayerProgression } from './progression.ts'; export { CAT_DEFINITIONS } from './cats.ts';",
+    contents:
+      "export { PlayerProgression } from './progression.ts'; export { CAT_DEFINITIONS } from './cats.ts'; export { ACHIEVEMENTS } from './achievements.ts';",
     resolveDir: fileURLToPath(new URL('.', import.meta.url)),
     loader: 'ts',
   },
@@ -14,7 +15,9 @@ const built = await build({
   platform: 'node',
   format: 'esm',
 });
-const { PlayerProgression, CAT_DEFINITIONS } = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
+const { PlayerProgression, CAT_DEFINITIONS, ACHIEVEMENTS } = await import(
+  `data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`
+);
 assert.equal(CAT_DEFINITIONS.yuyuan.price, 100);
 assert.equal(CAT_DEFINITIONS.fantuan.price, 50);
 assert.equal(CAT_DEFINITIONS.fantuan.stealCapacity, 4);
@@ -190,14 +193,34 @@ test('新兑换按当前 100 鱼价格扣费并保存', async () => {
   progress.dispose();
 });
 
-test('四只公开猫拥有差异化被动特长与合法数值', () => {
-  assert.equal(CAT_DEFINITIONS.yuzi.perk.wallWindowBonusMs, 20);
+test('五只猫拥有差异化被动特长与合法数值', () => {
+  assert.equal(CAT_DEFINITIONS.yuzi.perk.wallWindowBonusMs, 0);
+  assert.equal(CAT_DEFINITIONS.yuzi.perk.laneSpeedMul, 1);
+  assert.equal(CAT_DEFINITIONS.yuzi.perk.wallSpeedCapMul, 1);
+  assert.equal(CAT_DEFINITIONS.yuzi.perk.perfectDashBonusSec, 0);
+  assert.equal(CAT_DEFINITIONS.yuzi.perk.stunDurationMul, 1);
+  assert.equal(CAT_DEFINITIONS.yuzi.perk.peddlerPushMul, 1);
+  assert.equal(CAT_DEFINITIONS.yuzi.perk.labelZh, '特爱吃鱼');
+
+  assert.equal(CAT_DEFINITIONS.lizi.perk.wallWindowBonusMs, 20);
   assert.equal(CAT_DEFINITIONS.lizi.perk.laneSpeedMul, 1.15);
+
+  assert.equal(CAT_DEFINITIONS.fantuan.perk.wallWindowBonusMs, 20);
   assert.equal(CAT_DEFINITIONS.fantuan.perk.wallSpeedCapMul, 1.12);
   assert.equal(CAT_DEFINITIONS.fantuan.perk.perfectDashBonusSec, 0.5);
+
+  assert.equal(CAT_DEFINITIONS.yuyuan.perk.wallWindowBonusMs, 20);
   assert.equal(CAT_DEFINITIONS.yuyuan.perk.stunDurationMul, 0.7);
   assert.equal(CAT_DEFINITIONS.yuyuan.perk.peddlerPushMul, 0.55);
-  for (const id of ['yuzi', 'lizi', 'fantuan', 'yuyuan']) {
+
+  assert.equal(CAT_DEFINITIONS.yunduo.perk.wallWindowBonusMs, 30);
+  assert.equal(CAT_DEFINITIONS.yunduo.perk.laneSpeedMul, 1.15);
+  assert.equal(CAT_DEFINITIONS.yunduo.perk.wallSpeedCapMul, 1.15);
+  assert.equal(CAT_DEFINITIONS.yunduo.perk.perfectDashBonusSec, 0.5);
+  assert.equal(CAT_DEFINITIONS.yunduo.perk.stunDurationMul, 0.65);
+  assert.equal(CAT_DEFINITIONS.yunduo.perk.peddlerPushMul, 0.55);
+
+  for (const id of ['yuzi', 'lizi', 'fantuan', 'yuyuan', 'yunduo']) {
     assert.ok(CAT_DEFINITIONS[id].perk.labelZh.length > 0);
     assert.ok(CAT_DEFINITIONS[id].perk.labelEn.length > 0);
   }
@@ -217,4 +240,53 @@ test('连送赏金入账钱包、成就解锁去重并持久化到本地缓存',
   const rawAch = JSON.parse(storage.get('fishy_hajimi_achievements_v1'));
   assert.deepEqual(rawAch, ['big_haul']);
   progress.dispose();
+});
+
+test('集齐全部 9 项成就自动免费解锁 05 云朵 (yunduo)，未满成就无法购买', async () => {
+  assert.equal(CAT_DEFINITIONS.yunduo.price, 0);
+  assert.equal(CAT_DEFINITIONS.yunduo.unlockByAllAchievements, true);
+  assert.equal(CAT_DEFINITIONS.yunduo.stealCapacity, 4);
+
+  const { progress } = setup({ local: { fishBalance: 999, totalFishEarned: 999, fishSpent: 0, unlockedCats: ['yuzi'] } });
+  await settle();
+  assert.deepEqual(progress.redeemCat('yunduo'), { ok: false, reason: 'not_for_sale', catId: 'yunduo' });
+  assert.equal(progress.isUnlocked('yunduo'), false);
+
+  const allIds = ACHIEVEMENTS.map((a) => a.id);
+  assert.equal(allIds.length, 9);
+  for (let i = 0; i < allIds.length - 1; i++) {
+    progress.unlockAchievement(allIds[i]);
+    assert.equal(progress.isUnlocked('yunduo'), false);
+  }
+  progress.unlockAchievement(allIds[allIds.length - 1]);
+  assert.equal(progress.isUnlocked('yunduo'), true);
+  wallet(progress, 0, 999);
+  assert.equal(progress.selectCat('yunduo'), true);
+  assert.equal(progress.getState().selectedCat, 'yunduo');
+  progress.dispose();
+});
+
+test('关卡最高星级记录、取高合并及本地与云端往返同步，兼容缺省字段旧存档', async () => {
+  const { progress, storage, saved } = setup({
+    local: { fishBalance: 0, totalFishEarned: 0, fishSpent: 0, highestLevelCleared: 2, levelBestStars: { 1: 2 } },
+    cloud: { fish_balance: 0, total_fish: 0, fish_spent: 0, highest_level: 2, level_best_stars: '1:1,2:3' },
+  });
+  await settle();
+  assert.deepEqual(progress.getState().levelBestStars, { 1: 2, 2: 3 });
+
+  progress.recordLevelCleared(1, 1, 18000, 3);
+  progress.recordLevelCleared(2, 2, 25000, 1);
+  assert.deepEqual(progress.getState().levelBestStars, { 1: 3, 2: 3 });
+  await settle();
+  const savedLocal = JSON.parse(storage.get(localKey));
+  assert.deepEqual(savedLocal.levelBestStars, { 1: 3, 2: 3 });
+  assert.equal(saved.at(-1).fields.level_best_stars, '1:3,2:3');
+  progress.dispose();
+
+  const legacyFree = setup({
+    local: { fishBalance: 10, totalFishEarned: 10, fishSpent: 0, highestLevelCleared: 1 },
+  }).progress;
+  await settle();
+  assert.deepEqual(legacyFree.getState().levelBestStars, {});
+  legacyFree.dispose();
 });

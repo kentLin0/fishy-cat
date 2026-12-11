@@ -3,9 +3,13 @@ import * as THREE from 'three';
 export interface ProceduralTextureSet {
   road: THREE.CanvasTexture;
   sidewalk: THREE.CanvasTexture;
+  curbStone: THREE.CanvasTexture;
   yardGrass: THREE.CanvasTexture;
   whiteWall: THREE.CanvasTexture;
+  houseStuccoWhite: THREE.CanvasTexture;
+  houseStuccoCream: THREE.CanvasTexture;
   roofTile: THREE.CanvasTexture;
+  roofTileTeal: THREE.CanvasTexture;
   awningRed: THREE.CanvasTexture;
   awningBlue: THREE.CanvasTexture;
   awningOrange: THREE.CanvasTexture;
@@ -101,7 +105,7 @@ export function createProceduralTextures(options: ProceduralTextureOptions = {})
     roadCtx.roundRect(123, y, 10, 34, 5);
     roadCtx.fill();
   }
-  const road = finalizeTexture(roadC, 1, 5, false, aniso);
+  const road = finalizeTexture(roadC, 1, 4, false, aniso);
 
   // 2. 商贩侧暖米石砖人行道
   const [walkC, walkCtx] = makeCanvas(256, 4);
@@ -117,7 +121,7 @@ export function createProceduralTextures(options: ProceduralTextureOptions = {})
       walkCtx.fill();
     }
   }
-  const sidewalk = finalizeTexture(walkC, 1, 6, false, aniso);
+  const sidewalk = finalizeTexture(walkC, 1, 5, false, aniso);
 
   // 3. 日光草地与点状小碎花（参考暖奶油牧场黄绿草坡与粉白黄小花）
   const [grassC, grassCtx] = makeCanvas(256, 4);
@@ -295,13 +299,78 @@ export function createProceduralTextures(options: ProceduralTextureOptions = {})
   trCtx.globalCompositeOperation = 'source-over';
   const boostTrail = finalizeTexture(trC, 1, 1, true);
 
+  // 12. 柔和暖象牙灰泥民房墙面（手绘灰泥微斑 + 细砂肌理，平铺无缝贴合墙体与山墙）
+  const makeHouseStucco = (baseHex: string, speckLight: string, speckDark: string): THREE.CanvasTexture => {
+    const [hc, hctx] = makeCanvas(256, 2);
+    hctx.fillStyle = baseHex;
+    hctx.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 64; i++) {
+      const x = (i * 53 + 17) % 256;
+      const y = (i * 79 + 11) % 256;
+      const r = 10 + (i % 5) * 6;
+      hctx.fillStyle = i % 2 === 0 ? speckLight : speckDark;
+      hctx.beginPath();
+      hctx.arc(x, y, r, 0, Math.PI * 2);
+      hctx.fill();
+    }
+    hctx.fillStyle = 'rgba(130, 108, 78, 0.05)';
+    for (let i = 0; i < 110; i++) {
+      const x = (i * 37 + 9) % 254;
+      const y = (i * 67 + 23) % 254;
+      hctx.fillRect(x, y, 2, 2);
+    }
+    return finalizeTexture(hc, 2, 2, false, aniso);
+  };
+  const houseStuccoWhite = makeHouseStucco(
+    '#f6efdf',
+    'rgba(255, 253, 245, 0.30)',
+    'rgba(218, 205, 180, 0.22)',
+  );
+  const houseStuccoCream = makeHouseStucco(
+    '#f2e2be',
+    'rgba(255, 248, 228, 0.28)',
+    'rgba(206, 182, 142, 0.22)',
+  );
+
+  // 13. 莫兰迪柔青瓦片屋顶（与陶红瓦同等精度瓦片叠加与横竖瓦缝）
+  const [tealC, tealCtx] = makeCanvas(256, 2);
+  tealCtx.fillStyle = '#689294';
+  tealCtx.fillRect(0, 0, 256, 256);
+  for (let y = 0; y < 256; y += 32) {
+    tealCtx.fillStyle = 'rgba(232, 248, 244, 0.14)';
+    tealCtx.fillRect(0, y, 256, 7);
+    tealCtx.fillStyle = 'rgba(34, 62, 66, 0.18)';
+    tealCtx.fillRect(0, y + 25, 256, 7);
+    for (let x = ((y / 32) % 2) * 16; x < 256; x += 32) {
+      tealCtx.fillStyle = 'rgba(38, 66, 70, 0.11)';
+      tealCtx.fillRect(x, y, 3, 32);
+    }
+  }
+  const roofTileTeal = finalizeTexture(tealC, 2, 2, false, aniso);
+
+  // 14. 暖石砖路缘切缝贴图
+  const [curbC, curbCtx] = makeCanvas(128, 2);
+  curbCtx.fillStyle = '#dcd2b8';
+  curbCtx.fillRect(0, 0, 128, 128);
+  for (let y = 0; y < 128; y += 32) {
+    curbCtx.fillStyle = 'rgba(255, 250, 236, 0.26)';
+    curbCtx.fillRect(0, y + 2, 128, 6);
+    curbCtx.fillStyle = 'rgba(130, 114, 86, 0.22)';
+    curbCtx.fillRect(0, y + 29, 128, 3);
+  }
+  const curbStone = finalizeTexture(curbC, 1, 10, false, aniso);
+
   const all = [
     road,
     sidewalk,
+    curbStone,
     yardGrass,
     whiteWall,
+    houseStuccoWhite,
+    houseStuccoCream,
     wallTile,
     roofTile,
+    roofTileTeal,
     awningRed,
     awningBlue,
     awningOrange,
@@ -314,9 +383,13 @@ export function createProceduralTextures(options: ProceduralTextureOptions = {})
   return {
     road,
     sidewalk,
+    curbStone,
     yardGrass,
     whiteWall,
+    houseStuccoWhite,
+    houseStuccoCream,
     roofTile,
+    roofTileTeal,
     awningRed,
     awningBlue,
     awningOrange,

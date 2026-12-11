@@ -25,7 +25,7 @@ interface KindSpec {
 const KIND_SPECS: Record<ParticleKind, KindSpec> = {
   fish: { color: new THREE.Color('#f7b249'), gravity: 9.5, drag: 0, speed: [1.8, 4.6], up: [1.8, 4.2], life: [0.45, 0.75], size: [0.1, 0.14], puff: false },
   boost: { color: new THREE.Color('#e9f6d2'), gravity: 9.5, drag: 0, speed: [1.8, 4.4], up: [1.8, 4.0], life: [0.4, 0.7], size: [0.09, 0.13], puff: false },
-  lightning: { color: new THREE.Color('#e6f9ff'), gravity: 6, drag: 0, speed: [2.6, 6.4], up: [1.6, 3.6], life: [0.26, 0.46], size: [0.07, 0.12], puff: false },
+  lightning: { color: new THREE.Color('#f2fdff'), gravity: 6, drag: 0, speed: [2.6, 6.4], up: [1.6, 3.6], life: [0.26, 0.46], size: [0.026, 0.048], puff: false },
   star: { color: new THREE.Color('#ffd354'), gravity: 9.5, drag: 0, speed: [1.8, 4.6], up: [1.8, 4.2], life: [0.45, 0.75], size: [0.1, 0.15], puff: false },
   ice: { color: new THREE.Color('#d2eef7'), gravity: 9.5, drag: 0, speed: [1.6, 4.0], up: [1.8, 4.0], life: [0.4, 0.7], size: [0.08, 0.12], puff: false },
   dust: { color: new THREE.Color('#eadfc4'), gravity: -0.5, drag: 4.4, speed: [1.6, 3.4], up: [0.25, 0.8], life: [0.42, 0.66], size: [0.17, 0.27], puff: true },
@@ -212,7 +212,7 @@ export class FloatingScore {
 
   constructor() {
     this.canvas = document.createElement('canvas');
-    this.canvas.width = 320;
+    this.canvas.width = 768;
     this.canvas.height = 140;
     this.texture = new THREE.CanvasTexture(this.canvas);
     this.texture.colorSpace = THREE.SRGBColorSpace;
@@ -250,7 +250,8 @@ export class FloatingScore {
     const t = this.t;
     const pop = t < 0.22 ? elasticOut(t / 0.22) : 1;
     const scale = 1.65 * Math.max(0.05, pop);
-    this.sprite.scale.set(scale * 2.28, scale, 1);
+    const aspect = this.canvas.width / this.canvas.height;
+    this.sprite.scale.set(scale * aspect, scale, 1);
     this.sprite.position.set(this.origin.x, this.origin.y + easeOutCubic(t) * 1.75, this.origin.z);
     this.material.opacity = t > 0.62 ? 1 - (t - 0.62) / 0.38 : 1;
   }
@@ -266,9 +267,28 @@ export class FloatingScore {
     this.text = text;
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
 
-    // 左侧绘制绘本风矢量金鱼，确保全平台清晰统一
+    const fontFamily = "system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif";
+    const fishIconW = 82;
+    const gap = 20;
+    const maxTotalW = this.canvas.width - 56;
+    let fontSize = text.length <= 4 ? 72 : 58;
+    ctx.font = `900 ${fontSize}px ${fontFamily}`;
+    let textW = ctx.measureText(text).width;
+    const maxTextW = Math.max(120, maxTotalW - fishIconW - gap);
+    if (textW > maxTextW && textW > 0) {
+      fontSize = Math.max(28, Math.floor(fontSize * (maxTextW / textW)));
+      ctx.font = `900 ${fontSize}px ${fontFamily}`;
+      textW = ctx.measureText(text).width;
+    }
+
+    const totalW = fishIconW + gap + textW;
+    const startX = (this.canvas.width - totalW) * 0.5;
+    const fishCenterX = startX + 34;
+    const textX = startX + fishIconW + gap;
+
+    // 左侧绘制绘本风矢量金鱼，整体随文字长度共同水平居中
     ctx.save();
-    ctx.translate(92, 72);
+    ctx.translate(fishCenterX, 72);
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     // 鱼尾
@@ -308,16 +328,16 @@ export class FloatingScore {
     ctx.fill();
     ctx.restore();
 
-    // 右侧绘制粗描边 "+1条" 文字
-    ctx.font = "900 72px system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif";
+    // 右侧绘制粗描边飘字（按字号等比例设置描边，确保长文案与数字均不越界）
+    ctx.font = `900 ${fontSize}px ${fontFamily}`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
-    ctx.lineWidth = 14;
+    ctx.lineWidth = Math.max(7, Math.round(fontSize * 0.2));
     ctx.strokeStyle = '#5b3b24';
-    ctx.strokeText(text, 148, 74);
+    ctx.strokeText(text, textX, 74);
     ctx.fillStyle = '#ffe073';
-    ctx.fillText(text, 148, 74);
+    ctx.fillText(text, textX, 74);
     this.texture.needsUpdate = true;
   }
 }

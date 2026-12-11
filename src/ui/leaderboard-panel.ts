@@ -9,6 +9,7 @@ import {
 } from '../leaderboard-service';
 import type { PlayerProgressState } from '../progression';
 import { RANK_UI_ART } from './home-art';
+import { retryBrokenImages } from './asset-preloader';
 import { subtitleSproutSvg } from './stall-modal';
 
 export interface LeaderboardOverlayHandlers {
@@ -68,14 +69,14 @@ export class LeaderboardOverlay {
     this.root.innerHTML = `
       <div class="modal-card rank-card rank-wood-shell" data-role="rank-card">
         <div class="rank-wood-stage">
-          <img class="rank-frame-bg" src="${RANK_UI_ART.frame}" alt="" draggable="false" />
+          <img class="rank-frame-bg" data-src="${RANK_UI_ART.frame}" alt="" draggable="false" />
           <div class="rank-wide-awning" aria-hidden="true"></div>
-          <img class="rank-mobile-mascot" src="${RANK_UI_ART.mascot}" alt="" draggable="false" />
+          <img class="rank-mobile-mascot" data-src="${RANK_UI_ART.mascot}" alt="" draggable="false" />
           <span class="rank-axis-probe rank-axis-probe-a" data-role="rank-axis-a" aria-hidden="true"></span>
           <span class="rank-axis-probe rank-axis-probe-b" data-role="rank-axis-b" aria-hidden="true"></span>
 
           <button type="button" class="lv-round-wood-btn rank-close-wood-btn" data-qa="rank-close" aria-label="关闭排行榜" title="关闭（Esc）">
-            <img src="${RANK_UI_ART.btnCloseWood}" alt="" draggable="false" />
+            <img data-src="${RANK_UI_ART.btnCloseWood}" alt="" draggable="false" />
           </button>
 
           <div class="rank-board-inner">
@@ -200,6 +201,7 @@ export class LeaderboardOverlay {
   }
 
   open(tab: LeaderboardTab = 'level', level?: number): void {
+    retryBrokenImages(this.root, 2);
     this.activeTab = tab;
     if (level !== undefined && level > 0) {
       this.activeLevel = Math.max(1, Math.min(TOTAL_LEVELS, Math.floor(level)));

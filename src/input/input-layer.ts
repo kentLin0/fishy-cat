@@ -21,6 +21,13 @@ import {
   type SafeAreaInsets,
 } from '../display/safe-area';
 import inputConfig from './input-config.json';
+import {
+  DEFAULT_KEY_BINDINGS,
+  formatKeyCodeLabel,
+  type KeyBindingMap,
+} from '../settings';
+
+export type ActiveInputDevice = 'keyboard' | 'xbox' | 'playstation';
 
 export interface InputAxisConfig {
   pc: {
@@ -99,6 +106,11 @@ export interface GameInput {
     target: 'move' | 'jumpWall' | 'wallLeft' | 'wallUp' | 'wallRight' | 'dropWall',
   ): ControlLogicalRect | null;
   setControlsVisible(visible: boolean): void;
+  setKeyBindings(bindings: KeyBindingMap): void;
+  setGamepadDeadzone(deadzone: number): void;
+  getActiveDevice(): ActiveInputDevice;
+  onActiveDeviceChange(listener: (device: ActiveInputDevice) => void): () => void;
+  getWallDropPromptKey(): string;
   resetInputs(): void;
   updateLayout(): void;
   dispose(): void;
@@ -185,18 +197,53 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
 
   warnSuspectKeyNames(config);
 
-  // 无论触摸或桌面平台均挂载键盘监听，保证触屏本、桌面外接键盘及移动端仿真环境都能同时使用 WASD 与 ↑↓←→。
+  let activeBindings: KeyBindingMap = { ...DEFAULT_KEY_BINDINGS };
+  let gamepadDeadzone = 0.2;
+  let activeDevice: ActiveInputDevice = 'keyboard';
+  const deviceListeners = new Set<(device: ActiveInputDevice) => void>();
+  const setDevice = (next: ActiveInputDevice): void => {
+    if (activeDevice === next) return;
+    activeDevice = next;
+    for (const fn of deviceListeners) {
+      try {
+        fn(activeDevice);
+      } catch {
+        /* 忽略监听器异常 */
+      }
+    }
+  };
+  const applyKeyBindingsToMaps = (bindings: KeyBindingMap): void => {
+    activeBindings = { ...bindings };
+    const uniq = (arr: string[]) => Array.from(new Set(arr));
+    const used = new Set([bindings.moveLeft, bindings.moveRight, bindings.dropWall]);
+    const auxUp = ['KeyW', 'ArrowUp'].filter((c) => !used.has(c));
+    pcAxes['move.h'] = {
+      negative: uniq([bindings.moveLeft, 'ArrowLeft']),
+      positive: uniq([bindings.moveRight, 'ArrowRight']),
+    };
+    pcActions.wallLeft = uniq([bindings.moveLeft, 'ArrowLeft']);
+    pcActions.wallRight = uniq([bindings.moveRight, 'ArrowRight']);
+    pcActions.dropWall = uniq([bindings.dropWall, 'ArrowDown']);
+    pcActions.jumpWall = uniq([bindings.jumpWall, ...auxUp]);
+    pcActions.wallUp = uniq([bindings.jumpWall, ...auxUp]);
+  };
+
   const keyboard = createKeyboard(window, {
     blurTarget: window,
     visibilityTarget: document,
     preventDefault: collectPreventDefault(config),
     onPress: (code, time) => {
+      setDevice('keyboard');
       for (const [action, codes] of Object.entries(pcActions)) {
         if (codes.includes(code)) recordPress(action, time);
       }
     },
     onClear: () => { presses.length = 0; },
   });
+  const onAnyPointerToKb = (e: PointerEvent): void => {
+    if (e.pointerType === 'mouse') setDevice('keyboard');
+  };
+  window.addEventListener('pointerdown', onAnyPointerToKb, { passive: true });
 
   const needsRightButton =
     [...pcMouse.values()].some((list) => list.includes(2)) ||
@@ -284,64 +331,71 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
           ? logical.logicH + mobile.y - safeBottomLogic
           : mobile.y;
 
-      // 墙头四向节奏键（↑ / ← ↓ →）按标准键盘倒 T 布局排布，并留足按键间隔防止误触。
+      // 墙头四向节奏键（↑ / ← → / ↓）采用半透明圆形十字布局，拉大键间距防误触并远离左侧屏幕边缘。
       const slot = el.dataset.action;
       const isWallArrow =
         slot === 'wallLeft' || slot === 'wallRight' || slot === 'wallUp' || slot === 'dropWall';
       if (isWallArrow) {
-        let centerColX: number;
-        let bottomRowY: number;
-        let topRowY: number;
-        let stepX: number;
+        let dpadCenterX: number;
+        let dpadCenterY: number;
+        let arm: number;
 
         if (logical.orientation === 'portrait') {
           const btnRadius = Math.max(mobile.radius, minDesignRadius);
           radius = btnRadius;
           size = btnRadius * 2;
-          const maxRowW = logical.logicW - safeLeftLogic - safeRightLogic - 64;
-          const desiredGapX = Math.max(66, Math.ceil(22 / scale));
-          const gapX = Math.max(28, Math.min(desiredGapX, Math.floor((maxRowW - btnRadius * 6) / 2)));
-          const gapY = Math.max(48, Math.ceil(16 / scale));
-          stepX = btnRadius * 2 + gapX;
-          const stepY = btnRadius * 2 + gapY;
-          const bottomPad = 56;
-          centerColX = logical.logicW / 2;
-          bottomRowY = logical.logicH - safeBottomLogic - bottomPad - btnRadius;
-          topRowY = bottomRowY - stepY;
+          const maxPadSpan = logical.logicW - safeLeftLogic - safeRightLogic - 80;
+          const desiredArm = Math.max(
+            btnRadius * 2 + 12,
+            Math.round(btnRadius * 2.08 + Math.ceil(4 / scale)),
+          );
+          arm = Math.max(
+            Math.round(btnRadius * 1.72),
+            Math.min(desiredArm, Math.floor(maxPadSpan / 2) - btnRadius),
+          );
+          const bottomPad = 60;
+          dpadCenterX = logical.logicW / 2;
+          dpadCenterY = logical.logicH - safeBottomLogic - bottomPad - btnRadius - arm;
         } else {
-          const btnRadius = Math.max(80, minDesignRadius);
+          const rhythmW = Math.min(700, logical.logicW * 0.5);
+          const availRight = Math.floor((logical.logicW - rhythmW) / 2) - 24;
+          const desiredLeftPad = Math.max(124, Math.min(240, Math.round(logical.logicW * 0.095)));
+          const minLeftPad = Math.max(48, Math.min(96, Math.round(logical.logicW * 0.05)));
+          const maxPadSpan = Math.max(260, availRight - safeLeftLogic - minLeftPad);
+          const fitRadius = Math.floor(maxPadSpan / 6.2);
+          const btnRadius = Math.max(minDesignRadius, Math.min(78, fitRadius));
           radius = btnRadius;
           size = btnRadius * 2;
-          const leftPad = 42;
-          const bottomPad = 40;
-          const availW = Math.max(
-            480,
-            Math.floor(logical.logicW * 0.46) - safeLeftLogic - leftPad - 24,
+          const desiredArm = Math.max(
+            btnRadius * 2 + 10,
+            Math.round(btnRadius * 2.06 + Math.ceil(3 / scale)),
           );
-          const gapX = Math.max(
-            28,
-            Math.min(Math.max(54, Math.ceil(18 / scale)), Math.floor((availW - btnRadius * 6) / 2)),
+          arm = Math.max(
+            Math.round(btnRadius * 1.68),
+            Math.min(desiredArm, Math.floor(maxPadSpan / 2) - btnRadius),
           );
-          const gapY = Math.max(42, Math.ceil(14 / scale));
-          stepX = btnRadius * 2 + gapX;
-          const stepY = btnRadius * 2 + gapY;
-          centerColX = safeLeftLogic + leftPad + btnRadius + stepX;
-          bottomRowY = logical.logicH - safeBottomLogic - bottomPad - btnRadius;
-          topRowY = bottomRowY - stepY;
+          const totalSpan = (arm + btnRadius) * 2;
+          const leftPad = Math.min(
+            safeLeftLogic + desiredLeftPad,
+            Math.max(safeLeftLogic + minLeftPad, availRight - totalSpan),
+          );
+          const bottomPad = 52;
+          dpadCenterX = leftPad + btnRadius + arm;
+          dpadCenterY = logical.logicH - safeBottomLogic - bottomPad - btnRadius - arm;
         }
 
         if (slot === 'wallUp') {
-          centerX = centerColX;
-          centerY = topRowY;
+          centerX = dpadCenterX;
+          centerY = dpadCenterY - arm;
         } else if (slot === 'wallLeft') {
-          centerX = centerColX - stepX;
-          centerY = bottomRowY;
-        } else if (slot === 'dropWall') {
-          centerX = centerColX;
-          centerY = bottomRowY;
+          centerX = dpadCenterX - arm;
+          centerY = dpadCenterY;
+        } else if (slot === 'wallRight') {
+          centerX = dpadCenterX + arm;
+          centerY = dpadCenterY;
         } else {
-          centerX = centerColX + stepX;
-          centerY = bottomRowY;
+          centerX = dpadCenterX;
+          centerY = dpadCenterY + arm;
         }
       }
 
@@ -376,7 +430,7 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
       el.style.top = `${centerY - radius}px`;
       el.style.right = '';
       el.style.bottom = '';
-      el.style.fontSize = `${Math.max(28, Math.round(radius * (isWallArrow ? 0.93 : 0.42)))}px`;
+      el.style.fontSize = `${Math.max(28, Math.round(radius * (isWallArrow ? 0.84 : 0.42)))}px`;
     }
   };
 
@@ -694,11 +748,29 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
     analog,
   });
 
-  // 标准 Gamepad 手柄轮询：左摇杆/D-Pad 移动、A 跳墙/下墙、D-Pad 或 X/Y/B/A 墙头四向节拍、Start 暂停
+  // 标准 Gamepad 手柄轮询：左摇杆/D-Pad 移动、A 跳墙/下墙、D-Pad 或 X/Y/B/A 墙头四向节拍、Start 暂停，及全菜单导航/断连监听
   let gamepadHorizontal = 0;
   const gamepadDown = new Set<string>();
   const gamepadPressed = new Set<string>();
   let prevPadMask = 0;
+  let prevNavDirMask = 0;
+  let nextNavRepeatAt = 0;
+  let lastNavDirMask = 0;
+
+  const onGamepadDisconnected = (event: GamepadEvent): void => {
+    void event;
+    prevPadMask = 0;
+    prevNavDirMask = 0;
+    gamepadHorizontal = 0;
+    gamepadDown.clear();
+    gamepadPressed.clear();
+    window.dispatchEvent(new CustomEvent('fishycat-gamepad-disconnect'));
+  };
+  window.addEventListener('gamepaddisconnected', onGamepadDisconnected);
+
+  const emitGamepadNav = (action: 'left' | 'right' | 'up' | 'down' | 'confirm' | 'back'): void => {
+    window.dispatchEvent(new CustomEvent('fishycat-gamepad-nav', { detail: { action } }));
+  };
 
   const sampleGamepads = (): void => {
     gamepadHorizontal = 0;
@@ -720,19 +792,33 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
     }
     if (!activePad) {
       prevPadMask = 0;
+      prevNavDirMask = 0;
+      lastNavDirMask = 0;
       return;
     }
 
     const rawX = activePad.axes[0] ?? 0;
-    const dead = 0.22;
+    const rawY = activePad.axes[1] ?? 0;
+    const dead = Math.max(0.1, Math.min(0.35, gamepadDeadzone));
     let axisX = Math.abs(rawX) > dead ? (rawX - Math.sign(rawX) * dead) / (1 - dead) : 0;
     const btn = (idx: number): boolean => Boolean(activePad!.buttons[idx]?.pressed);
     if (btn(14)) axisX -= 1;
     if (btn(15)) axisX += 1;
     gamepadHorizontal = Math.max(-1, Math.min(1, axisX));
 
+    const padUsed =
+      Math.abs(rawX) > dead + 0.05 ||
+      Math.abs(rawY) > dead + 0.05 ||
+      activePad.buttons.some((b) => Boolean(b?.pressed));
+    if (padUsed) {
+      const id = (activePad.id || '').toLowerCase();
+      const isXbox = /xbox|xinput|045e/.test(id);
+      const isPs = !isXbox && /054c|dualsense|dualshock|playstation|ps[345]|wireless controller/.test(id);
+      setDevice(isPs ? 'playstation' : 'xbox');
+    }
+
     const now = performance.now();
-    const bindPadBtn = (bit: number, isPressed: boolean, actions: readonly string[]): void => {
+    const bindPadBtn = (bit: number, isPressed: boolean, actions: readonly string[]): boolean => {
       const mask = 1 << bit;
       const wasDown = (prevPadMask & mask) !== 0;
       if (isPressed) {
@@ -743,20 +829,45 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
             gamepadPressed.add(a);
             if (a !== 'jumpWall') recordPress(a, now);
           }
+          return true;
         }
       } else {
         prevPadMask &= ~mask;
       }
+      return false;
     };
 
-    bindPadBtn(0, btn(0), ['jumpWall', 'dropWall']);
-    bindPadBtn(1, btn(1), ['wallRight']);
+    const navConfirmEdge = bindPadBtn(0, btn(0), ['jumpWall', 'dropWall']);
+    const navBackEdge = bindPadBtn(1, btn(1), ['wallRight']);
     bindPadBtn(2, btn(2), ['wallLeft']);
     bindPadBtn(3, btn(3), ['wallUp']);
     bindPadBtn(12, btn(12), ['wallUp']);
     bindPadBtn(13, btn(13), ['dropWall']);
     bindPadBtn(14, btn(14), ['wallLeft']);
     bindPadBtn(15, btn(15), ['wallRight']);
+
+    const navLeft = btn(14) || rawX < -0.55;
+    const navRight = btn(15) || rawX > 0.55;
+    const navUp = btn(12) || rawY < -0.55;
+    const navDown = btn(13) || rawY > 0.55;
+    const navDirMask = (navLeft ? 1 : 0) | (navRight ? 2 : 0) | (navUp ? 4 : 0) | (navDown ? 8 : 0);
+    if (navDirMask !== 0) {
+      const newEdges = navDirMask & ~prevNavDirMask;
+      const fireMask = newEdges !== 0 ? newEdges : now >= nextNavRepeatAt && navDirMask === lastNavDirMask ? navDirMask : 0;
+      if (fireMask !== 0) {
+        if (fireMask & 1) emitGamepadNav('left');
+        else if (fireMask & 2) emitGamepadNav('right');
+        else if (fireMask & 4) emitGamepadNav('up');
+        else if (fireMask & 8) emitGamepadNav('down');
+        nextNavRepeatAt = now + (newEdges !== 0 ? 340 : 220);
+        lastNavDirMask = navDirMask;
+      }
+    } else {
+      lastNavDirMask = 0;
+    }
+    prevNavDirMask = navDirMask;
+    if (navConfirmEdge) emitGamepadNav('confirm');
+    if (navBackEdge) emitGamepadNav('back');
 
     const startDown = btn(9);
     const startBit = 1 << 9;
@@ -873,10 +984,34 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
       mouse?.clear();
       actionInput.reset();
     },
+    setKeyBindings(bindings) {
+      applyKeyBindingsToMaps(bindings);
+    },
+    setGamepadDeadzone(deadzone) {
+      gamepadDeadzone = Math.max(0.1, Math.min(0.35, Number.isFinite(deadzone) ? deadzone : 0.2));
+    },
+    getActiveDevice() {
+      return activeDevice;
+    },
+    onActiveDeviceChange(listener) {
+      deviceListeners.add(listener);
+      listener(activeDevice);
+      return () => {
+        deviceListeners.delete(listener);
+      };
+    },
+    getWallDropPromptKey() {
+      if (activeDevice === 'playstation') return '↓ / ✕';
+      if (activeDevice === 'xbox') return '↓ / A';
+      return `↓ / ${formatKeyCodeLabel(activeBindings.dropWall)}`;
+    },
     updateLayout() {
       updateMobileButtonLayout();
     },
     dispose() {
+      window.removeEventListener('pointerdown', onAnyPointerToKb);
+      deviceListeners.clear();
+      window.removeEventListener('gamepaddisconnected', onGamepadDisconnected);
       if (platform === 'mobile') {
         window.removeEventListener('blur', onWindowBlur);
         document.removeEventListener('visibilitychange', onVisibilityChange);

@@ -88,7 +88,12 @@ export interface LeaderboardAdapter {
   /** 是否支持远程全服榜单（独立 Web / 尚未接入远端榜时为 false） */
   readonly supported: boolean;
   configure(spec: LeaderboardBoardSpec): void;
-  report(boardKey: string, score: number, playerName?: string): Promise<LeaderboardReportResult>;
+  report(
+    boardKey: string,
+    score: number,
+    playerName?: string,
+    metadata?: Record<string, string>,
+  ): Promise<LeaderboardReportResult>;
   query(boardKey: string, limit: number): Promise<LeaderboardQueryResult>;
 }
 
@@ -100,10 +105,12 @@ export interface PlatformBridge {
   getPlayerId(): string;
   getPlayerName(): string;
   onStateChange(listener: (state: PlatformState) => void): () => void;
+  onPlayerChange?(listener: (player: { id: string; name: string }) => void): () => void;
   onHostPause?(listener: (paused: boolean) => void): () => void;
   onHostMute?(listener: (muted: boolean) => void): () => void;
   trackEvent?(name: string, props?: Record<string, string | number>): void;
   unlockAchievement?(id: string): void;
+  listAchievements?(): Promise<string[]>;
   connectPreview(canvas: HTMLCanvasElement, options: PreviewConnectOptions): PreviewBridge;
   createCloudSave(): CloudSaveAdapter;
   createLeaderboard(): LeaderboardAdapter;

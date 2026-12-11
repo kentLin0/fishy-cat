@@ -2,6 +2,7 @@
  * 首页裸眼 3D 关卡卡片、首页 3D 软黏土角标挂件与 3D 木牌排行榜视觉资产清单。
  * 全部使用离线高画质透明 WebP，零外部网络请求，并由 sync-craft.mjs 自动同步至 Craft 壳。
  */
+import type { AchievementId } from '../achievements';
 import lv01CardUrl from '../assets/ui/cards/lv01-card.webp';
 import lv02CardUrl from '../assets/ui/cards/lv02-card.webp';
 import lv03CardUrl from '../assets/ui/cards/lv03-card.webp';
@@ -18,9 +19,20 @@ import modeEndlessCardUrl from '../assets/ui/cards/mode-endless-card.webp';
 import hudFishBadgeUrl from '../assets/ui/home/hud-fish-badge.webp';
 import btnShopWoodUrl from '../assets/ui/home/btn-shop-wood.webp';
 import btnRankWoodUrl from '../assets/ui/home/btn-rank-wood.webp';
+import btnAchWoodUrl from '../assets/ui/home/btn-ach-wood.webp';
 import btnSettingsWoodUrl from '../assets/ui/home/btn-settings-wood.webp';
 import btnLangWoodUrl from '../assets/ui/home/btn-lang-wood.webp';
 import btnReplayWoodUrl from '../assets/ui/home/btn-replay-wood.webp';
+
+import coinStage1ClearUrl from '../assets/ui/achievements/coin-stage-1-clear.webp';
+import coinStage5ClearUrl from '../assets/ui/achievements/coin-stage-5-clear.webp';
+import coinAllStagesClearUrl from '../assets/ui/achievements/coin-all-stages-clear.webp';
+import coinBigHaulUrl from '../assets/ui/achievements/coin-big-haul.webp';
+import coinPerfectWallUrl from '../assets/ui/achievements/coin-perfect-wall.webp';
+import coinShockSurvivorUrl from '../assets/ui/achievements/coin-shock-survivor.webp';
+import coinFruitTricksterUrl from '../assets/ui/achievements/coin-fruit-trickster.webp';
+import coinCatCollectorUrl from '../assets/ui/achievements/coin-cat-collector.webp';
+import coinEndless10Url from '../assets/ui/achievements/coin-endless-10.webp';
 
 import rankFrameUrl from '../assets/ui/rank/rank-frame.webp';
 import rankMascotUrl from '../assets/ui/rank/rank-mascot.webp';
@@ -28,11 +40,16 @@ import medalGoldUrl from '../assets/ui/rank/medal-gold.webp';
 import medalSilverUrl from '../assets/ui/rank/medal-silver.webp';
 import medalBronzeUrl from '../assets/ui/rank/medal-bronze.webp';
 
-import btnArrowLeftUrl from '../assets/ui/levels/btn-arrow-left.png';
-import btnCloseWoodUrl from '../assets/ui/levels/btn-close-wood.png';
-import badgeLockUrl from '../assets/ui/levels/badge-lock.png';
-import badgeClearedUrl from '../assets/ui/levels/badge-cleared.png';
-import btnOrangeWoodUrl from '../assets/ui/levels/btn-orange-wood.png';
+import btnArrowLeftUrl from '../assets/ui/levels/btn-arrow-left.webp';
+import btnCloseWoodUrl from '../assets/ui/levels/btn-close-wood.webp';
+import badgeLockUrl from '../assets/ui/levels/badge-lock.webp';
+import badgeClearedUrl from '../assets/ui/levels/badge-cleared.webp';
+import btnOrangeWoodUrl from '../assets/ui/levels/btn-orange-wood.webp';
+import yuziAvatarUrl from '../assets/ui/shop/yuzi.webp';
+import liziAvatarUrl from '../assets/ui/shop/lizi.webp';
+import fantuanAvatarUrl from '../assets/ui/shop/fantuan.webp';
+import yuyuanAvatarUrl from '../assets/ui/shop/yuyuan.webp';
+import yunduoAvatarUrl from '../assets/ui/shop/yunduo.webp';
 import { STALL_ART } from './stall-modal';
 
 export const LEVEL_CARD_ART: Readonly<Record<number, string>> = {
@@ -130,10 +147,19 @@ export const LEVEL_CARD_THEMES: Readonly<Record<number, LevelCardTheme>> = {
   },
 };
 
+export const CAT_AVATAR_ART = {
+  yuzi: yuziAvatarUrl,
+  lizi: liziAvatarUrl,
+  fantuan: fantuanAvatarUrl,
+  yuyuan: yuyuanAvatarUrl,
+  yunduo: yunduoAvatarUrl,
+} as const;
+
 export const HOME_UI_ART = {
   fishBadge: hudFishBadgeUrl,
   btnShopWood: btnShopWoodUrl,
   btnRankWood: btnRankWoodUrl,
+  btnAchWood: btnAchWoodUrl,
   btnSettingsWood: btnSettingsWoodUrl,
   btnLangWood: btnLangWoodUrl,
   btnReplayWood: btnReplayWoodUrl,
@@ -145,6 +171,18 @@ export const HOME_UI_ART = {
   badgeLock: badgeLockUrl,
   badgeCleared: badgeClearedUrl,
 } as const;
+
+export const ACHIEVEMENT_COIN_ART: Readonly<Record<AchievementId, string>> = {
+  stage_1_clear: coinStage1ClearUrl,
+  stage_5_clear: coinStage5ClearUrl,
+  all_stages_clear: coinAllStagesClearUrl,
+  big_haul: coinBigHaulUrl,
+  perfect_wall: coinPerfectWallUrl,
+  shock_survivor: coinShockSurvivorUrl,
+  fruit_trickster: coinFruitTricksterUrl,
+  cat_collector: coinCatCollectorUrl,
+  endless_10: coinEndless10Url,
+};
 
 export const MODE_CARD_ART = {
   stage: modeStageCardUrl,
@@ -166,6 +204,7 @@ export const HOME_BOOT_IMAGES: readonly string[] = [
   HOME_UI_ART.fishBadge,
   HOME_UI_ART.btnShopWood,
   HOME_UI_ART.btnRankWood,
+  HOME_UI_ART.btnAchWood,
   HOME_UI_ART.btnSettingsWood,
   HOME_UI_ART.btnLangWood,
   HOME_UI_ART.btnGreenWood,

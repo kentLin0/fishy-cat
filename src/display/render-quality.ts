@@ -85,7 +85,11 @@ export class RenderQuality {
     const w = Math.max(1, cssWidth);
     const h = Math.max(1, cssHeight);
     const dpr = Math.max(1, Number.isFinite(devicePixelRatio) ? devicePixelRatio : 1);
-    const wanted = Math.min(MAX_RATIO, Math.max(dpr, MIN_SHORT_EDGE_PX / Math.min(w, h)));
+    const isCoarseTouch =
+      typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches === true;
+    const wanted = isCoarseTouch
+      ? Math.min(dpr, 2)
+      : Math.min(MAX_RATIO, Math.max(dpr, MIN_SHORT_EDGE_PX / Math.min(w, h)));
     const budget = Math.sqrt(MAX_PIXELS / (w * h));
     const targetRatio = Math.max(1, Math.min(wanted, budget));
     const floorRatio = Math.min(targetRatio, Math.max(1, Math.min(dpr, 2)));

@@ -12,7 +12,7 @@ export interface AppLoadingState {
 
 interface AppLoadingBridge {
   set(progress: number, stage?: string, tip?: string): void;
-  done(): void;
+  done(onInteractive?: () => void): void;
   fail(message: string): void;
   state(): AppLoadingState;
 }
@@ -27,8 +27,13 @@ export function setLoadingStage(progress: number, stage: string, tip?: string): 
   window.__APP_LOADING__?.set(progress, stage, tip);
 }
 
-export function finishLoadingScreen(): void {
-  window.__APP_LOADING__?.done();
+export function finishLoadingScreen(onInteractive?: () => void): void {
+  const bridge = window.__APP_LOADING__;
+  if (bridge) {
+    bridge.done(onInteractive);
+  } else {
+    onInteractive?.();
+  }
 }
 
 export function failLoadingScreen(message: string): void {
