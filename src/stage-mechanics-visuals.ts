@@ -12,12 +12,17 @@ export interface StageMechanicMaterials {
   netRingOuter: THREE.MeshBasicMaterial;
   netRingInner: THREE.MeshBasicMaterial;
   netRingFill: THREE.MeshBasicMaterial;
+  netTrailDot: THREE.MeshBasicMaterial;
   ropeLine: THREE.MeshStandardMaterial;
   clothBlue: THREE.MeshStandardMaterial;
   clothOrange: THREE.MeshStandardMaterial;
   clothCream: THREE.MeshStandardMaterial;
   bossGold: THREE.MeshStandardMaterial;
   bossCrimson: THREE.MeshStandardMaterial;
+  bossLaneFill: THREE.MeshBasicMaterial;
+  bossLaneEdge: THREE.MeshBasicMaterial;
+  bossWaveCore: THREE.MeshBasicMaterial;
+  bossWaveGlow: THREE.MeshBasicMaterial;
   dispose(): void;
 }
 
@@ -70,6 +75,12 @@ export function createStageMechanicMaterials(): StageMechanicMaterials {
       depthWrite: false,
       side: THREE.DoubleSide,
     }),
+    netTrailDot: basic({
+      color: '#ffae38',
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+    }),
     ropeLine: mat({ color: '#efe6cf', roughness: 0.84, metalness: 0 }),
     clothBlue: mat({ color: '#79c2df', roughness: 0.86, metalness: 0 }),
     clothOrange: mat({ color: '#f29559', roughness: 0.84, metalness: 0 }),
@@ -87,6 +98,34 @@ export function createStageMechanicMaterials(): StageMechanicMaterials {
       metalness: 0.04,
       emissive: '#590d0a',
       emissiveIntensity: 0.25,
+    }),
+    bossLaneFill: basic({
+      color: '#ff3428',
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+    bossLaneEdge: basic({
+      color: '#ffd24d',
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+    bossWaveCore: basic({
+      color: '#ff5126',
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+    bossWaveGlow: basic({
+      color: '#ffd65c',
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      side: THREE.DoubleSide,
     }),
     dispose(): void {
       for (const m of created) m.dispose();
@@ -146,43 +185,26 @@ export function createCatnipPotVisual(
 
 export interface NetCastRig {
   root: THREE.Group;
+  groundGroup: THREE.Group;
   outerRing: THREE.Mesh;
   innerRing: THREE.Mesh;
   fillDisc: THREE.Mesh;
   netMesh: THREE.Group;
+  flyingNet: THREE.Group;
+  arcDots: THREE.Mesh[];
 }
 
-/** 创建描边式路面红圈预警与 3D 立体编织渔网 */
-export function createNetCastVisual(
+function buildNetStrandBundle(
   mechMats: StageMechanicMaterials,
   geo: GeometryTracker,
-): NetCastRig {
-  const root = new THREE.Group();
-
-  const outerRing = new THREE.Mesh(geo.track(new THREE.RingGeometry(0.8, 1.02, 32)), mechMats.netRingOuter);
-  outerRing.rotation.x = -Math.PI / 2;
-  outerRing.position.y = 0.03;
-  outerRing.renderOrder = 3;
-
-  const innerRing = new THREE.Mesh(geo.track(new THREE.RingGeometry(0.15, 0.32, 28)), mechMats.netRingInner);
-  innerRing.rotation.x = -Math.PI / 2;
-  innerRing.position.y = 0.035;
-  innerRing.renderOrder = 3;
-
-  const fillDisc = new THREE.Mesh(geo.track(new THREE.CircleGeometry(0.92, 28)), mechMats.netRingFill);
-  fillDisc.rotation.x = -Math.PI / 2;
-  fillDisc.position.y = 0.025;
-  fillDisc.renderOrder = 2;
-
-  root.add(outerRing, innerRing, fillDisc);
-
-  const netMesh = new THREE.Group();
-  const strandGeo = geo.track(new THREE.CylinderGeometry(0.022, 0.022, 1.88, 6));
-  const rimTorusGeo = geo.track(new THREE.TorusGeometry(0.92, 0.032, 6, 24));
-  const rimTorus = new THREE.Mesh(rimTorusGeo, mechMats.netRope);
+  rimMat: THREE.Material,
+): THREE.Group {
+  const bundle = new THREE.Group();
+  const strandGeo = geo.track(new THREE.CylinderGeometry(0.024, 0.024, 1.88, 6));
+  const rimTorus = new THREE.Mesh(geo.track(new THREE.TorusGeometry(0.92, 0.04, 7, 24)), rimMat);
   rimTorus.rotation.x = Math.PI / 2;
   rimTorus.position.y = 0.08;
-  netMesh.add(rimTorus);
+  bundle.add(rimTorus);
 
   for (let i = -2; i <= 2; i++) {
     const off = i * 0.34;
@@ -191,26 +213,167 @@ export function createNetCastVisual(
     s1.rotation.z = Math.PI / 2;
     s1.scale.set(1, lenFactor, 1);
     s1.position.set(0, 0.1 + (2 - Math.abs(i)) * 0.015, off);
-    netMesh.add(s1);
+    bundle.add(s1);
 
     const s2 = new THREE.Mesh(strandGeo, mechMats.netRope);
     s2.rotation.x = Math.PI / 2;
     s2.scale.set(1, lenFactor, 1);
     s2.position.set(off, 0.1 + (2 - Math.abs(i)) * 0.015, 0);
-    netMesh.add(s2);
+    bundle.add(s2);
   }
 
-  const weightGeo = geo.track(softVolume(0.11, 0.09, 0.11, 0.9, 8));
+  const weightGeo = geo.track(softVolume(0.12, 0.1, 0.12, 0.9, 8));
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
     const w = new THREE.Mesh(weightGeo, mechMats.netWeight);
     w.position.set(Math.cos(a) * 0.92, 0.06, Math.sin(a) * 0.92);
-    netMesh.add(w);
+    bundle.add(w);
   }
-  netMesh.visible = false;
-  root.add(netMesh);
+  return bundle;
+}
 
-  return { root, outerRing, innerRing, fillDisc, netMesh };
+/** 创建描边式路面红圈预警、高空抛投飞网实体与抛物线轨迹光点 */
+export function createNetCastVisual(
+  mechMats: StageMechanicMaterials,
+  geo: GeometryTracker,
+): NetCastRig {
+  const root = new THREE.Group();
+  const groundGroup = new THREE.Group();
+
+  const outerRing = new THREE.Mesh(geo.track(new THREE.RingGeometry(0.84, 1.02, 36)), mechMats.netRingOuter);
+  outerRing.rotation.x = -Math.PI / 2;
+  outerRing.position.y = 0.032;
+  outerRing.renderOrder = 3;
+
+  const innerRing = new THREE.Mesh(geo.track(new THREE.RingGeometry(0.15, 0.32, 32)), mechMats.netRingInner);
+  innerRing.rotation.x = -Math.PI / 2;
+  innerRing.position.y = 0.038;
+  innerRing.renderOrder = 3;
+
+  const fillDisc = new THREE.Mesh(geo.track(new THREE.CircleGeometry(0.95, 32)), mechMats.netRingFill);
+  fillDisc.rotation.x = -Math.PI / 2;
+  fillDisc.position.y = 0.025;
+  fillDisc.renderOrder = 2;
+
+  const netMesh = buildNetStrandBundle(mechMats, geo, mechMats.netRope);
+  netMesh.visible = false;
+  groundGroup.add(outerRing, innerRing, fillDisc, netMesh);
+  root.add(groundGroup);
+
+  const flyingNet = buildNetStrandBundle(mechMats, geo, mechMats.netRingInner);
+  const flyHalo = new THREE.Mesh(geo.track(new THREE.TorusGeometry(0.98, 0.055, 7, 24)), mechMats.netRingOuter);
+  flyHalo.rotation.x = Math.PI / 2;
+  flyHalo.position.y = 0.08;
+  flyingNet.add(flyHalo);
+  flyingNet.visible = false;
+  root.add(flyingNet);
+
+  const arcDotGeo = geo.track(new THREE.SphereGeometry(0.18, 10, 10));
+  const arcDots: THREE.Mesh[] = [];
+  for (let i = 0; i < 8; i++) {
+    const dot = new THREE.Mesh(arcDotGeo, mechMats.netTrailDot);
+    dot.visible = false;
+    dot.renderOrder = 4;
+    root.add(dot);
+    arcDots.push(dot);
+  }
+
+  return { root, groundGroup, outerRing, innerRing, fillDisc, netMesh, flyingNet, arcDots };
+}
+
+export interface BossChargeLaneRig {
+  root: THREE.Group;
+  fill: THREE.Mesh;
+  chevrons: THREE.Group[];
+}
+
+/** 技能 1：总管蛮牛直线冲锋红色箭头预警跑道带 */
+export function createBossChargeLaneVisual(
+  mechMats: StageMechanicMaterials,
+  geo: GeometryTracker,
+): BossChargeLaneRig {
+  const root = new THREE.Group();
+  const width = 2.85;
+  const len = 26;
+
+  const fill = new THREE.Mesh(geo.track(new THREE.PlaneGeometry(width, len)), mechMats.bossLaneFill);
+  fill.rotation.x = -Math.PI / 2;
+  fill.position.set(0, 0.04, -len * 0.5 + 3.0);
+  fill.renderOrder = 3;
+  root.add(fill);
+
+  const railGeo = geo.track(new THREE.PlaneGeometry(0.16, len));
+  for (const sx of [-1, 1] as const) {
+    const rail = new THREE.Mesh(railGeo, mechMats.bossLaneEdge);
+    rail.rotation.x = -Math.PI / 2;
+    rail.position.set(sx * (width * 0.5 - 0.08), 0.045, -len * 0.5 + 3.0);
+    rail.renderOrder = 4;
+    root.add(rail);
+  }
+
+  const wingGeo = geo.track(new THREE.BoxGeometry(1.18, 0.04, 0.24));
+  const chevrons: THREE.Group[] = [];
+  for (let i = 0; i < 5; i++) {
+    const ch = new THREE.Group();
+    const lWing = new THREE.Mesh(wingGeo, mechMats.bossLaneEdge);
+    lWing.position.set(-0.42, 0.06, 0.34);
+    lWing.rotation.y = 0.56;
+    const rWing = new THREE.Mesh(wingGeo, mechMats.bossLaneEdge);
+    rWing.position.set(0.42, 0.06, 0.34);
+    rWing.rotation.y = -0.56;
+    ch.add(lWing, rWing);
+    ch.position.set(0, 0, 1.5 - i * 5.2);
+    root.add(ch);
+    chevrons.push(ch);
+  }
+
+  root.visible = false;
+  return { root, fill, chevrons };
+}
+
+export interface BossShockwaveRig {
+  root: THREE.Group;
+  torus: THREE.Mesh;
+  innerRing: THREE.Mesh;
+  chargeAura: THREE.Mesh;
+  wallWarnLeft: THREE.Mesh;
+  wallWarnRight: THREE.Mesh;
+}
+
+/** 技能 3：总管霸王跺地 3D 扩散橙红冲击波环 + 蓄力聚能圈 + 震墙闪红警条 */
+export function createBossShockwaveVisual(
+  mechMats: StageMechanicMaterials,
+  geo: GeometryTracker,
+): BossShockwaveRig {
+  const root = new THREE.Group();
+
+  const torus = new THREE.Mesh(geo.track(new THREE.TorusGeometry(1, 0.085, 10, 48)), mechMats.bossWaveCore);
+  torus.rotation.x = Math.PI / 2;
+  torus.position.y = 0.18;
+  torus.renderOrder = 5;
+
+  const innerRing = new THREE.Mesh(geo.track(new THREE.RingGeometry(0.76, 1.0, 48)), mechMats.bossWaveGlow);
+  innerRing.rotation.x = -Math.PI / 2;
+  innerRing.position.y = 0.06;
+  innerRing.renderOrder = 4;
+
+  const chargeAura = new THREE.Mesh(geo.track(new THREE.RingGeometry(0.8, 1.45, 32)), mechMats.bossWaveGlow);
+  chargeAura.rotation.x = -Math.PI / 2;
+  chargeAura.position.y = 0.05;
+  chargeAura.visible = false;
+
+  const wallWarnGeo = geo.track(new THREE.BoxGeometry(WORLD_METRICS.WALL_CAP_WIDTH + 0.14, 0.24, 34));
+  const wallWarnLeft = new THREE.Mesh(wallWarnGeo, mechMats.bossWaveCore);
+  wallWarnLeft.position.set(-WORLD_METRICS.WALL_CENTER_X, WORLD_METRICS.WALL_TOP_Y + 0.14, 0);
+  wallWarnLeft.visible = false;
+  const wallWarnRight = new THREE.Mesh(wallWarnGeo, mechMats.bossWaveCore);
+  wallWarnRight.position.set(WORLD_METRICS.WALL_CENTER_X, WORLD_METRICS.WALL_TOP_Y + 0.14, 0);
+  wallWarnRight.visible = false;
+
+  root.add(torus, innerRing, chargeAura, wallWarnLeft, wallWarnRight);
+  torus.visible = false;
+  innerRing.visible = false;
+  return { root, torus, innerRing, chargeAura, wallWarnLeft, wallWarnRight };
 }
 
 export interface ClotheslineRig {
@@ -305,12 +468,15 @@ export function createClotheslineVisual(
   return { root, obstacleGroup, fishStrings };
 }
 
-/** 为总管 rig 装上大金链、红金围裙徽标、红头巾与霸气巨型扫帚标识 */
+/** 为程序化后备总管 rig 装上金链、围裙徽标与头巾；高精度 GLB 商贩保留原生胡须与围裙细节不穿模遮脸 */
 export function attachBossAccessories(
   rig: VendorRig,
   mechMats: StageMechanicMaterials,
   geo: GeometryTracker,
 ): void {
+  if (rig.isGlbBacked) {
+    return;
+  }
   const parent = rig.bones?.spine ?? rig.bodyGroup;
   const baseY = rig.bones?.spine ? 0.28 : 1.24;
 

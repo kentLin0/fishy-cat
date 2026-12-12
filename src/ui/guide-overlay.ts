@@ -113,8 +113,8 @@ export class GuideOverlay {
           <span class="keycap-sub" data-role="key-left-sub">${guideChevronSvg('left', '#a45227', 'keycap-chev')}</span>
         </div>
         <div class="guide-pc-keycap keycap-space hidden" data-key="space">
-          <span class="keycap-main" data-role="key-space-main">Space / W / ↑</span>
-          <span class="keycap-sub" data-role="key-space-sub">${hudArrowHtml('up', 'keycap-arrow')}${hudIconHtml('wall', 'keycap-ico')}</span>
+          <span class="keycap-main" data-role="key-space-main">Space</span>
+          <span class="keycap-sub" data-role="key-space-sub">${hudIconHtml('fish', 'keycap-ico')}</span>
         </div>
         <div class="guide-pc-keycap" data-key="right">
           <span class="keycap-main">D / →</span>
@@ -206,8 +206,8 @@ export class GuideOverlay {
   applyLocale(): void {
     const spaceMain = this.pcKeySpace.querySelector<HTMLSpanElement>('[data-role="key-space-main"]');
     const spaceSub = this.pcKeySpace.querySelector<HTMLSpanElement>('[data-role="key-space-sub"]');
-    if (spaceMain) spaceMain.textContent = 'Space / W / ↑';
-    if (spaceSub) spaceSub.innerHTML = `${hudArrowHtml('up', 'keycap-arrow')}${hudIconHtml('wall', 'keycap-ico')}`;
+    if (spaceMain) spaceMain.textContent = 'Space';
+    if (spaceSub) spaceSub.innerHTML = hudIconHtml('fish', 'keycap-ico');
     if (this.lastState.active) {
       this.lastStepKey = '';
       this.lastDeckKey = '';
@@ -275,11 +275,19 @@ export class GuideOverlay {
       return `<div class="gc-wall-cue"><span class="${badgeCls}">${badgeLabel}</span><span class="gc-wall-text"><strong>${actionText}</strong>${subHint}</span></div>`;
     }
     if (state.step === 'chain_choice') {
-      const wall = this.platform === 'mobile' ? '↑' : 'Space / ↑';
-      const next = state.steerDir === 'left' ? '←' : '→';
-      return `<span class="guide-choice-label"><b>${wall}</b> ${L('上墙送鱼', 'bank fish')}</span><small>${L('或', 'or')}</small><span class="guide-choice-label"><b>${next}</b> ${L('连偷', 'steal')}</span>`;
+      const wallBadge = this.platform === 'mobile' ? L('跳墙', 'Wall') : 'W / ↑';
+      const actionText = L('按 W 或 ↑ 跳上围墙送鱼！', 'Press W or ↑ to climb the wall & bank!');
+      const nextArrow = state.steerDir === 'left' ? '←' : state.steerDir === 'right' ? '→' : '';
+      const subHint = nextArrow
+        ? `<small class="gc-wall-sub">${L(`也可顺路按 ${nextArrow} 去下摊再偷一条`, `Or steer ${nextArrow} to snatch another fish`)}</small>`
+        : '';
+      return `<div class="gc-wall-cue"><span class="gc-wall-badge is-up is-waiting">${wallBadge}</span><span class="gc-wall-text"><strong>${actionText}</strong>${subHint}</span></div>`;
     }
     if (state.step === 'steer_to_fish') {
+      if (state.highlightTarget === 'hopTable') {
+        const hopBadge = this.platform === 'mobile' ? L('上桌', 'Hop') : 'Space';
+        return `<div class="gc-wall-cue"><span class="gc-wall-badge is-up is-waiting">${hopBadge}</span><span class="gc-wall-text"><strong>${L('⏸ 已靠近鱼摊 · 按键上桌偷鱼', '⏸ At stall · Tap to hop & steal')}</strong></span></div>`;
+      }
       return state.steerDir === 'right'
         ? `${hudIconHtml('cat', 'gc-ico-cat')}${renderDoubleKeyPill('right')}${hudIconHtml('fish', 'gc-ico-fish')}`
         : `${hudIconHtml('fish', 'gc-ico-fish')}${renderDoubleKeyPill('left')}${hudIconHtml('cat', 'gc-ico-cat')}`;
@@ -321,7 +329,7 @@ export class GuideOverlay {
 
   private renderPcKeyDeck(state: GuidePromptState): void {
     const step = state.step;
-    if (step === 'chain_choice' || step === 'wall_beat') { this.pcDeck.classList.add('hidden'); return; }
+    if (step === 'wall_beat') { this.pcDeck.classList.add('hidden'); return; }
     this.pcDeck.classList.remove('hidden');
 
     const leftSub = this.pcKeyA.querySelector<HTMLSpanElement>('[data-role="key-left-sub"]')!;
@@ -333,17 +341,35 @@ export class GuideOverlay {
 
     let activeKeyEl: HTMLDivElement | null = null;
 
-    this.pcKeySpace.classList.add('hidden');
-    this.pcKeyA.classList.remove('hidden');
-    this.pcKeyD.classList.remove('hidden');
-    leftSub.innerHTML = guideChevronSvg('left', '#a45227', 'keycap-chev');
-    rightSub.innerHTML = guideChevronSvg('right', '#a45227', 'keycap-chev');
-    const hotLeft = state.steerDir !== 'right';
-    this.pcKeyA.classList.toggle('is-key-hot', hotLeft);
-    this.pcKeyA.classList.toggle('is-key-muted', !hotLeft);
-    this.pcKeyD.classList.toggle('is-key-hot', !hotLeft);
-    this.pcKeyD.classList.toggle('is-key-muted', hotLeft);
-    activeKeyEl = hotLeft ? this.pcKeyA : this.pcKeyD;
+    if (state.highlightTarget === 'hopTable') {
+      this.pcKeyA.classList.add('hidden');
+      this.pcKeyD.classList.add('hidden');
+      this.pcKeySpace.classList.remove('hidden', 'is-key-muted');
+      this.pcKeySpace.classList.add('is-key-hot');
+      if (spaceMain) spaceMain.textContent = L('Space 空格', 'Space');
+      if (spaceSub) spaceSub.innerHTML = hudIconHtml('fish', 'keycap-ico');
+      activeKeyEl = this.pcKeySpace;
+    } else if (state.highlightTarget === 'jumpWall') {
+      this.pcKeyA.classList.add('hidden');
+      this.pcKeyD.classList.add('hidden');
+      this.pcKeySpace.classList.remove('hidden', 'is-key-muted');
+      this.pcKeySpace.classList.add('is-key-hot');
+      if (spaceMain) spaceMain.textContent = 'W / ↑';
+      if (spaceSub) spaceSub.innerHTML = `${hudArrowHtml('up', 'keycap-arrow')}${hudIconHtml('wall', 'keycap-ico')}`;
+      activeKeyEl = this.pcKeySpace;
+    } else {
+      this.pcKeySpace.classList.add('hidden');
+      this.pcKeyA.classList.remove('hidden');
+      this.pcKeyD.classList.remove('hidden');
+      leftSub.innerHTML = guideChevronSvg('left', '#a45227', 'keycap-chev');
+      rightSub.innerHTML = guideChevronSvg('right', '#a45227', 'keycap-chev');
+      const hotLeft = state.steerDir !== 'right';
+      this.pcKeyA.classList.toggle('is-key-hot', hotLeft);
+      this.pcKeyA.classList.toggle('is-key-muted', !hotLeft);
+      this.pcKeyD.classList.toggle('is-key-hot', !hotLeft);
+      this.pcKeyD.classList.toggle('is-key-muted', hotLeft);
+      activeKeyEl = hotLeft ? this.pcKeyA : this.pcKeyD;
+    }
 
     if (activeKeyEl) {
       this.pcHand.classList.remove('hidden');

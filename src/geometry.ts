@@ -1059,6 +1059,12 @@ export interface VendorRig {
   };
   /** 持扫把右手枢轴基准 Y 高度 */
   armBaseY?: number;
+  /** 骨骼休止位置快照（用于特写单腿跺脚等直接偏移骨骼位置后的精确复位） */
+  boneRest?: {
+    pelvisPos: THREE.Vector3;
+    leftLegPos: THREE.Vector3;
+    rightLegPos: THREE.Vector3;
+  };
   /** 脚下接触阴影圆片（按视距同步显隐，不影响 root.visible 业务态） */
   contactShadow?: THREE.Mesh;
   /** 高面数 GLB 网格列表（用于按相机距离动态切换 castShadow，兼顾阴影观感与核显帧率） */
@@ -1837,20 +1843,24 @@ function createHouseMesh(
   wall.position.set(0, 0.42 + height / 2, 0);
   g.add(wall);
 
-  // 双坡人字暖陶瓦/柔青瓦顶
+  // 双坡人字暖陶瓦/柔青瓦顶（屋顶斜板与山墙严格同斜率并沿斜线自然挑檐，消除任何悬空缝隙）
   const roofH = 1.68;
   const wallTopY = 0.42 + height;
   const roofDepth = depth + 0.7;
   const halfW = width * 0.5;
   const overhangX = 0.52;
-  const slopeRun = halfW + overhangX;
-  const slopeLen = Math.hypot(slopeRun, roofH);
-  const slopeAngle = Math.atan2(roofH, slopeRun);
+  const slopeAngle = Math.atan2(roofH, halfW);
+  const cosA = Math.cos(slopeAngle);
+  const sinA = Math.sin(slopeAngle);
+  const totalRun = halfW + overhangX;
+  const totalDrop = totalRun * (roofH / halfW);
+  const ridgeExtend = 0.14;
+  const slopeLen = Math.hypot(totalRun, totalDrop) + ridgeExtend;
 
   const gableShape = new THREE.Shape();
   gableShape.moveTo(-halfW, 0);
   gableShape.lineTo(halfW, 0);
-  gableShape.lineTo(0, roofH - 0.04);
+  gableShape.lineTo(0, roofH - 0.02);
   gableShape.closePath();
   const gableGeo = geo.track(
     new THREE.ExtrudeGeometry(gableShape, { depth, bevelEnabled: false }),
@@ -1860,21 +1870,28 @@ function createHouseMesh(
   gable.position.set(0, wallTopY, 0);
   g.add(gable);
 
-  const slabThickness = 0.18;
+  const slabThickness = 0.2;
+  const normalOffset = slabThickness * 0.5 - 0.035;
   const slopeGeo = geo.track(new THREE.BoxGeometry(slopeLen, slabThickness, roofDepth));
   for (const s of [-1, 1] as const) {
     const slope = new THREE.Mesh(slopeGeo, roofMat);
-    slope.position.set(s * (slopeRun * 0.5), wallTopY + roofH * 0.5 + 0.05, 0);
+    const midAlongX = s * (totalRun * 0.5 - ridgeExtend * 0.5 * cosA);
+    const midAlongY = wallTopY + roofH - totalDrop * 0.5 + ridgeExtend * 0.5 * sinA;
+    slope.position.set(
+      midAlongX + s * sinA * normalOffset,
+      midAlongY + cosA * normalOffset,
+      0,
+    );
     slope.rotation.z = -s * slopeAngle;
     g.add(slope);
   }
 
   // 圆润屋脊梁 + 可爱小烟囱
   const ridge = new THREE.Mesh(
-    geo.track(softVolume(0.36, 0.28, roofDepth + 0.1, 0.72)),
+    geo.track(softVolume(0.42, 0.34, roofDepth + 0.12, 0.72)),
     mats.roofRidge,
   );
-  ridge.position.set(0, wallTopY + roofH + 0.08, 0);
+  ridge.position.set(0, wallTopY + roofH + 0.09, 0);
   g.add(ridge);
 
   if (seed % 2 === 0) {

@@ -124,8 +124,7 @@ function mergeLevelRecords(local: Record<number, number>, remote: Record<number,
   return merged;
 }
 
-function computeTotalClearMs(times: Record<number, number>, highestCleared: number): number {
-  if (highestCleared < TOTAL_LEVELS) return 0;
+function computeTotalClearMs(times: Record<number, number>): number {
   let sum = 0;
   for (let lv = 1; lv <= TOTAL_LEVELS; lv++) {
     const ms = times[lv];
@@ -368,21 +367,22 @@ export class PlayerProgression {
         [cleared]: clampedStars,
       };
     }
-    if (cleared > this.state.highestLevelCleared) {
+    // 除第 10 关外，仅当本局拿满 3★ 才推进解锁下一关；老存档已解锁关卡绝不倒退。
+    const unlockedNextHere = cleared === TOTAL_LEVELS || clampedStars >= 3;
+    if (unlockedNextHere && cleared > this.state.highestLevelCleared) {
       this.state.highestLevelCleared = cleared;
     }
+    const nextTarget =
+      cleared < TOTAL_LEVELS && this.state.highestLevelCleared >= cleared ? cleared + 1 : cleared;
     this.state.currentLevel = clampLevelSelection(
-      cleared < TOTAL_LEVELS ? cleared + 1 : TOTAL_LEVELS,
+      nextTarget,
       this.state.highestLevelCleared,
     );
     const runFish = Math.max(0, Math.floor(currentRunFish));
     if (runFish > this.state.bestFish) {
       this.state.bestFish = runFish;
     }
-    this.state.bestTotalClearMs = computeTotalClearMs(
-      this.state.levelBestTimesMs,
-      this.state.highestLevelCleared,
-    );
+    this.state.bestTotalClearMs = computeTotalClearMs(this.state.levelBestTimesMs);
 
     this.persistLocalCache();
     this.emit();
@@ -589,7 +589,7 @@ export class PlayerProgression {
     for (const [k, v] of Object.entries(rawStars)) {
       levelBestStars[Number(k)] = Math.max(1, Math.min(3, v));
     }
-    const bestTotalClearMs = computeTotalClearMs(levelBestTimesMs, highestLevelCleared);
+    const bestTotalClearMs = computeTotalClearMs(levelBestTimesMs);
     const normalizedSelected = normalizeCatId(fields.selected_cat);
     const selectedCat: CatId =
       normalizedSelected && unlocked.includes(normalizedSelected) ? normalizedSelected : DEFAULT_CAT_ID;
@@ -636,7 +636,7 @@ export class PlayerProgression {
       highestLevelCleared,
     );
     const levelBestTimesMs = mergeLevelRecords(local.levelBestTimesMs, remote.levelBestTimesMs, Math.min);
-    const bestTotalClearMs = computeTotalClearMs(levelBestTimesMs, highestLevelCleared);
+    const bestTotalClearMs = computeTotalClearMs(levelBestTimesMs);
     const preferRemoteCat =
       remote.selectedCat !== DEFAULT_CAT_ID &&
       local.selectedCat === DEFAULT_CAT_ID &&
@@ -736,7 +736,7 @@ export class PlayerProgression {
         for (const [k, v] of Object.entries(rawStars)) {
           levelBestStars[Number(k)] = Math.max(1, Math.min(3, v));
         }
-        const bestTotalClearMs = computeTotalClearMs(levelBestTimesMs, highestLevelCleared);
+        const bestTotalClearMs = computeTotalClearMs(levelBestTimesMs);
         const normalizedSelected = normalizeCatId(parsed.selectedCat);
         const selectedCat: CatId =
           normalizedSelected && unlocked.includes(normalizedSelected)

@@ -7,6 +7,8 @@ import voiceGoUrl from './assets/audio/voice-go.wav?url';
 import foleySplashUrl from './assets/audio/foley-basin-splash.mp3?url';
 import foleyBroomUrl from './assets/audio/foley-broom-whoosh.mp3?url';
 import foleyPawUrl from './assets/audio/foley-paw-land.mp3?url';
+import foleyTableHopUrl from './assets/audio/foley-table-hop.wav?url';
+import foleyVendorHitUrl from './assets/audio/foley-vendor-hit.wav?url';
 import {
   LightningHum,
   spark,
@@ -25,12 +27,13 @@ import { waitIfBackgroundPreloadPaused } from './ui/asset-preloader';
 /**
  * 《哈基米偷鱼吃》音频：Web Audio 三路总线（主 → 压缩 → 输出；音效总线；音乐总线 → 低通 → 闪避）。
  *
- * 背景音乐为原创无镲片循环配乐（F 大调 128 BPM，32 小节 = 60 秒），分主层与追逐叠加层两条音轨，
- * 文件结构均为「循环尾 0.5 s | 60 s 循环体 | 循环头 0.5 s」，用 loopStart / loopEnd 截取中段，
- * 无论解码器是否裁掉 MP3 编码器延迟都能无缝循环，两层同起点同长度始终对齐节拍。
+ * 背景音乐分街道漫步主旋律（120 BPM，32 小节 = 64 秒）与商贩追击配乐（~130 BPM，32 小节 = 59.117 秒），
+ * 文件结构均为「循环尾 0.5 s | 循环体 | 循环头 0.5 s」，用 loopStart / loopEnd 截取中段，
+ * 无论解码器是否裁掉 MP3 编码器延迟都能无缝循环，并在漫步态与追击态间做互补交叉淡化。
  */
 const MUSIC_PAD_SECONDS = 0.5;
-const MUSIC_LOOP_SECONDS = 60;
+const BASE_MUSIC_LOOP_SECONDS = 64;
+const CHASE_MUSIC_LOOP_SECONDS = 59.117;
 const SOUND_PREF_KEY = 'craft_cat_going_out_sound';
 const WALL_LOOP_PAD = 0.5;
 const WALL_SECTION_START_BEATS = [0, 32, 96, 64] as const;
@@ -38,7 +41,7 @@ const WALL_SECTION_START_BEATS = [0, 32, 96, 64] as const;
 const MASTER_LEVEL = 0.62;
 const SFX_LEVEL = 1.05;
 const MUSIC_LEVEL: Record<MusicMood, number> = { off: 0, title: 0.21, indoor: 0.16, outdoor: 0.26 };
-const CHASE_LAYER_MAX = 0.85;
+const CHASE_LAYER_MAX = 1.0;
 const OPEN_HZ = 16000;
 const TITLE_HZ = 3400;
 const INDOOR_HZ = 760;
@@ -73,6 +76,9 @@ interface MusicVoice {
 
 function loadMutedPref(): boolean {
   try {
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('mute') === '1') {
+      return true;
+    }
     return window.localStorage.getItem(SOUND_PREF_KEY) === 'off';
   } catch {
     return false;
@@ -201,11 +207,13 @@ const voiceCaches = {
   ready: new ResilientAudioCache(voiceReadyUrl, { timeoutMs: 18000, maxAttempts: 2, baseDelayMs: 350, cooldownMs: 1200 }),
   go: new ResilientAudioCache(voiceGoUrl, { timeoutMs: 18000, maxAttempts: 2, baseDelayMs: 350, cooldownMs: 1200 }),
 };
-type FoleySampleKind = 'splash' | 'broom' | 'paw';
+type FoleySampleKind = 'splash' | 'broom' | 'paw' | 'tableHop' | 'vendorHit';
 const foleyCaches: Record<FoleySampleKind, ResilientAudioCache> = {
   splash: new ResilientAudioCache(foleySplashUrl, { timeoutMs: 12000, maxAttempts: 2, baseDelayMs: 300, cooldownMs: 1200 }),
   broom: new ResilientAudioCache(foleyBroomUrl, { timeoutMs: 12000, maxAttempts: 2, baseDelayMs: 300, cooldownMs: 1200 }),
   paw: new ResilientAudioCache(foleyPawUrl, { timeoutMs: 12000, maxAttempts: 2, baseDelayMs: 300, cooldownMs: 1200 }),
+  tableHop: new ResilientAudioCache(foleyTableHopUrl, { timeoutMs: 12000, maxAttempts: 2, baseDelayMs: 300, cooldownMs: 1200 }),
+  vendorHit: new ResilientAudioCache(foleyVendorHitUrl, { timeoutMs: 12000, maxAttempts: 2, baseDelayMs: 300, cooldownMs: 1200 }),
 };
 
 /** 尽早发起主旋律预加载并与首屏共享字节缓存；网络异常时安全返回 null，后续可随时重拉。 */
@@ -332,7 +340,13 @@ export class GameAudio {
       await waitIfBackgroundPreloadPaused();
       await Promise.all([voiceCaches.ready.load(), voiceCaches.go.load()]).catch(() => undefined);
       await waitIfBackgroundPreloadPaused();
-      await Promise.all([foleyCaches.splash.load(), foleyCaches.broom.load(), foleyCaches.paw.load()]).catch(() => undefined);
+      await Promise.all([
+        foleyCaches.splash.load(),
+        foleyCaches.broom.load(),
+        foleyCaches.paw.load(),
+        foleyCaches.tableHop.load(),
+        foleyCaches.vendorHit.load(),
+      ]).catch(() => undefined);
     });
     if (typeof window !== 'undefined') {
       window.addEventListener('online', this.onNetworkOnline);
@@ -568,20 +582,26 @@ export class GameAudio {
     void this.ensureMusicDecoded(true);
   }
 
-  /** 每帧传入追逐强度（0~1），追逐叠加层平滑淡入淡出 */
+  /** 每帧传入追逐强度（0~1），在漫步主旋律与追击配乐间平滑互补交叉淡化 */
   setChaseLevel(level: number): void {
     const target = Math.max(0, Math.min(1, level));
     this.chaseLevel = target;
     const v = this.voice;
     const ctx = this.ctx;
     if (!v || !v.chaseGain || !ctx) return;
-    const gain = target * CHASE_LAYER_MAX;
-    if (Math.abs(gain - this.chaseSent) < 0.03 && !(gain === 0 && this.chaseSent > 0)) return;
+    const active = this.mood === 'outdoor' && target >= 0.35;
+    const chaseTarget = active ? CHASE_LAYER_MAX : 0;
+    if (Math.abs(chaseTarget - this.chaseSent) < 0.01) return;
+    const baseTarget = active ? 0 : 1;
     const now = ctx.currentTime;
-    const rising = gain > this.chaseSent;
+    const tau = active ? 0.14 : 0.38;
     v.chaseGain.gain.cancelScheduledValues(now);
-    v.chaseGain.gain.setTargetAtTime(gain, now, rising ? 0.08 : 0.45);
-    this.chaseSent = gain;
+    v.chaseGain.gain.setValueAtTime(v.chaseGain.gain.value, now);
+    v.chaseGain.gain.setTargetAtTime(chaseTarget, now, tau);
+    v.baseGain.gain.cancelScheduledValues(now);
+    v.baseGain.gain.setValueAtTime(v.baseGain.gain.value, now);
+    v.baseGain.gain.setTargetAtTime(baseTarget, now, tau);
+    this.chaseSent = chaseTarget;
   }
 
   /** 眩晕：两层音乐同步慢速摇摆变调，并短暂变闷 */
@@ -667,9 +687,14 @@ export class GameAudio {
     }
   }
 
-  private async decodeAndValidateMusicTrack(ctx: AudioContext, bytes: ArrayBuffer, label: string): Promise<AudioBuffer> {
+  private async decodeAndValidateMusicTrack(
+    ctx: AudioContext,
+    bytes: ArrayBuffer,
+    label: string,
+    loopSeconds: number,
+  ): Promise<AudioBuffer> {
     const buf = await decodeAudio(ctx, bytes.slice(0));
-    const minSeconds = MUSIC_PAD_SECONDS * 2 + MUSIC_LOOP_SECONDS - 0.05;
+    const minSeconds = MUSIC_PAD_SECONDS * 2 + loopSeconds - 0.08;
     if (buf.duration < minSeconds) {
       throw new Error(`${label}时长异常：${buf.duration.toFixed(2)}s`);
     }
@@ -683,7 +708,7 @@ export class GameAudio {
     if (!ctx) return Promise.resolve();
     const task = primaryMusicCache
       .load(forceRetry)
-      .then((raw) => this.decodeAndValidateMusicTrack(ctx, raw, '背景音乐'))
+      .then((raw) => this.decodeAndValidateMusicTrack(ctx, raw, '背景音乐', BASE_MUSIC_LOOP_SECONDS))
       .then((base) => {
         if (this.ctx !== ctx) return;
         this.baseBuffer = base;
@@ -709,7 +734,7 @@ export class GameAudio {
     if (!ctx) return Promise.resolve();
     const task = chaseMusicCache
       .load(forceRetry)
-      .then((raw) => this.decodeAndValidateMusicTrack(ctx, raw, '追逐音轨'))
+      .then((raw) => this.decodeAndValidateMusicTrack(ctx, raw, '追逐音轨', CHASE_MUSIC_LOOP_SECONDS))
       .then((chase) => {
         if (this.ctx !== ctx) return;
         this.chaseBuffer = chase;
@@ -776,13 +801,19 @@ export class GameAudio {
   }
 
   private ensureFoleysDecoded(): Promise<void> {
-    if (this.foleySamples.splash && this.foleySamples.broom && this.foleySamples.paw) {
+    if (
+      this.foleySamples.splash &&
+      this.foleySamples.broom &&
+      this.foleySamples.paw &&
+      this.foleySamples.tableHop &&
+      this.foleySamples.vendorHit
+    ) {
       return Promise.resolve();
     }
     if (this.foleysDecoding) return this.foleysDecoding;
     const ctx = this.ctx;
     if (!ctx) return Promise.resolve();
-    const kinds: FoleySampleKind[] = ['splash', 'broom', 'paw'];
+    const kinds: FoleySampleKind[] = ['splash', 'broom', 'paw', 'tableHop', 'vendorHit'];
     const task: Promise<void> = Promise.all(
       kinds.map(async (kind) => {
         if (this.foleySamples[kind]) return;
@@ -821,12 +852,17 @@ export class GameAudio {
     }
   }
 
-  private makeMusicLayer(ctx: AudioContext, duck: GainNode, buffer: AudioBuffer): { src: AudioBufferSourceNode; gain: GainNode } {
+  private makeMusicLayer(
+    ctx: AudioContext,
+    duck: GainNode,
+    buffer: AudioBuffer,
+    loopSeconds: number,
+  ): { src: AudioBufferSourceNode; gain: GainNode } {
     const src = ctx.createBufferSource();
     src.buffer = buffer;
     src.loop = true;
     src.loopStart = MUSIC_PAD_SECONDS;
-    src.loopEnd = MUSIC_PAD_SECONDS + MUSIC_LOOP_SECONDS;
+    src.loopEnd = Math.min(buffer.duration, MUSIC_PAD_SECONDS + loopSeconds);
     const gain = ctx.createGain();
     gain.gain.value = 0;
     src.connect(gain);
@@ -834,7 +870,7 @@ export class GameAudio {
     return { src, gain };
   }
 
-  /** 追逐叠层异步解码完毕后，若主旋律已在播放则按当前循环相位对齐无感并入。 */
+  /** 追逐配乐异步解码完毕后，若主旋律已在播放则挂载就绪，并按当前追逐状态执行交叉淡化。 */
   private attachChaseLayerIfReady(): void {
     const ctx = this.ctx;
     const v = this.voice;
@@ -842,14 +878,14 @@ export class GameAudio {
     const chaseBuffer = this.chaseBuffer;
     if (!ctx || !v || v.chase || !duck || !chaseBuffer || ctx.state !== 'running' || this.isSilenced()) return;
     const when = Math.max(ctx.currentTime + 0.02, v.startedAt);
-    const loopPos = Math.max(0, when - v.startedAt) % MUSIC_LOOP_SECONDS;
-    const chase = this.makeMusicLayer(ctx, duck, chaseBuffer);
+    const loopPos = Math.max(0, when - v.startedAt) % CHASE_MUSIC_LOOP_SECONDS;
+    const chase = this.makeMusicLayer(ctx, duck, chaseBuffer, CHASE_MUSIC_LOOP_SECONDS);
     chase.gain.gain.setValueAtTime(0, when);
     chase.src.start(when, MUSIC_PAD_SECONDS + loopPos);
     v.chase = chase.src;
     v.chaseGain = chase.gain;
-    this.chaseSent = -1;
-    if (this.chaseLevel > 0) this.setChaseLevel(this.chaseLevel);
+    this.chaseSent = 0;
+    if (this.chaseLevel >= 0.35) this.setChaseLevel(this.chaseLevel);
   }
 
   private startVoice(mood: MusicMood, doorSweep: boolean): void {
@@ -859,25 +895,29 @@ export class GameAudio {
     if (!ctx || !baseBuffer || !duck) return;
     this.stopVoice(0.12);
     const when = ctx.currentTime + 0.03;
-    const base = this.makeMusicLayer(ctx, duck, baseBuffer);
+    const useChaseNow = mood === 'outdoor' && Boolean(this.chaseBuffer) && this.chaseLevel >= 0.35;
+    const base = this.makeMusicLayer(ctx, duck, baseBuffer, BASE_MUSIC_LOOP_SECONDS);
     base.gain.gain.setValueAtTime(0, when);
-    base.gain.gain.linearRampToValueAtTime(1, when + 0.35);
+    base.gain.gain.linearRampToValueAtTime(useChaseNow ? 0 : 1, when + 0.35);
     base.src.start(when, MUSIC_PAD_SECONDS);
 
     let chaseSrc: AudioBufferSourceNode | null = null;
     let chaseGain: GainNode | null = null;
     if (this.chaseBuffer) {
-      const chase = this.makeMusicLayer(ctx, duck, this.chaseBuffer);
+      const chase = this.makeMusicLayer(ctx, duck, this.chaseBuffer, CHASE_MUSIC_LOOP_SECONDS);
       chase.gain.gain.setValueAtTime(0, when);
+      if (useChaseNow) {
+        chase.gain.gain.linearRampToValueAtTime(CHASE_LAYER_MAX, when + 0.25);
+      }
       chase.src.start(when, MUSIC_PAD_SECONDS);
       chaseSrc = chase.src;
       chaseGain = chase.gain;
     }
 
     this.voice = { base: base.src, baseGain: base.gain, chase: chaseSrc, chaseGain, startedAt: when };
-    this.chaseSent = 0;
+    this.chaseSent = useChaseNow ? CHASE_LAYER_MAX : 0;
     this.applyMood(mood, doorSweep, true);
-    if (this.chaseLevel > 0) this.setChaseLevel(this.chaseLevel);
+    if (this.chaseLevel >= 0.35) this.setChaseLevel(this.chaseLevel);
   }
 
   private stopVoice(fade: number): void {
@@ -930,6 +970,9 @@ export class GameAudio {
         f.setValueAtTime(Math.max(60, f.value), now);
         f.exponentialRampToValueAtTime(INDOOR_HZ, now + 0.5);
       }
+    }
+    if (mood !== 'outdoor' && this.chaseSent > 0) {
+      this.setChaseLevel(0);
     }
   }
 
@@ -1178,9 +1221,17 @@ export class GameAudio {
     const buf = this.foleySamples[kind];
     if (!o || !buf) return false;
     try {
-      const bagKey = kind === 'splash' ? 'splash' : kind === 'broom' ? 'whoosh' : 'thud';
+      const bagKey =
+        kind === 'splash'
+          ? 'splash'
+          : kind === 'broom'
+            ? 'whoosh'
+            : kind === 'tableHop'
+              ? 'wood'
+              : 'thud';
       const slot = this.nextFoleySlot(bagKey);
-      const pitchMul = [0.94, 0.99, 1.04, 1.08][slot] ?? 1;
+      const pitchTable = kind === 'tableHop' ? [0.97, 1.0, 1.03, 1.06] : [0.94, 0.99, 1.04, 1.08];
+      const pitchMul = pitchTable[slot] ?? 1;
       const now = o.ctx.currentTime + Math.max(0, delay);
       const src = o.ctx.createBufferSource();
       src.buffer = buf;
@@ -1219,10 +1270,23 @@ export class GameAudio {
   }
 
   playTableHop(): void {
-    this.playTone(340, 560, 0.11, 'sine', 0.1, 0);
-    if (!this.playFoleySample('paw', 0.13, 0)) {
-      this.playFoleyBurst('whoosh', 0.05, 0);
+    if (!this.playFoleySample('tableHop', 0.44, 0)) {
+      this.playFoleyBurst('wood', 0.09, 0);
+      this.playFoleyBurst('thud', 0.06, 0.03);
     }
+    this.countSfx('table-hop');
+  }
+
+  /** 商贩或总管扫把击打中猫（set5 暖木绘本皮鼓击打采样） */
+  playVendorHit(blockedByBread = false): void {
+    if (!this.playFoleySample('vendorHit', blockedByBread ? 0.34 : 0.48, 0)) {
+      this.playTone(185, 95, 0.11, 'triangle', 0.12, 0);
+      this.playFoleyBurst('thud', 0.11, 0);
+    }
+    if (blockedByBread) {
+      this.playFoleyBurst('wood', 0.045, 0.02);
+    }
+    this.countSfx('vendor-hit');
   }
 
   /** 落地软垫闷响，strength 0~1 */
@@ -1533,6 +1597,13 @@ export class GameAudio {
       this.playTone(1567.98, 1567.98, 0.18, 'triangle', 0.08, 0.11);
     }
     this.countSfx(`star-pop-${starIndex}`);
+  }
+
+  /** 局内失星轻提示音：温和不刺耳的短暂下行两音 */
+  playStarLost(): void {
+    this.playTone(520, 410, 0.08, 'sine', 0.07, 0);
+    this.playTone(410, 330, 0.1, 'triangle', 0.06, 0.06);
+    this.countSfx('star-lost');
   }
 
   /** 结算鲜鱼入账滚动计数短叮音 */
@@ -1953,5 +2024,13 @@ export class GameAudio {
     this.playTone(240, 76, 0.26, 'sine', 0.22, 0);
     this.playTone(783.99, 523.25, 0.18, 'triangle', 0.12, 0.1);
     this.countSfx('boss-splash');
+  }
+
+  /** 第 10 关开场总管暴怒重跺脚引起的浑厚地面震颤声 */
+  playBossStomp(): void {
+    this.playTone(112, 36, 0.32, 'sine', 0.28, 0);
+    this.playTone(84, 42, 0.28, 'triangle', 0.2, 0.02);
+    this.playFoleySample('paw', 0.3, 0);
+    this.countSfx('boss-stomp');
   }
 }

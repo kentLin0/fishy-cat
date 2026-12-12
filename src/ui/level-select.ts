@@ -32,6 +32,7 @@ interface CardSlotRefs {
   nameEl: HTMLHeadingElement;
   starsRow: HTMLDivElement;
   metaChip: HTMLSpanElement;
+  starReqs: HTMLDivElement;
 }
 
 /**
@@ -175,7 +176,7 @@ export class HomeLevelCarousel {
       <div
         class="lv3d-card is-art-loading${isFinale ? ' is-finale' : ''}"
         data-role="lv3d-card"
-        style="--lv-accent:${theme.accent};--lv-accent-deep:${theme.accentDeep};--lv-pill-bg:${theme.pillBg};--lv-pill-border:${theme.pillBorder};--lv-pill-text:${theme.pillText};"
+        style="--lv-accent:${theme.accent};--lv-accent-deep:${theme.accentDeep};--lv-pill-bg:${theme.pillBg};--lv-pill-border:${theme.pillBorder};--lv-pill-text:${theme.pillText};--lv-frame-t:${theme.frameTop};--lv-frame-r:${theme.frameRight};--lv-frame-b:${theme.frameBottom};--lv-frame-l:${theme.frameLeft};"
       >
         <div class="lv3d-art-loader" aria-hidden="true">
           <span class="ui-warm-spinner"></span>
@@ -197,8 +198,9 @@ export class HomeLevelCarousel {
               <span class="lv3d-star" data-star="2">${celebrationStarSvg('lv3d-star-svg')}</span>
               <span class="lv3d-star" data-star="3">${celebrationStarSvg('lv3d-star-svg')}</span>
             </div>
-            <span class="lv3d-chip" data-role="lv-meta-chip">${cfg.isBossLevel ? `${hudIconHtml('anger', 'chip-ico')} 击倒总管 ${cfg.bossMaxHp ?? 20}次` : `${hudIconHtml('fish', 'chip-ico')} 送回 ${cfg.targetFish} 条`}</span>
+            <span class="lv3d-chip" data-role="lv-meta-chip">${cfg.isBossLevel ? `${hudIconHtml('anger', 'chip-ico')} 偷鱼击倒总管 ${cfg.bossMaxHp ?? 10}血` : `${hudIconHtml('fish', 'chip-ico')} 送回 ${cfg.targetFish} 条`}</span>
           </div>
+          <div class="lv3d-star-reqs" data-role="lv-star-reqs"></div>
         </div>
       </div>
     `;
@@ -212,6 +214,7 @@ export class HomeLevelCarousel {
     const nameEl = slot.querySelector<HTMLHeadingElement>('[data-role="lv-name"]')!;
     const starsRow = slot.querySelector<HTMLDivElement>('[data-role="lv-stars-row"]')!;
     const metaChip = slot.querySelector<HTMLSpanElement>('[data-role="lv-meta-chip"]')!;
+    const starReqs = slot.querySelector<HTMLDivElement>('[data-role="lv-star-reqs"]')!;
 
     // 裸眼 3D 鼠标悬停微倾视差（仅桌面端居中激活卡片启用，幅度克制舒适）
     card.addEventListener('pointermove', (event) => {
@@ -254,6 +257,7 @@ export class HomeLevelCarousel {
       nameEl,
       starsRow,
       metaChip,
+      starReqs,
     };
   }
 
@@ -322,7 +326,9 @@ export class HomeLevelCarousel {
 
   isLevelCleared(level: number): boolean {
     const highest = this.progress?.highestLevelCleared ?? 0;
-    return level <= highest;
+    const stars = this.progress?.levelBestStars?.[level] ?? 0;
+    const bestMs = this.progress?.levelBestTimesMs?.[level] ?? 0;
+    return level <= highest || stars >= 1 || bestMs >= 500;
   }
 
   focusLevel(level: number): void {
@@ -635,7 +641,8 @@ export class HomeLevelCarousel {
       if (!refs) continue;
 
       const lvCopy = getLocalizedLevelCopy(cfg.level, cfg);
-      const cleared = cfg.level <= highest;
+      const cleared =
+        cfg.level <= highest || (bestStars[cfg.level] ?? 0) >= 1 || (bestTimes[cfg.level] ?? 0) >= 500;
       const unlocked = cfg.level <= maxUnlocked;
       const isNext = cfg.level === maxUnlocked && !cleared;
       const isFinale = cfg.hasEndingVideo;
@@ -667,12 +674,25 @@ export class HomeLevelCarousel {
         refs.metaChip.className = 'lv3d-chip';
         refs.metaChip.classList.remove('hidden');
         refs.metaChip.innerHTML = cfg.isBossLevel
-          ? `${hudIconHtml('anger', 'chip-ico')} ${L(`击倒总管 ${cfg.bossMaxHp ?? 20}次`, `Hit Boss ×${cfg.bossMaxHp ?? 20}`)}`
+          ? `${hudIconHtml('anger', 'chip-ico')} ${L(`偷鱼击倒总管 ${cfg.bossMaxHp ?? 10}血`, `Steal Fish · ${cfg.bossMaxHp ?? 10} Boss HP`)}`
           : `${hudIconHtml('fish', 'chip-ico')} ${L(`送回 ${cfg.targetFish} 条`, `Bank ${cfg.targetFish}`)}`;
       }
 
+      const sr = cfg.starRules;
+      if (sr.tutorialAutoThreeStars) {
+        refs.starReqs.innerHTML = `${celebrationStarSvg('lv-req-star')}<span>${L('通关即满 3★', 'Clear = 3★')}</span>`;
+      } else if (cfg.isBossLevel) {
+        refs.starReqs.innerHTML = `${celebrationStarSvg('lv-req-star')}<span>3★:</span><span class="lv-req-seg">${hudIconHtml('fish', 'lv-req-ico')}${cfg.bossMaxHp ?? 10}HP</span><span class="lv-req-sep">·</span><span class="lv-req-seg">${L(`丢≤${sr.maxFishLost}`, `Drop≤${sr.maxFishLost}`)}</span><span class="lv-req-sep">·</span><span class="lv-req-seg">${hudIconHtml('clock', 'lv-req-ico')}≤${sr.maxClearTimeSec}s</span>`;
+      } else {
+        refs.starReqs.innerHTML = `${celebrationStarSvg('lv-req-star')}<span>3★:</span><span class="lv-req-seg">${hudIconHtml('fish', 'lv-req-ico')}×${cfg.targetFish}</span><span class="lv-req-sep">·</span><span class="lv-req-seg">${L(`丢≤${sr.maxFishLost}`, `Drop≤${sr.maxFishLost}`)}</span><span class="lv-req-sep">·</span><span class="lv-req-seg">${hudIconHtml('clock', 'lv-req-ico')}≥${sr.minRemainingSec}s</span>`;
+      }
+      refs.starReqs.classList.toggle('is-perfect', cleared && earnedStars >= 3);
+
       const prev = Math.max(1, cfg.level - 1);
-      refs.lockHint.textContent = L(`通关第 ${prev} 关解锁`, `Clear Lv.${prev} to unlock`);
+      refs.lockHint.textContent =
+        prev === 1
+          ? L('通关第 1 关解锁', 'Clear Lv.1 to unlock')
+          : L(`第 ${prev} 关满 3★ 解锁`, `3★ Lv.${prev} to unlock`);
 
       refs.slot.classList.toggle('is-cleared', cleared);
       refs.slot.classList.toggle('is-next', isNext);

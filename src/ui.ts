@@ -101,6 +101,8 @@ export interface UiHandlers {
   onSettingsChange?: (settings: AccessibilityAndAudioSettings) => void;
   /** 结算逐颗弹星音效回调 */
   onPlayStarPop?: (starIndex: 1 | 2 | 3) => void;
+  /** 局内失星轻提示音效回调 */
+  onPlayStarLost?: () => void;
   /** 结算奖励滚动计数音效回调 */
   onPlayRewardTick?: (progress01: number) => void;
 }
@@ -167,6 +169,8 @@ export class GameUiController {
   private readonly hudBossLabel: HTMLSpanElement;
   private readonly hudBossFill: HTMLDivElement;
   private readonly hudBossVal: HTMLSpanElement;
+  private readonly hudStarTrack: HTMLDivElement;
+  private readonly hudStarChips: [HTMLSpanElement, HTMLSpanElement, HTMLSpanElement];
   private readonly hudMechanicPill: HTMLDivElement;
   private lastBossHpDisplayed = -1;
   private bossHitFlashTimer: number | null = null;
@@ -230,6 +234,7 @@ export class GameUiController {
   private readonly clearTitle: HTMLHeadingElement;
   private readonly clearSubtitle: HTMLSpanElement;
   private readonly clearStarEls: HTMLElement[];
+  private readonly clearCriteriaBox: HTMLDivElement;
   private readonly clearRewardStage: HTMLDivElement;
   private readonly clearRewardVal: HTMLElement;
   private readonly clearRewardBonusTag: HTMLSpanElement;
@@ -246,6 +251,8 @@ export class GameUiController {
   private clearRewardRaf = 0;
   private clearTargetRewardFish = 0;
   private clearTargetStars = 1;
+  private clearStarCriteria: [boolean, boolean, boolean] = [true, false, false];
+  private clearCanAdvanceNext = true;
 
   // ── 第 10 关终章全屏纯净结局视频 + 暖白转场幕布 + 播完/跳过单焦点结算框 ──
   private readonly endingModal: HTMLDivElement;
@@ -254,9 +261,13 @@ export class GameUiController {
   private readonly endingPlayOverlay: HTMLButtonElement;
   private readonly endingSkipBtn: HTMLButtonElement;
   private readonly endingChoiceBackdrop: HTMLDivElement;
+  private readonly endingStarEls: HTMLElement[];
+  private readonly endingCriteriaBox: HTMLDivElement;
   private readonly endingStatsRow: HTMLDivElement;
   private readonly endingEndlessBtn: HTMLButtonElement;
   private readonly finaleWhiteVeil: HTMLDivElement;
+  private endingAnimTimers: number[] = [];
+  private endingStarCriteria: [boolean, boolean, boolean] = [true, false, false];
 
   // ── 翻车 / 超时 / 无限模式结算弹窗（极简单重点主按钮） ──
   private readonly overModal: HTMLDivElement;
@@ -379,6 +390,9 @@ export class GameUiController {
   private lastHateWidth = '';
   private lastEscapeWidth = '';
   private lastMechKey = '';
+  private lastHudStarsKey = '';
+  private hudStar2Lost = false;
+  private hudStar3Lost = false;
   private readonly dangerFx: HTMLDivElement;
   private readonly speedFx: HTMLDivElement;
   private currentPhase: GamePhase = 'title';
@@ -443,6 +457,11 @@ export class GameUiController {
         </div>
         <div class="hud-boss-track"><div class="hud-boss-fill" data-role="hud-boss-fill"></div></div>
       </div>
+      <div class="hud-star-track hidden" data-role="hud-star-track" aria-live="off">
+        <span class="hud-star-chip is-pending" data-star-chip="1"></span>
+        <span class="hud-star-chip is-alive" data-star-chip="2"></span>
+        <span class="hud-star-chip is-alive" data-star-chip="3"></span>
+      </div>
       <div class="hud-mechanic-pill hidden" data-role="hud-mechanic-pill" aria-live="polite"></div>
 
       <div class="hud-top-actions" data-role="hud-top-actions">
@@ -489,6 +508,12 @@ export class GameUiController {
     this.hudBossLabel = this.hudBar.querySelector('[data-role="hud-boss-title"]')!;
     this.hudBossFill = this.hudBar.querySelector('[data-role="hud-boss-fill"]')!;
     this.hudBossVal = this.hudBar.querySelector('[data-role="hud-boss-hp"]')!;
+    this.hudStarTrack = this.hudBar.querySelector('[data-role="hud-star-track"]')!;
+    this.hudStarChips = [
+      this.hudStarTrack.querySelector<HTMLSpanElement>('[data-star-chip="1"]')!,
+      this.hudStarTrack.querySelector<HTMLSpanElement>('[data-star-chip="2"]')!,
+      this.hudStarTrack.querySelector<HTMLSpanElement>('[data-star-chip="3"]')!,
+    ];
     this.hudMechanicPill = this.hudBar.querySelector('[data-role="hud-mechanic-pill"]')!;
     this.hudTopActions = this.hudBar.querySelector<HTMLDivElement>('[data-role="hud-top-actions"]')!;
     this.hudHelpBtn = this.hudBar.querySelector<HTMLButtonElement>('[data-qa="hud-rule-help"]')!;
@@ -548,7 +573,8 @@ export class GameUiController {
     this.controlsHint.className = 'controls-hint only-pc hidden';
     this.controlsHint.innerHTML = `
       <span class="hint-key-group" data-hint="move"><kbd>← A</kbd><kbd>D →</kbd></span>
-      <span class="hint-key-group" data-hint="jump"><kbd>Space</kbd><em>上墙</em></span>
+      <span class="hint-key-group" data-hint="hop"><kbd>Space</kbd><em>上桌</em></span>
+      <span class="hint-key-group" data-hint="jump"><kbd>W / ↑</kbd><em>上墙</em></span>
     `;
     this.hudLayer.append(this.controlsHint);
 
@@ -747,10 +773,16 @@ export class GameUiController {
       onLockedTap: (prevLv, targetLv) => {
         this.showToast({
           id: Date.now(),
-          text: L(
-            `需先通关第 ${prevLv} 关，才能解锁第 ${targetLv} 关！`,
-            `Clear Level ${prevLv} first to unlock Level ${targetLv}!`,
-          ),
+          text:
+            prevLv === 1
+              ? L(
+                  `需先通关第 1 关，才能解锁第 ${targetLv} 关！`,
+                  `Clear Level 1 first to unlock Level ${targetLv}!`,
+                )
+              : L(
+                  `需在第 ${prevLv} 关拿满 3★，才能解锁第 ${targetLv} 关！`,
+                  `Earn 3★ in Level ${prevLv} to unlock Level ${targetLv}!`,
+                ),
           tone: 'warn',
         });
       },
@@ -887,6 +919,8 @@ export class GameUiController {
             </div>
           </div>
 
+          <div class="clear-star-criteria" data-role="clear-star-criteria"></div>
+
           <div class="clear-reward-stage" data-role="clear-reward-stage">
             <div class="clear-reward-pill">
               <span class="clear-reward-main">
@@ -919,6 +953,7 @@ export class GameUiController {
     this.clearTitle = this.clearModal.querySelector('[data-role="clear-title"]')!;
     this.clearSubtitle = this.clearModal.querySelector('[data-role="clear-subtitle"]')!;
     this.clearStarEls = Array.from(this.clearModal.querySelectorAll<HTMLElement>('.clear-star-slot'));
+    this.clearCriteriaBox = this.clearModal.querySelector('[data-role="clear-star-criteria"]')!;
     this.clearRewardStage = this.clearModal.querySelector('[data-role="clear-reward-stage"]')!;
     this.clearRewardVal = this.clearModal.querySelector('[data-role="clear-reward-val"]')!;
     this.clearRewardBonusTag = this.clearModal.querySelector('[data-role="clear-reward-bonus"]')!;
@@ -943,7 +978,12 @@ export class GameUiController {
         return;
       }
       this.clearNextBtn.blur();
-      this.handlers.onNextLevel();
+      if (this.clearCanAdvanceNext) {
+        this.handlers.onNextLevel();
+      } else {
+        this.clearClearCelebrationTimers();
+        this.handlers.onRestart();
+      }
     });
     this.clearReplayBtn.addEventListener('click', () => {
       this.clearReplayBtn.blur();
@@ -986,6 +1026,21 @@ export class GameUiController {
               <div class="badge-pill finale-pill">${hudIconHtml('trophy', 'chip-ico')}<span data-i18n="ending-badge-text">第 10 关 · 终章通关</span></div>
               <h2 class="ending-title" id="ending-choice-title" data-i18n="ending-title">回家开饭啦！</h2>
             </div>
+            <div class="clear-stars-stage ending-stars-stage" data-role="ending-stars-stage" aria-label="终章星级评价">
+              <div class="clear-star-slot" data-star-index="1">
+                <span class="clear-star-burst" aria-hidden="true"></span>
+                ${celebrationStarSvg('clear-star-svg')}
+              </div>
+              <div class="clear-star-slot is-center" data-star-index="2">
+                <span class="clear-star-burst" aria-hidden="true"></span>
+                ${celebrationStarSvg('clear-star-svg')}
+              </div>
+              <div class="clear-star-slot" data-star-index="3">
+                <span class="clear-star-burst" aria-hidden="true"></span>
+                ${celebrationStarSvg('clear-star-svg')}
+              </div>
+            </div>
+            <div class="clear-star-criteria ending-star-criteria" data-role="ending-star-criteria"></div>
             <div class="ending-stats-row" data-role="ending-stats-row"></div>
             <div class="ending-choice-actions">
               ${woodGreenImageButtonHtml('ending-start-endless', 'ending-endless-label', '开启无限模式')}
@@ -1010,6 +1065,8 @@ export class GameUiController {
     this.endingPlayOverlay = this.endingModal.querySelector<HTMLButtonElement>('[data-qa="ending-play-btn"]')!;
     this.endingSkipBtn = this.endingModal.querySelector<HTMLButtonElement>('[data-qa="ending-skip"]')!;
     this.endingChoiceBackdrop = this.endingModal.querySelector<HTMLDivElement>('[data-role="ending-choice-backdrop"]')!;
+    this.endingStarEls = Array.from(this.endingModal.querySelectorAll<HTMLElement>('.ending-stars-stage .clear-star-slot'));
+    this.endingCriteriaBox = this.endingModal.querySelector<HTMLDivElement>('[data-role="ending-star-criteria"]')!;
     this.endingStatsRow = this.endingModal.querySelector<HTMLDivElement>('[data-role="ending-stats-row"]')!;
     this.endingEndlessBtn = this.endingModal.querySelector<HTMLButtonElement>('[data-qa="ending-start-endless"]')!;
 
@@ -1372,9 +1429,13 @@ export class GameUiController {
                 <span class="settings-bind-name" data-role="settings-bind-moveRight-label">向右跑</span>
                 <kbd class="settings-bind-key" data-role="settings-bind-moveRight-val">D</kbd>
               </button>
+              <button type="button" class="settings-bind-btn" data-qa="settings-bind-hopTable">
+                <span class="settings-bind-name" data-role="settings-bind-hopTable-label">跳上鱼摊</span>
+                <kbd class="settings-bind-key" data-role="settings-bind-hopTable-val">Space</kbd>
+              </button>
               <button type="button" class="settings-bind-btn" data-qa="settings-bind-jumpWall">
-                <span class="settings-bind-name" data-role="settings-bind-jumpWall-label">跳跃 / 上墙</span>
-                <kbd class="settings-bind-key" data-role="settings-bind-jumpWall-val">Space</kbd>
+                <span class="settings-bind-name" data-role="settings-bind-jumpWall-label">上墙</span>
+                <kbd class="settings-bind-key" data-role="settings-bind-jumpWall-val">W</kbd>
               </button>
               <button type="button" class="settings-bind-btn" data-qa="settings-bind-dropWall">
                 <span class="settings-bind-name" data-role="settings-bind-dropWall-label">下墙</span>
@@ -1408,6 +1469,7 @@ export class GameUiController {
     this.settingsBindBtns = {
       moveLeft: this.settingsModal.querySelector<HTMLButtonElement>('[data-qa="settings-bind-moveLeft"]')!,
       moveRight: this.settingsModal.querySelector<HTMLButtonElement>('[data-qa="settings-bind-moveRight"]')!,
+      hopTable: this.settingsModal.querySelector<HTMLButtonElement>('[data-qa="settings-bind-hopTable"]')!,
       jumpWall: this.settingsModal.querySelector<HTMLButtonElement>('[data-qa="settings-bind-jumpWall"]')!,
       dropWall: this.settingsModal.querySelector<HTMLButtonElement>('[data-qa="settings-bind-dropWall"]')!,
     };
@@ -1455,7 +1517,7 @@ export class GameUiController {
     this.settingsRelaxedWallToggle.addEventListener('change', emitSettingsUpdate);
     this.settingsZeroHudToggle.addEventListener('change', emitSettingsUpdate);
     this.settingsDeadzoneRange.addEventListener('input', emitSettingsUpdate);
-    for (const action of ['moveLeft', 'moveRight', 'jumpWall', 'dropWall'] as RemappableAction[]) {
+    for (const action of ['moveLeft', 'moveRight', 'hopTable', 'jumpWall', 'dropWall'] as RemappableAction[]) {
       this.settingsBindBtns[action].addEventListener('click', () => {
         this.startListeningKeyBind(action);
       });
@@ -1527,7 +1589,15 @@ export class GameUiController {
     this.applyLocale();
   }
 
+  private clearEndingCelebrationTimers(): void {
+    for (const tid of this.endingAnimTimers) {
+      window.clearTimeout(tid);
+    }
+    this.endingAnimTimers = [];
+  }
+
   private renderEndingStats(hud?: HudSnapshot): void {
+    const finaleCfg = getLevelConfig(TOTAL_LEVELS);
     const clearMs = hud?.clearTimeMs ?? this.progressState.levelBestTimesMs[TOTAL_LEVELS] ?? 0;
     const totalMs = this.progressState.bestTotalClearMs;
     const fishBal = Math.max(hud?.fishBalance ?? 0, this.progressState.fishBalance);
@@ -1535,11 +1605,23 @@ export class GameUiController {
       1,
       Math.min(3, hud?.clearStars ?? this.progressState.levelBestStars[TOTAL_LEVELS] ?? 1),
     );
-    const starHtml = `<span class="ending-stars-pill" aria-label="${stars}/3">${Array.from(
-      { length: 3 },
-      (_, idx) => celebrationStarSvg(`ending-mini-star${idx < stars ? ' is-lit' : ' is-dim'}`),
-    ).join('')}</span>`;
-    const pieces: string[] = [starHtml];
+    const crit = hud?.clearStarCriteria ?? [true, stars >= 2, stars >= 3];
+    this.endingStarCriteria = [Boolean(crit[0]), Boolean(crit[1]), Boolean(crit[2])];
+
+    const syntheticHud: HudSnapshot = hud ?? ({
+      isBossLevel: true,
+      bossMaxHp: finaleCfg.bossMaxHp ?? 10,
+      bossHits: finaleCfg.bossMaxHp ?? 10,
+      targetFish: finaleCfg.targetFish,
+      bankedFish: finaleCfg.targetFish,
+      fishLostCount: stars >= 2 ? 0 : (finaleCfg.starRules.maxFishLost + 1),
+      starMaxFishLost: finaleCfg.starRules.maxFishLost,
+      starMaxClearTimeSec: finaleCfg.starRules.maxClearTimeSec,
+      clearTimeMs: clearMs > 0 ? clearMs : finaleCfg.starRules.maxClearTimeSec * 1000,
+    } as HudSnapshot);
+    this.endingCriteriaBox.innerHTML = this.buildClearCriteriaHtml(syntheticHud, this.endingStarCriteria);
+
+    const pieces: string[] = [];
     if (clearMs > 0) {
       pieces.push(`<span>${hudIconHtml('clock', 'chip-ico')} <b>${formatDurationMs(clearMs)}</b></span>`);
     }
@@ -1548,9 +1630,12 @@ export class GameUiController {
     }
     if (hud?.phase === 'levelclear' && hud.hasEndingVideo) {
       if (hud.isBossLevel) {
-        const maxHp = hud.bossMaxHp ?? 20;
+        const maxHp = hud.bossMaxHp ?? 10;
         const hits = hud.bossHits ?? maxHp;
-        pieces.push(`<span>${hudIconHtml('anger', 'chip-ico')} ${L('果蔬击倒总管', 'Boss Hits')} <b>${hits}/${maxHp}</b></span>`);
+        const lost = Math.max(0, hud.fishLostCount ?? 0);
+        const maxLost = Math.max(0, hud.starMaxFishLost ?? 1);
+        pieces.push(`<span>${hudIconHtml('fish', 'chip-ico')} ${L('击倒总管', 'Boss KO')} <b>${hits}/${maxHp}</b></span>`);
+        pieces.push(`<span>${hudIconHtml('anger', 'chip-ico')} ${L('丢鱼', 'Drops')} <b>${lost}/${maxLost}</b></span>`);
       } else {
         pieces.push(`<span>${hudIconHtml('fish', 'chip-ico')} ${L('已送回', 'Banked')} <b>${hud.bankedFish}/${hud.targetFish}</b></span>`);
       }
@@ -1560,12 +1645,66 @@ export class GameUiController {
     this.endingStatsRow.innerHTML = pieces.join('<span class="dot">·</span>');
   }
 
+  private startEndingStarCelebration(): void {
+    this.clearEndingCelebrationTimers();
+    this.endingCard.classList.remove('is-settled');
+    for (const slot of this.endingStarEls) {
+      slot.classList.remove('is-lit', 'is-popped');
+    }
+    this.endingCriteriaBox
+      .querySelectorAll<HTMLElement>('.clear-criteria-row')
+      .forEach((row) => row.classList.remove('is-revealed'));
+
+    const reduceMotion =
+      this.settingsState.reduceFlashing ||
+      (typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    const litIndices = [0, 1, 2].filter((idx) => this.endingStarCriteria[idx]);
+    if (litIndices.length === 0) litIndices.push(0);
+
+    if (reduceMotion) {
+      for (const idx of litIndices) {
+        this.endingStarEls[idx]?.classList.add('is-lit', 'is-popped');
+      }
+      this.endingCriteriaBox
+        .querySelectorAll<HTMLElement>('.clear-criteria-row')
+        .forEach((row) => row.classList.add('is-revealed'));
+      this.endingCard.classList.add('is-settled');
+      return;
+    }
+
+    const starDelays = [180, 390, 600];
+    litIndices.forEach((slotIdx, step) => {
+      const popPitch = Math.min(3, step + 1) as 1 | 2 | 3;
+      const rowNum = slotIdx + 1;
+      const t = window.setTimeout(() => {
+        const slot = this.endingStarEls[slotIdx];
+        if (slot) slot.classList.add('is-lit', 'is-popped');
+        this.endingCriteriaBox
+          .querySelector<HTMLElement>(`[data-star-row="${rowNum}"]`)
+          ?.classList.add('is-revealed');
+        this.handlers.onPlayStarPop?.(popPitch);
+      }, starDelays[step]);
+      this.endingAnimTimers.push(t);
+    });
+
+    const settleDelay = starDelays[litIndices.length - 1] + 220;
+    const settleTimer = window.setTimeout(() => {
+      this.endingCriteriaBox
+        .querySelectorAll<HTMLElement>('.clear-criteria-row')
+        .forEach((row) => row.classList.add('is-revealed'));
+      this.endingCard.classList.add('is-settled');
+    }, settleDelay);
+    this.endingAnimTimers.push(settleTimer);
+  }
+
   private showEndingChoiceDialog(): void {
     if (!this.endingVisible) return;
     this.endingChoiceVisible = true;
     this.endingSkipBtn.classList.add('hidden');
     this.endingPlayOverlay.classList.add('hidden');
     this.endingChoiceBackdrop.classList.remove('hidden');
+    this.startEndingStarCelebration();
     this.syncModalInertState();
     if (this.lastViewportW > 0 && this.lastViewportH > 0) {
       this.updateLayout(this.lastViewportW, this.lastViewportH);
@@ -1576,6 +1715,7 @@ export class GameUiController {
   }
 
   private hideEndingChoiceDialog(): void {
+    this.clearEndingCelebrationTimers();
     this.endingChoiceVisible = false;
     this.endingChoiceBackdrop.classList.add('hidden');
     this.endingSkipBtn.classList.remove('hidden');
@@ -1663,6 +1803,7 @@ export class GameUiController {
 
   private closeEndingVideoModal(): void {
     if (!this.endingVisible) return;
+    this.clearEndingCelebrationTimers();
     this.endingVisible = false;
     this.endingManualPreview = false;
     this.endingChoiceVisible = false;
@@ -2160,9 +2301,11 @@ export class GameUiController {
     if (!this.controlsHint) return;
     const device: ActiveInputDevice = this.input.getActiveDevice();
     if (device === 'xbox' || device === 'playstation') {
+      const hopKey = device === 'playstation' ? '□' : 'X';
       const confirmKey = device === 'playstation' ? '✕' : 'A';
       this.controlsHint.innerHTML = `
         <span class="hint-key-group" data-hint="move"><kbd>L-Stick / D-Pad</kbd></span>
+        <span class="hint-key-group" data-hint="hop"><kbd>${hopKey}</kbd><em class="hint-ico-pair" aria-hidden="true">${hudIconHtml('fish', 'hint-ico')}</em></span>
         <span class="hint-key-group" data-hint="jump"><kbd>${confirmKey}</kbd><em class="hint-ico-pair" aria-hidden="true">${hudArrowHtml('up', 'hint-arrow')}${hudIconHtml('wall', 'hint-ico')}</em></span>
       `;
       return;
@@ -2170,10 +2313,12 @@ export class GameUiController {
     const kb = this.settingsState.keyBindings;
     const leftLbl = formatKeyCodeLabel(kb.moveLeft);
     const rightLbl = formatKeyCodeLabel(kb.moveRight);
+    const hopLbl = formatKeyCodeLabel(kb.hopTable);
     const jumpLbl = formatKeyCodeLabel(kb.jumpWall);
-    const jumpDisplay = jumpLbl === 'Space' ? 'Space / ↑' : `${jumpLbl} / ↑`;
+    const jumpDisplay = jumpLbl === 'ArrowUp' ? '↑' : `${jumpLbl} / ↑`;
     this.controlsHint.innerHTML = `
       <span class="hint-key-group" data-hint="move"><kbd>${leftLbl} / ←</kbd><kbd>${rightLbl} / →</kbd></span>
+      <span class="hint-key-group" data-hint="hop"><kbd>${hopLbl}</kbd><em class="hint-ico-pair" aria-hidden="true">${hudIconHtml('fish', 'hint-ico')}</em></span>
       <span class="hint-key-group" data-hint="jump"><kbd>${jumpDisplay}</kbd><em class="hint-ico-pair" aria-hidden="true">${hudArrowHtml('up', 'hint-arrow')}${hudIconHtml('wall', 'hint-ico')}</em></span>
     `;
   }
@@ -2216,7 +2361,7 @@ export class GameUiController {
     this.settingsOffsetVal.textContent = offset > 0 ? `+${offset} ms` : `${offset} ms`;
     this.settingsDeadzoneVal.textContent = `${Math.round((this.settingsState.gamepadDeadzone ?? 0.2) * 100)}%`;
     const kb = this.settingsState.keyBindings;
-    for (const action of ['moveLeft', 'moveRight', 'jumpWall', 'dropWall'] as RemappableAction[]) {
+    for (const action of ['moveLeft', 'moveRight', 'hopTable', 'jumpWall', 'dropWall'] as RemappableAction[]) {
       const btn = this.settingsBindBtns[action];
       const keyEl = btn.querySelector<HTMLElement>(`[data-role="settings-bind-${action}-val"]`);
       const listening = this.listeningBindAction === action;
@@ -2349,10 +2494,11 @@ export class GameUiController {
     const bindMap: Record<RemappableAction, string> = {
       moveLeft: L('向左跑', 'Move Left'),
       moveRight: L('向右跑', 'Move Right'),
-      jumpWall: L('跳跃 / 上墙', 'Jump / Wall'),
+      hopTable: L('跳上鱼摊', 'Hop Stall'),
+      jumpWall: L('上墙', 'Climb Wall'),
       dropWall: L('下墙', 'Drop Wall'),
     };
-    for (const action of ['moveLeft', 'moveRight', 'jumpWall', 'dropWall'] as RemappableAction[]) {
+    for (const action of ['moveLeft', 'moveRight', 'hopTable', 'jumpWall', 'dropWall'] as RemappableAction[]) {
       const el = this.settingsModal.querySelector<HTMLElement>(`[data-role="settings-bind-${action}-label"]`);
       if (el) el.textContent = bindMap[action];
     }
@@ -2946,8 +3092,11 @@ export class GameUiController {
       event.preventDefault();
       if (!this.clearAnimDone) {
         this.finishClearCelebrationImmediately();
-      } else {
+      } else if (this.clearCanAdvanceNext) {
         this.handlers.onNextLevel();
+      } else {
+        this.clearClearCelebrationTimers();
+        this.handlers.onRestart();
       }
       return;
     }
@@ -3046,10 +3195,10 @@ export class GameUiController {
         : L('本局暂未获得鲜鱼，可直接返回首页', 'No fish yet — safe to exit');
       this.pauseExitConfirmLabel.textContent = totalFish > 0 ? L('存鱼退出', 'Save & Exit') : L('退出', 'Quit');
     } else if (hud?.isBossLevel) {
-      const maxHp = hud.bossMaxHp ?? 20;
+      const maxHp = hud.bossMaxHp ?? 10;
       const hits = hud.bossHits ?? 0;
       const bossHp = hud.bossHp ?? maxHp;
-      this.pauseExitFishLabel.textContent = L('果蔬反击进度', 'Boss Hits');
+      this.pauseExitFishLabel.textContent = L('总管削血进度', 'Boss HP');
       this.pauseExitFishVal.textContent = `${hits}/${maxHp}`;
       this.pauseExitFishVal.classList.remove('is-save');
       this.pauseExitFishVal.classList.add('is-loss');
@@ -3103,15 +3252,28 @@ export class GameUiController {
   update(hud: HudSnapshot): void {
     this.lastHud = hud;
     const prevPhase = this.currentPhase;
+    const prevLevel = this.lastHudLevel;
     this.currentPhase = hud.phase;
     this.lastHudLevel = hud.level;
     this.lastHudMode = hud.mode;
 
-    const isPlaying = hud.phase === 'playing' && !hud.inFinaleCutscene;
+    const cinematicCut = hud.inFinaleCutscene || Boolean(hud.bossIntroActive);
+    const isPlaying = hud.phase === 'playing' && !cinematicCut;
     const isEndless = hud.mode === 'endless';
-    this.hudBar.classList.toggle('hidden', hud.phase !== 'playing');
+    if (prevLevel !== hud.level || hud.bossIntroActive) {
+      if (this.toastHideTimer !== null) {
+        window.clearTimeout(this.toastHideTimer);
+        this.toastHideTimer = null;
+      }
+      if (this.toastOutTimer !== null) {
+        window.clearTimeout(this.toastOutTimer);
+        this.toastOutTimer = null;
+      }
+      this.toastEl.classList.add('hidden');
+    }
+    this.hudBar.classList.toggle('hidden', hud.phase !== 'playing' || Boolean(hud.bossIntroActive));
     this.hudBar.classList.toggle('is-finale', hud.inFinaleCutscene);
-    this.hudAggroCard.classList.toggle('hidden', hud.inFinaleCutscene);
+    this.hudAggroCard.classList.toggle('hidden', cinematicCut);
     this.controlsHint.classList.toggle('hidden', !isPlaying || hud.guide.active || hud.onWall);
     this.applyZeroHudState();
 
@@ -3157,7 +3319,7 @@ export class GameUiController {
         : `<span>Lv.${hud.level}</span>`;
     }
     const isBossLevel = Boolean(hud.isBossLevel) && !isEndless;
-    const fishTitle = isBossLevel ? L('果蔬攻击', 'Boss Hits') : L('已送回', 'Banked');
+    const fishTitle = isBossLevel ? L('偷鱼扣血', 'Boss Hits') : L('已送回', 'Banked');
     if (fishTitle !== this.lastHudFishLabelText) {
       this.lastHudFishLabelText = fishTitle;
       this.hudFishLabel.textContent = fishTitle;
@@ -3181,7 +3343,7 @@ export class GameUiController {
         this.fishGoalDots.innerHTML = bestBadge;
       }
     } else if (isBossLevel) {
-      const maxHp = Math.max(1, hud.bossMaxHp ?? 20);
+      const maxHp = Math.max(1, hud.bossMaxHp ?? 10);
       const hits = Math.min(maxHp, hud.bossHits ?? 0);
       this.showBankedFish(hits, maxHp);
     } else {
@@ -3228,11 +3390,11 @@ export class GameUiController {
       }
     }
 
-    // ── 第 10 关顶部中央「鱼市总管血条（20 格果蔬击空入彩蛋）」 ──
+    // ── 第 10 关顶部中央「鱼市总管血条（10 血偷鱼送回削血入彩蛋）」 ──
     const showBossBar = isPlaying && isBossLevel && !hud.inFinaleCutscene;
     this.hudBossBar.classList.toggle('hidden', !showBossBar);
     if (showBossBar) {
-      const maxHp = Math.max(1, hud.bossMaxHp ?? 20);
+      const maxHp = Math.max(1, hud.bossMaxHp ?? 10);
       const hp = Math.max(0, Math.min(maxHp, hud.bossHp ?? maxHp));
       this.hudBossLabel.textContent = L('鱼市总管', 'Market Boss');
       const hpText = `${hp}/${maxHp}`;
@@ -3252,11 +3414,65 @@ export class GameUiController {
       this.hudBossBar.classList.remove('is-hit');
     }
 
+    // ── 局内极简实时三星进度胶囊（第 2~10 关游玩时位于顶部中央计时器/血条正下方） ──
+    const langKey = getLocale();
+    const showStarTrack = isPlaying && !isEndless && !hud.isTutorialLevel && !hud.inFinaleCutscene;
+    this.hudStarTrack.classList.toggle('hidden', !showStarTrack);
+    if (showStarTrack) {
+      const lost = Math.max(0, hud.fishLostCount ?? 0);
+      const maxLost = Math.max(0, hud.starMaxFishLost ?? 1);
+      const minRem = Math.max(0, hud.starMinRemainingSec ?? 0);
+      const maxSec = Math.max(0, hud.starMaxClearTimeSec ?? 60);
+      const goalTarget = Math.max(1, isBossLevel ? hud.bossMaxHp ?? 10 : hud.targetFish);
+      const goalCur = Math.min(goalTarget, isBossLevel ? hud.bossHits ?? 0 : hud.bankedFish);
+      const star1Met = goalCur >= goalTarget;
+      const star2Lost = lost > maxLost;
+      const star3Lost = isBossLevel
+        ? hud.elapsedMs > maxSec * 1000
+        : minRem > 0 && hud.timeRemaining < minRem;
+
+      if (hud.elapsedMs < 220) {
+        if (!star2Lost) this.hudStar2Lost = false;
+        if (!star3Lost) this.hudStar3Lost = false;
+      } else {
+        if (!this.hudStar2Lost && star2Lost) {
+          this.hudStar2Lost = true;
+          this.replayAnimation(this.hudStarChips[1], 'just-lost');
+          this.handlers.onPlayStarLost?.();
+        }
+        if (!this.hudStar3Lost && star3Lost) {
+          this.hudStar3Lost = true;
+          this.replayAnimation(this.hudStarChips[2], 'just-lost');
+          this.handlers.onPlayStarLost?.();
+        }
+      }
+
+      const starsKey = `${langKey}|${hud.level}|${goalCur}/${goalTarget}|${lost}/${maxLost}|${minRem}|${maxSec}|${star1Met ? 1 : 0}|${star2Lost ? 1 : 0}|${star3Lost ? 1 : 0}`;
+      if (starsKey !== this.lastHudStarsKey) {
+        this.lastHudStarsKey = starsKey;
+        const [c1, c2, c3] = this.hudStarChips;
+        c1.classList.toggle('is-met', star1Met);
+        c1.classList.toggle('is-pending', !star1Met);
+        c1.innerHTML = `${celebrationStarSvg('hud-track-star')}<span>${goalCur}/${goalTarget}</span>`;
+
+        c2.classList.toggle('is-alive', !star2Lost);
+        c2.classList.toggle('is-lost', star2Lost);
+        c2.innerHTML = `${celebrationStarSvg('hud-track-star')}<span>${L(`丢${lost}/${maxLost}`, `Drop ${lost}/${maxLost}`)}</span>`;
+
+        c3.classList.toggle('is-alive', !star3Lost);
+        c3.classList.toggle('is-lost', star3Lost);
+        c3.innerHTML = `${celebrationStarSvg('hud-track-star')}<span>${isBossLevel ? `≤${maxSec}s` : `≥${minRem}s`}</span>`;
+      }
+    } else if (this.lastHudStarsKey !== '') {
+      this.lastHudStarsKey = '';
+      this.hudStar2Lost = false;
+      this.hudStar3Lost = false;
+    }
+
     // ── 四大关卡事件与猫薄荷狂奔 / 总管预警胶囊（统一软黏土图标，零原生 emoji） ──
     let mechHtml = '';
     let mechKey = '';
     let mechTone = '';
-    const langKey = getLocale();
     if (isPlaying && !hud.inFinaleCutscene && hud.startCountdown < 0) {
       if (hud.bossActive && hud.bossState === 'windup') {
         if (hud.bossAttack === 'charge') {
@@ -3272,15 +3488,15 @@ export class GameUiController {
         mechTone = 'boss';
       } else if (hud.bossActive && hud.bossState === 'strike' && hud.bossAttack === 'charge') {
         mechKey = `boss-strike-charge|${langKey}`;
-        mechHtml = `${hudIconHtml('bolt', 'mech-ico')}<span>${L('总管疾追冲锋中！上墙或踩果蔬打断', 'Boss Sprinting! Climb or smash produce!')}</span>`;
+        mechHtml = `${hudIconHtml('bolt', 'mech-ico')}<span>${L('总管疾追冲锋中！上墙或踩果蔬打退', 'Boss Sprinting! Climb or stagger with produce!')}</span>`;
         mechTone = 'boss';
       } else if (hud.bossActive && hud.bossState === 'staggered') {
         const hp = hud.bossHp ?? 0;
-        const maxHp = hud.bossMaxHp ?? 20;
+        const maxHp = hud.bossMaxHp ?? 10;
         mechKey = `boss-stagger|${isBossLevel ? hp : 'x'}|${langKey}`;
         mechHtml = `${celebrationStarSvg('mech-ico')}<span>${
           isBossLevel
-            ? L(`命中总管！剩余血量 ${hp}/${maxHp}`, `Boss Hit! ${hp}/${maxHp} HP left!`)
+            ? L(`击退总管！趁机偷鱼上墙（${hp}/${maxHp} 血）`, `Boss pushed back! Bank fish (${hp}/${maxHp} HP)`)
             : L('总管踉跄硬直！快抢大鱼', 'Boss Staggered! Go grab fish!')
         }</span>`;
         mechTone = 'frenzy';
@@ -3300,9 +3516,9 @@ export class GameUiController {
         mechTone = 'warn';
       } else if (hud.bossActive) {
         mechKey = `boss-active|${isBossLevel ? 'boss' : 'chase'}|${langKey}`;
-        mechHtml = `${hudIconHtml('anger', 'mech-ico')}<span>${
+        mechHtml = `${hudIconHtml('fish', 'mech-ico')}<span>${
           isBossLevel
-            ? L('踩水果和蔬菜轰击总管打空血条！', 'Smash fruit & veggie stalls to drain Boss HP!')
+            ? L('偷鱼上墙送回扣总管血！果蔬可击退他', 'Bank fish to hurt Boss! Produce pushes him back!')
             : L('鱼市总管追击中', 'Market Boss Chasing')
         }</span>`;
         mechTone = 'boss';
@@ -3332,11 +3548,14 @@ export class GameUiController {
         this.lastStartCountdown = hud.startCountdown;
         this.startCountdownNum.textContent = hud.startCountdown === 0 ? 'GO!' : String(hud.startCountdown);
         this.startCountdownNum.classList.toggle('is-go', hud.startCountdown === 0);
+        const maxLost = Math.max(0, hud.starMaxFishLost ?? 1);
+        const minRem = Math.max(0, hud.starMinRemainingSec ?? 0);
+        const maxSec = Math.max(0, hud.starMaxClearTimeSec ?? 60);
         this.startCountdownGoal.innerHTML = isEndless
           ? `${hudIconHtml('bolt', 'cd-ico')}<span>∞</span><span class="cd-sep">·</span>${hudIconHtml('fish', 'cd-ico')}${hudArrowHtml('up', 'cd-arrow')}`
           : isBossLevel
-            ? `<span>Lv.${hud.level}</span><span class="cd-sep">·</span>${hudIconHtml('anger', 'cd-ico')}<span>${L(`果蔬击倒总管 (${hud.bossMaxHp ?? 20}次)`, `Hit Boss ×${hud.bossMaxHp ?? 20}`)}</span><span class="cd-sep">·</span><span>${L('不限时', 'No Timer')}</span>`
-            : `<span>Lv.${hud.level}</span><span class="cd-sep">·</span>${hudIconHtml('fish', 'cd-ico')}<span>${L(`送回 ${hud.targetFish} 条`, `Bank ${hud.targetFish}`)}</span>${hud.timeLimitSec > 0 ? `<span class="cd-sep">·</span>${hudIconHtml('clock', 'cd-ico')}<span>${hud.timeLimitSec}s</span>` : ''}`;
+            ? `<span>Lv.${hud.level}</span><span class="cd-sep">·</span>${hudIconHtml('fish', 'cd-ico')}<span>${L(`偷鱼扣总管 ${hud.bossMaxHp ?? 10}血`, `Drain ${hud.bossMaxHp ?? 10} Boss HP`)}</span><span class="cd-sep">·</span><span class="cd-star-req">${celebrationStarSvg('cd-star-ico')}<span>${L(`3★：丢鱼≤${maxLost} · ≤${maxSec}s`, `3★: Drop≤${maxLost} · ≤${maxSec}s`)}</span></span>`
+            : `<span>Lv.${hud.level}</span><span class="cd-sep">·</span>${hudIconHtml('fish', 'cd-ico')}<span>${L(`送回 ${hud.targetFish} 条`, `Bank ${hud.targetFish}`)}</span>${minRem > 0 ? `<span class="cd-sep">·</span><span class="cd-star-req">${celebrationStarSvg('cd-star-ico')}<span>${L(`3★：丢鱼≤${maxLost} · 剩≥${minRem}s`, `3★: Drop≤${maxLost} · ≥${minRem}s`)}</span></span>` : hud.timeLimitSec > 0 ? `<span class="cd-sep">·</span>${hudIconHtml('clock', 'cd-ico')}<span>${hud.timeLimitSec}s</span>` : ''}`;
         this.replayAnimation(this.startCountdownNum, 'pop');
       }
     } else {
@@ -3420,6 +3639,10 @@ export class GameUiController {
 
     // ── PC 左下角地面键位轻动态高亮（非引导关） ──
     if (isPlaying && !hud.guide.active && !hud.onWall) {
+      this.controlsHint.querySelector('[data-hint="hop"]')?.classList.toggle(
+        'is-hot',
+        !hud.mouthFull && !chasing,
+      );
       this.controlsHint.querySelector('[data-hint="jump"]')?.classList.toggle(
         'is-hot',
         hud.carryingFish || chasing || hud.outrageActive,
@@ -3436,15 +3659,44 @@ export class GameUiController {
       this.clearTitle.setAttribute('aria-label', clearAria);
       this.clearTitle.setAttribute('data-text', titleText);
       this.clearTitle.textContent = titleText;
-      this.clearSubtitle.textContent = L(`第 ${hud.level} 关 · 鲜鱼已送回`, `Stage ${hud.level} · Catch delivered`);
       this.clearRecordTag.classList.toggle('hidden', !hud.isNewTimeRecord);
       this.clearTimeVal.textContent = formatDurationMs(hud.clearTimeMs);
 
       const bonusFish = Math.max(0, hud.runBonusFish ?? 0);
       this.clearTargetStars = Math.max(1, Math.min(3, hud.clearStars ?? 1));
+      const crit = hud.clearStarCriteria ?? [true, this.clearTargetStars >= 2, this.clearTargetStars >= 3];
+      this.clearStarCriteria = [Boolean(crit[0]), Boolean(crit[1]), Boolean(crit[2])];
+      const isFinaleClear = hud.level >= TOTAL_LEVELS;
+      const canAdvance =
+        !isFinaleClear &&
+        (this.clearTargetStars >= 3 || this.progressState.highestLevelCleared >= hud.level);
+      this.clearCanAdvanceNext = canAdvance;
+      this.clearNextBtn.dataset.action = canAdvance ? 'next' : 'retry';
+      if (!canAdvance && !isFinaleClear) {
+        this.clearSubtitle.textContent = L(
+          `拿满 3★ 解锁第 ${hud.level + 1} 关`,
+          `Earn 3★ to unlock Stage ${hud.level + 1}`,
+        );
+        this.clearSubtitle.classList.add('is-lock-notice');
+        this.clearNextBtnText.textContent = L('再挑战', 'Retry for 3★');
+      } else {
+        this.clearSubtitle.textContent = !isFinaleClear
+          ? L(
+              `第 ${hud.level} 关 · 已解锁第 ${hud.level + 1} 关`,
+              `Stage ${hud.level} · Stage ${hud.level + 1} unlocked`,
+            )
+          : L(`第 ${hud.level} 关 · 鲜鱼已送回`, `Stage ${hud.level} · Catch delivered`);
+        this.clearSubtitle.classList.remove('is-lock-notice');
+        this.clearNextBtnText.textContent = L('下一关', 'Next Level');
+      }
+      this.clearCriteriaBox.innerHTML = this.buildClearCriteriaHtml(hud, this.clearStarCriteria);
+
       this.clearTargetRewardFish = Math.max(0, hud.bankedFish + bonusFish);
       if (this.clearAnimDone) {
         this.clearRewardVal.textContent = `+${this.clearTargetRewardFish}`;
+        this.clearCriteriaBox
+          .querySelectorAll<HTMLElement>('.clear-criteria-row')
+          .forEach((row) => row.classList.add('is-revealed'));
       }
       if (bonusFish > 0) {
         this.clearRewardBonusTag.textContent = L(`含连偷赏金 +${bonusFish}`, `Includes +${bonusFish} bonus`);
@@ -3453,7 +3705,6 @@ export class GameUiController {
         this.clearRewardBonusTag.textContent = '';
         this.clearRewardBonusTag.classList.add('hidden');
       }
-      this.clearNextBtnText.textContent = L('下一关', 'Next Level');
     }
 
     // ── 翻车 / 超时 / 无限模式精简结算刷新 ──
@@ -3510,10 +3761,10 @@ export class GameUiController {
         this.overBackBtn.setAttribute('title', backTip);
       } else {
         const doneCount = isBossLevel ? hud.bossHits ?? 0 : hud.bankedFish;
-        const goalCount = Math.max(1, isBossLevel ? hud.bossMaxHp ?? 20 : hud.targetFish);
+        const goalCount = Math.max(1, isBossLevel ? hud.bossMaxHp ?? 10 : hud.targetFish);
         const pct = Math.max(0, Math.min(100, Math.round((doneCount / goalCount) * 100)));
         this.overProgressText.textContent = isBossLevel
-          ? L(`第 ${hud.level} 关 · 击中总管 ${doneCount}/${goalCount}`, `Stage ${hud.level} · Boss ${doneCount}/${goalCount}`)
+          ? L(`第 ${hud.level} 关 · 总管已削血 ${doneCount}/${goalCount}`, `Stage ${hud.level} · Boss KO ${doneCount}/${goalCount}`)
           : L(`第 ${hud.level} 关 · 已送回 ${doneCount}/${goalCount}`, `Stage ${hud.level} · Banked ${doneCount}/${goalCount}`);
         this.overProgressFill.style.width = `${pct}%`;
         this.overRestartBtnText.textContent = L('再试一次', 'Retry Level');
@@ -3530,7 +3781,13 @@ export class GameUiController {
       this.dangerFx.style.opacity = (danger * 0.9).toFixed(2);
       this.dangerFx.classList.toggle('is-pulsing', danger > 0.6 || hud.inFinalTenSeconds);
     }
-    const speed = isPlaying && hud.onWall && hud.wallBoost ? clamp01((hud.lightningLevel - 0.3) / 0.7) : 0;
+    const speed = isPlaying
+      ? hud.onWall && hud.wallBoost
+        ? clamp01((hud.lightningLevel - 0.3) / 0.7)
+        : !hud.onWall && (hud.catnipRemaining ?? 0) > 0
+          ? 0.85
+          : 0
+      : 0;
     if (Math.abs(speed - this.lastSpeedFx) > 0.02) {
       this.lastSpeedFx = speed;
       this.speedFx.style.opacity = (speed * 0.75).toFixed(2);
@@ -3804,14 +4061,30 @@ export class GameUiController {
       : !this.hudTimerPill.classList.contains('hidden')
         ? this.hudTimerPill
         : null;
+    let centerAnchorEl: HTMLElement | null = activeCenterEl;
+    if (!this.hudStarTrack.classList.contains('hidden')) {
+      const centerBottom = activeCenterEl
+        ? (parseFloat(activeCenterEl.style.top || '32') || 32) +
+          Math.max(52, activeCenterEl.offsetHeight || 58)
+        : 32;
+      const starTrackTop = isPortrait
+        ? Math.max(hudBottomLogic + 6, centerBottom + 6)
+        : Math.max(centerBottom + 6, 32);
+      this.hudStarTrack.style.top = `${starTrackTop}px`;
+      const starTrackH = Math.max(30, this.hudStarTrack.offsetHeight || 34);
+      hudBottomLogic = Math.max(hudBottomLogic, starTrackTop + starTrackH);
+      centerAnchorEl = this.hudStarTrack;
+    }
     if (!this.hudMechanicPill.classList.contains('hidden')) {
-      const timerRectTop = activeCenterEl ? (parseFloat(activeCenterEl.style.top || '32') || 32) : 32;
-      const timerHeight = activeCenterEl
-        ? Math.max(52, activeCenterEl.offsetHeight || 58)
+      const anchorRectTop = centerAnchorEl
+        ? parseFloat(centerAnchorEl.style.top || '32') || 32
+        : 32;
+      const anchorHeight = centerAnchorEl
+        ? Math.max(30, centerAnchorEl.offsetHeight || 58)
         : 0;
       const mechTop = isPortrait
         ? hudBottomLogic + 6
-        : Math.max(timerRectTop + timerHeight + 6, 32);
+        : Math.max(anchorRectTop + anchorHeight + 6, 32);
       this.hudMechanicPill.style.top = `${mechTop}px`;
       hudBottomLogic = Math.max(hudBottomLogic, mechTop + 34);
     }
@@ -4273,10 +4546,67 @@ export class GameUiController {
     }
   }
 
+  private buildClearCriteriaHtml(
+    hud: HudSnapshot,
+    criteria: readonly [boolean, boolean, boolean],
+  ): string {
+    if (hud.starTutorialAutoThree) {
+      return `<div class="clear-criteria-row is-met is-tutorial" data-star-row="1">${celebrationStarSvg('crit-star-ico')}<span class="crit-label">${L('新手过关即满 3★ · 已解锁第 2 关', 'Tutorial Clear = 3★ · Stage 2 unlocked')}</span><span class="crit-badge">✓</span></div>`;
+    }
+    const isBoss = Boolean(hud.isBossLevel);
+    const goalTarget = Math.max(1, isBoss ? hud.bossMaxHp ?? 10 : hud.targetFish);
+    const goalCur = Math.min(goalTarget, isBoss ? hud.bossHits ?? goalTarget : hud.bankedFish);
+    const row1Label = isBoss ? L('偷鱼击倒总管', 'Defeat Boss') : L('通关送鱼', 'Bank Goal');
+    const row1Val = `${goalCur}/${goalTarget}`;
+
+    const lost = Math.max(0, hud.fishLostCount ?? 0);
+    const maxLost = Math.max(0, hud.starMaxFishLost ?? 1);
+    const row2Label = L(`丢鱼 ≤ ${maxLost} 次`, `Drops ≤ ${maxLost}`);
+    const row2Val = criteria[1]
+      ? L(`本局 ${lost} 次`, `${lost} dropped`)
+      : L(`丢 ${lost} 次（超 ${lost - maxLost}）`, `${lost} (+${lost - maxLost})`);
+
+    let row3Label: string;
+    let row3Val: string;
+    if (isBoss) {
+      const maxSec = Math.max(1, hud.starMaxClearTimeSec ?? 60);
+      const usedSec = Math.max(0, hud.clearTimeMs / 1000);
+      const usedStr = usedSec.toFixed(1);
+      const overStr = Math.max(0.1, usedSec - maxSec).toFixed(1);
+      row3Label = L(`用时 ≤ ${maxSec}s`, `Time ≤ ${maxSec}s`);
+      row3Val = criteria[2]
+        ? L(`耗时 ${usedStr}s`, `${usedStr}s`)
+        : L(`${usedStr}s（超 ${overStr}s）`, `${usedStr}s (+${overStr}s)`);
+    } else {
+      const minRem = Math.max(0, hud.starMinRemainingSec ?? 0);
+      const remSec = Math.max(0, hud.clearTimeRemainingSec ?? hud.timeRemaining ?? 0);
+      const remStr = remSec.toFixed(1);
+      const gapStr = Math.max(0.1, minRem - remSec).toFixed(1);
+      row3Label = L(`剩余 ≥ ${minRem}s`, `Left ≥ ${minRem}s`);
+      row3Val = criteria[2]
+        ? L(`剩 ${remStr}s`, `${remStr}s left`)
+        : L(`剩 ${remStr}s（差 ${gapStr}s）`, `${remStr}s (-${gapStr}s)`);
+    }
+
+    const rows = [
+      { idx: 1, ok: criteria[0], label: row1Label, val: row1Val },
+      { idx: 2, ok: criteria[1], label: row2Label, val: row2Val },
+      { idx: 3, ok: criteria[2], label: row3Label, val: row3Val },
+    ];
+    return rows
+      .map(
+        (r) =>
+          `<div class="clear-criteria-row ${r.ok ? 'is-met' : 'is-miss'}" data-star-row="${r.idx}">${celebrationStarSvg('crit-star-ico')}<span class="crit-label">${r.label}</span><span class="crit-val">${r.val}</span><span class="crit-badge">${r.ok ? '✓' : '✗'}</span></div>`,
+      )
+      .join('');
+  }
+
   private startClearCelebration(hud: HudSnapshot): void {
     this.clearClearCelebrationTimers();
     const bonusFish = Math.max(0, hud.runBonusFish ?? 0);
     this.clearTargetStars = Math.max(1, Math.min(3, hud.clearStars ?? 1));
+    const crit = hud.clearStarCriteria ?? [true, this.clearTargetStars >= 2, this.clearTargetStars >= 3];
+    this.clearStarCriteria = [Boolean(crit[0]), Boolean(crit[1]), Boolean(crit[2])];
     this.clearTargetRewardFish = Math.max(0, hud.bankedFish + bonusFish);
     this.clearAnimDone = false;
 
@@ -4284,6 +4614,9 @@ export class GameUiController {
     for (const slot of this.clearStarEls) {
       slot.classList.remove('is-lit', 'is-popped');
     }
+    this.clearCriteriaBox
+      .querySelectorAll<HTMLElement>('.clear-criteria-row')
+      .forEach((row) => row.classList.remove('is-revealed'));
     this.clearRewardVal.textContent = '+0';
 
     const reduceMotion =
@@ -4297,20 +4630,30 @@ export class GameUiController {
 
     this.clearCard.classList.add('stage-stars');
     const starDelays = [180, 390, 600];
-    for (let i = 0; i < this.clearTargetStars; i++) {
-      const idx = (i + 1) as 1 | 2 | 3;
+    const litIndices = [0, 1, 2].filter((idx) => this.clearStarCriteria[idx]);
+    if (litIndices.length === 0) litIndices.push(0);
+
+    litIndices.forEach((slotIdx, step) => {
+      const popPitch = Math.min(3, step + 1) as 1 | 2 | 3;
+      const rowNum = slotIdx + 1;
       const t = window.setTimeout(() => {
-        const slot = this.clearStarEls[i];
+        const slot = this.clearStarEls[slotIdx];
         if (slot) {
           slot.classList.add('is-lit', 'is-popped');
         }
-        this.handlers.onPlayStarPop?.(idx);
-      }, starDelays[i]);
+        this.clearCriteriaBox
+          .querySelector<HTMLElement>(`[data-star-row="${rowNum}"]`)
+          ?.classList.add('is-revealed');
+        this.handlers.onPlayStarPop?.(popPitch);
+      }, starDelays[step]);
       this.clearAnimTimers.push(t);
-    }
+    });
 
-    const rewardStartDelay = starDelays[this.clearTargetStars - 1] + 220;
+    const rewardStartDelay = starDelays[litIndices.length - 1] + 220;
     const rewardTimer = window.setTimeout(() => {
+      this.clearCriteriaBox
+        .querySelectorAll<HTMLElement>('.clear-criteria-row')
+        .forEach((row) => row.classList.add('is-revealed'));
       this.clearCard.classList.add('stage-reward');
       const target = this.clearTargetRewardFish;
       if (target <= 0) {
@@ -4355,12 +4698,15 @@ export class GameUiController {
     this.clearClearCelebrationTimers();
     for (let i = 0; i < this.clearStarEls.length; i++) {
       const slot = this.clearStarEls[i];
-      if (i < this.clearTargetStars) {
+      if (this.clearStarCriteria[i]) {
         slot.classList.add('is-lit', 'is-popped');
       } else {
         slot.classList.remove('is-lit', 'is-popped');
       }
     }
+    this.clearCriteriaBox
+      .querySelectorAll<HTMLElement>('.clear-criteria-row')
+      .forEach((row) => row.classList.add('is-revealed'));
     this.clearRewardVal.textContent = `+${this.clearTargetRewardFish}`;
     this.clearCard.classList.add('stage-stars', 'stage-reward', 'stage-actions', 'is-settled');
     this.clearAnimDone = true;
@@ -4485,6 +4831,9 @@ export class GameUiController {
 
     if (prev === 'gameover' || prev === 'levelclear' || next === 'playing') {
       this.lastFishEaten = 0;
+      this.hudStar2Lost = false;
+      this.hudStar3Lost = false;
+      this.lastHudStarsKey = '';
     }
     this.syncModalInertState();
   }

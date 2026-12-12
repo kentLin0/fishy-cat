@@ -290,3 +290,70 @@ test('关卡最高星级记录、取高合并及本地与云端往返同步，�
   assert.deepEqual(legacyFree.getState().levelBestStars, {});
   legacyFree.dispose();
 });
+
+test('3★解锁下一关：1~2★通关记星级但不解锁下关，第10关及老存档不倒退', async () => {
+  const { progress } = setup({ local: { fishBalance: 0, totalFishEarned: 0, fishSpent: 0 } });
+  await settle();
+
+  // 第 1 关 3★ 解锁第 2 关
+  progress.recordLevelCleared(1, 1, 12000, 3);
+  assert.equal(progress.getState().highestLevelCleared, 1);
+  assert.equal(progress.isLevelUnlocked(2), true);
+  assert.equal(progress.getState().currentLevel, 2);
+
+  // 第 2 关先拿 1★，再拿 2★：保留成绩但第 3 关保持锁定，currentLevel 留在第 2 关
+  progress.recordLevelCleared(2, 2, 42000, 1);
+  assert.equal(progress.getState().highestLevelCleared, 1);
+  assert.equal(progress.getState().levelBestStars[2], 1);
+  assert.equal(progress.getState().levelBestTimesMs[2], 42000);
+  assert.equal(progress.isLevelUnlocked(3), false);
+  assert.equal(progress.getState().currentLevel, 2);
+
+  progress.recordLevelCleared(2, 2, 31000, 2);
+  assert.equal(progress.getState().highestLevelCleared, 1);
+  assert.equal(progress.getState().levelBestStars[2], 2);
+  assert.equal(progress.getState().levelBestTimesMs[2], 31000);
+  assert.equal(progress.isLevelUnlocked(3), false);
+  assert.equal(progress.getState().currentLevel, 2);
+
+  // 第 2 关拿满 3★ 后才解锁第 3 关
+  progress.recordLevelCleared(2, 2, 21000, 3);
+  assert.equal(progress.getState().highestLevelCleared, 2);
+  assert.equal(progress.getState().levelBestStars[2], 3);
+  assert.equal(progress.isLevelUnlocked(3), true);
+  assert.equal(progress.getState().currentLevel, 3);
+  progress.dispose();
+
+  // 老存档（已通第 5 关、缺省星级）不倒退；第 6 关需 3★ 才开第 7 关
+  const legacyTimes = {};
+  for (let i = 1; i <= 9; i++) legacyTimes[i] = 20000;
+  const { progress: legacyProg } = setup({
+    local: {
+      fishBalance: 20,
+      totalFishEarned: 20,
+      fishSpent: 0,
+      highestLevelCleared: 5,
+      levelBestTimesMs: legacyTimes,
+    },
+  });
+  await settle();
+  for (let lv = 1; lv <= 6; lv++) {
+    assert.equal(legacyProg.isLevelUnlocked(lv), true, `老存档第 ${lv} 关应保持解锁`);
+  }
+  assert.equal(legacyProg.isLevelUnlocked(7), false);
+
+  legacyProg.recordLevelCleared(6, 4, 41000, 2);
+  assert.equal(legacyProg.getState().highestLevelCleared, 5);
+  assert.equal(legacyProg.isLevelUnlocked(7), false);
+
+  legacyProg.recordLevelCleared(6, 4, 34000, 3);
+  assert.equal(legacyProg.getState().highestLevelCleared, 6);
+  assert.equal(legacyProg.isLevelUnlocked(7), true);
+
+  // 第 10 关 1★ 通关仍计入通关及 10 关总速通时长
+  legacyProg.recordLevelCleared(10, 0, 88000, 1);
+  assert.equal(legacyProg.getState().highestLevelCleared, 10);
+  assert.equal(legacyProg.getState().levelBestStars[10], 1);
+  assert.equal(legacyProg.getState().bestTotalClearMs, 9 * 20000 + 88000);
+  legacyProg.dispose();
+});

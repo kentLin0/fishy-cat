@@ -12,6 +12,7 @@ import { getInputPlatform } from './input/input-platform';
 import { createInputLayer } from './input/input-layer';
 import { DEFAULT_CAT_ID, isCatId, type CatId } from './cats';
 import type { AchievementId } from './achievements';
+import type { BossAttackKind } from './stage-mechanics';
 import { PlayerProgression } from './progression';
 import { GameLeaderboardService } from './leaderboard-service';
 import { CatGoingOutGame, type TitleCatIdleStyle } from './game';
@@ -60,8 +61,12 @@ declare global {
       snapshot(): GameProbeSnapshot;
       setDebugMouthOpen?(value: number | null): void;
       triggerMeow?(): void;
-      triggerLevelClear?(level?: number): void;
+      triggerLevelClear?(
+        level?: number,
+        opts?: { fishLostCount?: number; timeRemainingSec?: number; clearTimeMs?: number },
+      ): void;
       stepFrame?(dtSec?: number): void;
+      setLoopPaused?(paused: boolean): void;
       setTitleIdlePreview?(opts: {
         catId?: CatId;
         style?: TitleCatIdleStyle;
@@ -70,10 +75,13 @@ declare global {
         hideUi?: boolean;
       }): Promise<boolean>;
       inspectCatPose?(catId: CatId, angle: 'front' | 'side' | 'back' | 'wall'): Promise<boolean>;
-      startStageLevel?(level: number): void;
+      startStageLevel?(level: number, opts?: { withBossIntro?: boolean }): void;
+      bankBossFish?(count?: number): void;
+      ensureVendorsReady?(): Promise<void>;
       startEndless?(): void;
       advanceEndlessTime?(elapsedSec: number): void;
       forceBossSpawn?(): void;
+      forceBossSkill?(kind: BossAttackKind): boolean;
       hitBoss?(hits?: number): void;
       forceNetCast?(): boolean;
     };
@@ -105,6 +113,7 @@ const input = createInputLayer({
 });
 
 function syncMobileActionLabels(): void {
+  input.setActionLabel('hopTable', L('上桌', 'Hop'));
   input.setActionLabel('jumpWall', L('跳墙', 'Wall'));
   input.setActionLabel('dropWall', '↓');
   input.setActionLabel('wallLeft', '←');
@@ -701,7 +710,9 @@ async function launchRunWhenVendorsReady(
       vendorsReady ? Promise.resolve() : ensureVendorGlbsReady(needed, maxAnisotropy, 4200),
       ensureMarketPropsWarmedOnce(),
     ]);
-    if (!isDisposed) vendorUpgradePending = true;
+    if (!isDisposed && game) {
+      vendorUpgradePending = game.upgradeVendorsToGlb(Infinity) > 0;
+    }
   } finally {
     if (overlayTimer) window.clearTimeout(overlayTimer);
     runVendorLaunchPending = false;
@@ -713,31 +724,47 @@ async function launchRunWhenVendorsReady(
 }
 
 function mountUiController(): GameUiController {
+  const clearTransientPauses = (): void => {
+    dismissActivePatrolDemo?.();
+    isRuleDemoPaused = false;
+    isUserPaused = false;
+    lastTs = performance.now();
+    renderQuality.restartWarmup();
+    if (!isPageHidden && !isHostPaused && !isContextLost) {
+      game?.setUserPaused(false);
+      applyViewSize();
+    }
+  };
+
   return new GameUiController(container, uiStage, safeArea, platform, input, leaderboardService, {
   onStart: (level) => {
+    clearTransientPauses();
     const selected = level === undefined ? progression.getState().currentLevel : progression.selectLevel(level);
     void launchRunWhenVendorsReady(selected, 'stage', true, () => game?.startRun(selected));
   },
   onStartEndless: () => {
+    clearTransientPauses();
     void launchRunWhenVendorsReady(0, 'endless', true, () => game?.startEndlessRun());
   },
   onPreviewLevel: (level) => {
     game?.setSelectedLevel(level);
   },
   onRestart: () => {
-    dismissActivePatrolDemo?.();
-    isRuleDemoPaused = false;
-    game?.setUserPaused(false);
+    clearTransientPauses();
     game?.restartRun();
   },
   onNextLevel: () => {
-    const level = Math.min(10, (game?.getProbeSnapshot(viewportW, viewportH, currentDpr).game.level ?? 0) + 1);
-    void launchRunWhenVendorsReady(level, 'stage', false, () => game?.startNextLevel());
+    clearTransientPauses();
+    const curLv = game?.getProbeSnapshot(viewportW, viewportH, currentDpr).game.level ?? 1;
+    const nextLevel = Math.min(10, curLv + 1);
+    if (!progression.isLevelUnlocked(nextLevel)) {
+      game?.restartRun();
+      return;
+    }
+    void launchRunWhenVendorsReady(nextLevel, 'stage', false, () => game?.startNextLevel());
   },
   onReturnTitle: () => {
-    dismissActivePatrolDemo?.();
-    isRuleDemoPaused = false;
-    game?.setUserPaused(false);
+    clearTransientPauses();
     game?.returnToTitle();
   },
   onOpenRuleDemo: () => openRuleDemoFromHud(),
@@ -797,10 +824,7 @@ function mountUiController(): GameUiController {
     }
   },
   onConfirmExitRun: () => {
-    dismissActivePatrolDemo?.();
-    isRuleDemoPaused = false;
-    isUserPaused = false;
-    lastTs = performance.now();
+    clearTransientPauses();
     game?.exitRunWithSettlement();
   },
     onEndingVideoState: (playing) => {
@@ -811,6 +835,7 @@ function mountUiController(): GameUiController {
       }
     },
     onPlayStarPop: (starIndex) => game?.playStarPopSound(starIndex),
+    onPlayStarLost: () => game?.playStarLostSound(),
     onPlayRewardTick: (progress01) => game?.playRewardTickSound(progress01),
   });
 }
@@ -1085,11 +1110,26 @@ if (allowDevHooks) {
   probeApi.triggerMeow = (): void => {
     game?.debugTriggerMeow();
   };
-  probeApi.triggerLevelClear = (level?: number): void => {
-    game?.debugTriggerLevelClear(level);
+  probeApi.triggerLevelClear = (
+    level?: number,
+    opts?: { fishLostCount?: number; timeRemainingSec?: number; clearTimeMs?: number },
+  ): void => {
+    game?.debugTriggerLevelClear(level, opts);
   };
-  probeApi.startStageLevel = (level: number): void => {
-    game?.debugStartLevel(level);
+  probeApi.startStageLevel = (level: number, opts?: { withBossIntro?: boolean }): void => {
+    game?.debugStartLevel(level, opts);
+  };
+  probeApi.bankBossFish = (count?: number): void => {
+    game?.debugBankBossFish(count);
+  };
+  probeApi.ensureVendorsReady = async (): Promise<void> => {
+    await Promise.all([
+      ensureVendorGlbsReady(['fish', 'fruit', 'veggie', 'bakery', 'auntie', 'boss'], maxAnisotropy, 6000),
+      ensureMarketPropsWarmedOnce(),
+    ]);
+    if (!isDisposed && game) {
+      vendorUpgradePending = game.upgradeVendorsToGlb(Infinity) > 0;
+    }
   };
   probeApi.startEndless = (): void => {
     game?.debugStartEndless();
@@ -1099,6 +1139,9 @@ if (allowDevHooks) {
   };
   probeApi.forceBossSpawn = (): void => {
     game?.debugForceBossSpawn();
+  };
+  probeApi.forceBossSkill = (kind: BossAttackKind): boolean => {
+    return game?.debugForceBossSkill(kind) ?? false;
   };
   probeApi.hitBoss = (hits?: number): void => {
     game?.debugHitBoss(hits);
@@ -1113,6 +1156,10 @@ if (allowDevHooks) {
     input.endFrame();
     renderer.render(scene, camera);
     game.markFrameRendered();
+  };
+  probeApi.setLoopPaused = (paused: boolean): void => {
+    isUserPaused = Boolean(paused);
+    lastTs = performance.now();
   };
   probeApi.setTitleIdlePreview = async (opts): Promise<boolean> => {
     if (!game) return false;

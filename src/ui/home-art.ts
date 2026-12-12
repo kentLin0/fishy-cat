@@ -65,13 +65,17 @@ export const LEVEL_CARD_ART: Readonly<Record<number, string>> = {
   10: lv10CardUrl,
 };
 
-/** 每张裸眼 3D 卡片对应的底部 Q 版艺术字主题配色（与卡片立体边框色调严丝合缝呼应） */
+/** 每张裸眼 3D 卡片对应的底部 Q 版艺术字主题配色与精确内缩矩形边距（与卡片立体边框色调、破框轮廓严丝合缝呼应） */
 export interface LevelCardTheme {
   accent: string;
   accentDeep: string;
   pillBg: string;
   pillBorder: string;
   pillText: string;
+  frameTop: string;
+  frameRight: string;
+  frameBottom: string;
+  frameLeft: string;
 }
 
 export const LEVEL_CARD_THEMES: Readonly<Record<number, LevelCardTheme>> = {
@@ -81,6 +85,10 @@ export const LEVEL_CARD_THEMES: Readonly<Record<number, LevelCardTheme>> = {
     pillBg: 'rgba(130, 206, 179, 0.24)',
     pillBorder: 'rgba(72, 166, 134, 0.5)',
     pillText: '#22654f',
+    frameTop: '10.8%',
+    frameRight: '11.0%',
+    frameBottom: '5.8%',
+    frameLeft: '7.6%',
   },
   2: {
     accent: '#d97b1e',
@@ -88,6 +96,10 @@ export const LEVEL_CARD_THEMES: Readonly<Record<number, LevelCardTheme>> = {
     pillBg: 'rgba(247, 198, 96, 0.28)',
     pillBorder: 'rgba(222, 154, 46, 0.52)',
     pillText: '#8a4c0f',
+    frameTop: '10.8%',
+    frameRight: '12.9%',
+    frameBottom: '5.8%',
+    frameLeft: '9.5%',
   },
   3: {
     accent: '#1e8a9c',
@@ -95,6 +107,10 @@ export const LEVEL_CARD_THEMES: Readonly<Record<number, LevelCardTheme>> = {
     pillBg: 'rgba(104, 204, 214, 0.24)',
     pillBorder: 'rgba(54, 162, 178, 0.5)',
     pillText: '#16606e',
+    frameTop: '10.2%',
+    frameRight: '8.5%',
+    frameBottom: '5.8%',
+    frameLeft: '8.2%',
   },
   4: {
     accent: '#d95338',
@@ -102,6 +118,10 @@ export const LEVEL_CARD_THEMES: Readonly<Record<number, LevelCardTheme>> = {
     pillBg: 'rgba(245, 132, 108, 0.24)',
     pillBorder: 'rgba(224, 92, 68, 0.5)',
     pillText: '#9a2e1b',
+    frameTop: '8.6%',
+    frameRight: '12.8%',
+    frameBottom: '5.8%',
+    frameLeft: '13.0%',
   },
   5: {
     accent: '#2374cf',
@@ -109,6 +129,10 @@ export const LEVEL_CARD_THEMES: Readonly<Record<number, LevelCardTheme>> = {
     pillBg: 'rgba(116, 182, 248, 0.25)',
     pillBorder: 'rgba(64, 142, 224, 0.5)',
     pillText: '#1a5496',
+    frameTop: '6.6%',
+    frameRight: '9.9%',
+    frameBottom: '5.8%',
+    frameLeft: '10.1%',
   },
   6: {
     accent: '#2c864e',
@@ -116,6 +140,10 @@ export const LEVEL_CARD_THEMES: Readonly<Record<number, LevelCardTheme>> = {
     pillBg: 'rgba(126, 204, 146, 0.26)',
     pillBorder: 'rgba(68, 162, 96, 0.5)',
     pillText: '#1f6138',
+    frameTop: '8.2%',
+    frameRight: '8.3%',
+    frameBottom: '5.9%',
+    frameLeft: '8.5%',
   },
   7: {
     accent: '#c97816',
@@ -123,6 +151,10 @@ export const LEVEL_CARD_THEMES: Readonly<Record<number, LevelCardTheme>> = {
     pillBg: 'rgba(246, 192, 84, 0.28)',
     pillBorder: 'rgba(214, 144, 34, 0.52)',
     pillText: '#82490a',
+    frameTop: '7.1%',
+    frameRight: '8.3%',
+    frameBottom: '5.9%',
+    frameLeft: '8.4%',
   },
   8: {
     accent: '#1888cc',
@@ -130,6 +162,10 @@ export const LEVEL_CARD_THEMES: Readonly<Record<number, LevelCardTheme>> = {
     pillBg: 'rgba(104, 200, 250, 0.26)',
     pillBorder: 'rgba(42, 158, 226, 0.54)',
     pillText: '#11588a',
+    frameTop: '9.0%',
+    frameRight: '14.0%',
+    frameBottom: '5.8%',
+    frameLeft: '14.1%',
   },
   9: {
     accent: '#d64b2a',
@@ -137,6 +173,10 @@ export const LEVEL_CARD_THEMES: Readonly<Record<number, LevelCardTheme>> = {
     pillBg: 'rgba(248, 134, 96, 0.26)',
     pillBorder: 'rgba(222, 86, 52, 0.54)',
     pillText: '#942b14',
+    frameTop: '8.5%',
+    frameRight: '9.2%',
+    frameBottom: '5.9%',
+    frameLeft: '9.0%',
   },
   10: {
     accent: '#c77c0c',
@@ -144,6 +184,10 @@ export const LEVEL_CARD_THEMES: Readonly<Record<number, LevelCardTheme>> = {
     pillBg: 'rgba(255, 212, 92, 0.34)',
     pillBorder: 'rgba(224, 160, 26, 0.62)',
     pillText: '#7c4706',
+    frameTop: '8.2%',
+    frameRight: '9.6%',
+    frameBottom: '6.0%',
+    frameLeft: '9.8%',
   },
 };
 

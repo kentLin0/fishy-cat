@@ -53,7 +53,7 @@ test('前九关送鱼目标与 60 秒限时；第 10 关为不限时无阿姨 Bo
   assert.equal(lv10.targetFish, 0);
   assert.equal(lv10.timeLimitSec, 0);
   assert.equal(lv10.isBossLevel, true);
-  assert.equal(lv10.bossMaxHp, 20);
+  assert.equal(lv10.bossMaxHp, 10);
   assert.equal(lv10.patrolCount, 0);
   assert.deepEqual(ALL_LEVELS[0].stallPattern.slice(0, 2), ['fish', 'fish']);
   assert.equal(ENDLESS_LEVEL_CONFIG.timeLimitSec, 0);

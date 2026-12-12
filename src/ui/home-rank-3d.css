@@ -437,6 +437,11 @@
   position: absolute;
   inset: 0;
   z-index: -1;
+  font: inherit;
+  letter-spacing: inherit;
+  line-height: inherit;
+  white-space: inherit;
+  pointer-events: none;
   color: #fffef7;
   -webkit-text-stroke: 9px #fffef7;
   paint-order: stroke fill;
@@ -578,11 +583,11 @@ html[data-lang='en'] .mode3d-chip {
 
 .lv3d-slot:focus-visible .lv3d-card::before {
   box-shadow:
-    0 0 0 5px rgba(255, 232, 128, 0.95),
+    0 0 0 9px rgba(255, 232, 128, 0.94),
     0 22px 32px rgba(68, 40, 12, 0.38);
 }
 
-/* 卡片本体：用内缩 ::before 投射柔和立体阴影，让 900×1200 WebP 主图保持零高斯模糊滤镜，彻底根治移动端/Chromium 显存池丢图 */
+/* 卡片本体：用按卡面实测边框内缩的 ::before 投射柔和立体阴影，让 900×1200 WebP 主图保持零高斯模糊滤镜，彻底根治移动端/Chromium 显存池丢图并避免破框窄卡露边 */
 .lv3d-card {
   position: relative;
   width: 100%;
@@ -592,11 +597,11 @@ html[data-lang='en'] .mode3d-chip {
 .lv3d-card::before {
   content: '';
   position: absolute;
-  left: 10.5%;
-  right: 10.5%;
-  top: 10.5%;
-  bottom: 6.8%;
-  border-radius: 36px;
+  left: var(--lv-frame-l, 10.5%);
+  right: var(--lv-frame-r, 10.5%);
+  top: var(--lv-frame-t, 10.5%);
+  bottom: var(--lv-frame-b, 6.8%);
+  border-radius: 12% / 9%;
   background: transparent;
   box-shadow: 0 18px 26px rgba(68, 40, 12, 0.28);
   pointer-events: none;
@@ -690,8 +695,8 @@ html[data-lang='en'] .mode3d-chip {
 /* 未解锁状态：居中 3D 木挂锁 + 解锁提示（不遮住底部奶油艺术字区，方便浏览后面关卡名称） */
 .lv3d-lock-veil {
   position: absolute;
-  left: 9%;
-  right: 9%;
+  left: var(--lv-frame-l, 10.5%);
+  right: var(--lv-frame-r, 10.5%);
   top: 12%;
   bottom: 29%;
   z-index: 6;
@@ -733,16 +738,16 @@ html[data-lang='en'] .mode3d-chip {
 
 .lv3d-caption {
   position: absolute;
-  left: 8.6%;
-  right: 9%;
-  top: 71.2%;
-  bottom: 6%;
+  left: 8%;
+  right: 8.4%;
+  top: 69.2%;
+  bottom: 4.8%;
   z-index: 5;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 3px;
   padding: 0 4px;
   box-sizing: border-box;
   text-align: center;
@@ -768,6 +773,11 @@ html[data-lang='en'] .mode3d-chip {
   position: absolute;
   inset: 0;
   z-index: -1;
+  font: inherit;
+  letter-spacing: inherit;
+  line-height: inherit;
+  white-space: inherit;
+  pointer-events: none;
   color: #fffef7;
   -webkit-text-stroke: 9px #fffef7;
   paint-order: stroke fill;
@@ -862,6 +872,59 @@ html[data-lang='en'] .lv3d-name::before {
   background: rgba(138, 124, 106, 0.16);
   border-color: rgba(138, 124, 106, 0.34);
   color: #7a6b5a;
+}
+
+.lv3d-star-reqs {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: nowrap;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(255, 250, 236, 0.86);
+  border: 1.5px solid rgba(206, 152, 74, 0.42);
+  color: #6d4216;
+  font-family: 'Fredoka', system-ui, sans-serif;
+  font-size: 13px;
+  font-weight: 800;
+  line-height: 1.18;
+  white-space: nowrap;
+}
+
+.lv3d-star-reqs.is-perfect {
+  background: linear-gradient(180deg, #fff6cb 0%, #fde596 100%);
+  border-color: #d49422;
+  color: #734005;
+}
+
+.lv3d-slot.is-locked .lv3d-star-reqs {
+  background: rgba(138, 124, 106, 0.12);
+  border-color: rgba(138, 124, 106, 0.28);
+  color: #786958;
+}
+
+.lv-req-star {
+  width: 13px;
+  height: 13px;
+  flex: none;
+}
+
+.lv-req-ico {
+  height: 13px;
+  width: auto;
+  flex: none;
+}
+
+.lv-req-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.lv-req-sep {
+  opacity: 0.45;
 }
 
 /* 左右圆木切换箭头 */
@@ -1255,6 +1318,11 @@ html[data-lang='en'] .home-wood-start-label {
   position: absolute;
   inset: 0;
   z-index: -1;
+  font: inherit;
+  letter-spacing: inherit;
+  line-height: inherit;
+  white-space: inherit;
+  pointer-events: none;
   color: #fffdf5;
   -webkit-text-stroke: 8px #fffdf5;
   paint-order: stroke fill;
@@ -1718,6 +1786,18 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .lv3d-name {
   padding: 5px 15px;
 }
 
+#ui-stage[data-orientation='portrait'] .lv3d-star-reqs {
+  font-size: 19px;
+  padding: 4px 13px;
+  gap: 5px;
+}
+
+#ui-stage[data-orientation='portrait'] .lv-req-star,
+#ui-stage[data-orientation='portrait'] .lv-req-ico {
+  height: 19px;
+  width: auto;
+}
+
 #ui-stage[data-orientation='portrait'] .home-carousel-root .lv-nav-arrow {
   width: 112px;
   height: 112px;
@@ -1977,6 +2057,18 @@ html[data-lang='en'] #game[data-platform='mobile'] #ui-stage[data-orientation='p
   padding: 6px 16px;
 }
 
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .lv3d-star-reqs {
+  font-size: 21px;
+  padding: 5px 16px;
+  gap: 6px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .lv-req-star,
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .lv-req-ico {
+  height: 21px;
+  width: auto;
+}
+
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .home-carousel-root .lv-nav-arrow {
   width: max(144px, var(--touch-min-design-px, 144px));
   height: max(144px, var(--touch-min-design-px, 144px));
@@ -2159,6 +2251,18 @@ html[data-lang='en'] #game[data-platform='mobile'] #ui-stage[data-orientation='l
 #game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .lv3d-chip {
   font-size: 23px;
   padding: 4px 14px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .lv3d-star-reqs {
+  font-size: 17px;
+  padding: 3px 12px;
+  gap: 5px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .lv-req-star,
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .lv-req-ico {
+  height: 17px;
+  width: auto;
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .home-carousel-root .lv-nav-arrow {
@@ -2518,12 +2622,15 @@ html[data-lang='en'] #game[data-platform='mobile'] #ui-stage[data-orientation='l
 
 .lv3d-art-loader {
   position: absolute;
-  inset: 10% 11% 14% 11%;
+  top: var(--lv-frame-t, 10%);
+  right: var(--lv-frame-r, 11%);
+  bottom: calc(var(--lv-frame-b, 6.8%) + 4%);
+  left: var(--lv-frame-l, 11%);
   z-index: 2;
   display: none;
   align-items: center;
   justify-content: center;
-  border-radius: 32px;
+  border-radius: 12% / 9%;
   background: linear-gradient(180deg, rgba(255, 249, 236, 0.94), rgba(250, 232, 198, 0.92));
   box-shadow: inset 0 0 0 3px rgba(235, 192, 128, 0.55);
   pointer-events: none;

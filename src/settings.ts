@@ -2,11 +2,12 @@
  * 玩家无障碍、键位自定义与音画偏好设置（持久化至 localStorage）。
  */
 
-export type RemappableAction = 'moveLeft' | 'moveRight' | 'jumpWall' | 'dropWall';
+export type RemappableAction = 'moveLeft' | 'moveRight' | 'hopTable' | 'jumpWall' | 'dropWall';
 
 export interface KeyBindingMap {
   moveLeft: string;
   moveRight: string;
+  hopTable: string;
   jumpWall: string;
   dropWall: string;
 }
@@ -14,7 +15,8 @@ export interface KeyBindingMap {
 export const DEFAULT_KEY_BINDINGS: Readonly<KeyBindingMap> = {
   moveLeft: 'KeyA',
   moveRight: 'KeyD',
-  jumpWall: 'Space',
+  hopTable: 'Space',
+  jumpWall: 'KeyW',
   dropWall: 'KeyS',
 };
 
@@ -65,7 +67,7 @@ export function assignKeyBindingWithSwap(
   const next: KeyBindingMap = { ...current };
   const prevCode = current[action];
   if (prevCode === rawCode) return next;
-  const actions: RemappableAction[] = ['moveLeft', 'moveRight', 'jumpWall', 'dropWall'];
+  const actions: RemappableAction[] = ['moveLeft', 'moveRight', 'hopTable', 'jumpWall', 'dropWall'];
   for (const other of actions) {
     if (other !== action && next[other] === rawCode) {
       next[other] = prevCode;
@@ -152,7 +154,10 @@ function sanitizeKeyBindings(raw: unknown): KeyBindingMap {
   let result: KeyBindingMap = { ...DEFAULT_KEY_BINDINGS };
   if (!raw || typeof raw !== 'object') return result;
   const obj = raw as Partial<Record<RemappableAction, unknown>>;
-  for (const action of ['moveLeft', 'moveRight', 'jumpWall', 'dropWall'] as const) {
+  // 旧版默认 jumpWall 为 Space；升级到「Space 上桌 + W/↑ 上墙」时自动迁移老存档避免锁死
+  const isLegacyDefault = obj.hopTable === undefined && obj.jumpWall === 'Space';
+  for (const action of ['moveLeft', 'moveRight', 'hopTable', 'jumpWall', 'dropWall'] as const) {
+    if (isLegacyDefault && action === 'jumpWall') continue;
     const val = obj[action];
     if (typeof val === 'string') {
       const updated = assignKeyBindingWithSwap(result, action, val);

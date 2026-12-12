@@ -5,6 +5,7 @@ import vendorFruitUrl from './assets/models/vendor-fruit.glb?url';
 import vendorVeggieUrl from './assets/models/vendor-veggie.glb?url';
 import vendorBakeryUrl from './assets/models/vendor-bakery.glb?url';
 import vendorAuntieUrl from './assets/models/vendor-auntie.glb?url';
+import vendorBossUrl from './assets/models/vendor-boss.glb?url';
 import weaponBroomUrl from './assets/models/weapon-broom.glb?url';
 import {
   createHumanoidAutoRigPrototype,
@@ -22,7 +23,7 @@ import {
 import type { StallKind } from './types';
 import { runPausedQueue, waitIfBackgroundPreloadPaused } from './ui/asset-preloader';
 
-export type VendorGlbId = 'fish' | 'fruit' | 'veggie' | 'bakery' | 'auntie';
+export type VendorGlbId = 'fish' | 'fruit' | 'veggie' | 'bakery' | 'auntie' | 'boss';
 
 interface VendorSpec {
   url: string;
@@ -141,9 +142,30 @@ const VENDOR_SPECS: Record<VendorGlbId, VendorSpec> = {
     carryY: 1.40,
     alertY: 2.48,
   },
+  boss: {
+    url: vendorBossUrl,
+    rig: {
+      targetHeight: 2.08,
+      shoulderX: 0.54,
+      shoulderY: 1.32,
+      shoulderZ: 0.0,
+      armSplitBotX: 0.52,
+      armSplitTopX: 0.45,
+      armFeather: 0.025,
+      neckY0: 0.69,
+      neckY1: 0.75,
+      legX: 0.28,
+      legPivotY: 0.56,
+      legFadeY0: 0.19,
+      legFadeY1: 0.30,
+      rightHandWorld: [0.74, 0.78, 0.07],
+    },
+    carryY: 1.34,
+    alertY: 2.54,
+  },
 };
 
-const ALL_VENDOR_IDS: readonly VendorGlbId[] = ['fish', 'fruit', 'veggie', 'bakery', 'auntie'];
+const ALL_VENDOR_IDS: readonly VendorGlbId[] = ['fish', 'fruit', 'veggie', 'bakery', 'auntie', 'boss'];
 
 const hasRaf = typeof requestAnimationFrame === 'function';
 function yieldFrames(frames = 1): Promise<void> {
@@ -452,6 +474,9 @@ export function getRequiredVendorIdsForRun(level: number, mode: 'stage' | 'endle
   if (mode === 'endless' || level >= 2) {
     ids.push('auntie');
   }
+  if (mode === 'endless' || level >= 10) {
+    ids.push('boss');
+  }
   return ids;
 }
 
@@ -499,10 +524,25 @@ export function createGlbVendorRig(
   geo: GeometryTracker,
   stallKind: StallKind,
   patrol: boolean,
+  forcedId?: VendorGlbId,
 ): VendorRig | null {
-  const id = resolveVendorGlbId(stallKind, patrol);
-  const proto = vendorCache.get(id);
-  if (!proto) return null;
+  const desiredId = forcedId ?? resolveVendorGlbId(stallKind, patrol);
+  let actualId: VendorGlbId | null = vendorCache.has(desiredId) ? desiredId : null;
+  if (!actualId) {
+    if (vendorCache.has('fish')) {
+      actualId = 'fish';
+    } else {
+      for (const candidate of ALL_VENDOR_IDS) {
+        if (vendorCache.has(candidate)) {
+          actualId = candidate;
+          break;
+        }
+      }
+    }
+  }
+  if (!actualId) return null;
+  const id = actualId;
+  const proto = vendorCache.get(id)!;
 
   const spec = VENDOR_SPECS[id];
   const root = new THREE.Group();
@@ -651,6 +691,11 @@ export function createGlbVendorRig(
     carryBaseY: carryLocalY,
     carryArmPose,
     armBaseY: spec.rig.shoulderY,
+    boneRest: {
+      pelvisPos: rigged.bones.pelvis.position.clone(),
+      leftLegPos: rigged.bones.leftLeg.position.clone(),
+      rightLegPos: rigged.bones.rightLeg.position.clone(),
+    },
     contactShadow,
     shadowMeshes,
     bones: rigged.bones,

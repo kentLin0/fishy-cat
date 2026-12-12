@@ -103,7 +103,7 @@ export interface GameInput {
   setAxisControlVisible(axis: string, visible: boolean): void;
   setAxisGuideHighlight(axis: string, dir: 'left' | 'right' | null): void;
   getControlLogicalRect(
-    target: 'move' | 'jumpWall' | 'wallLeft' | 'wallUp' | 'wallRight' | 'dropWall',
+    target: 'move' | 'hopTable' | 'jumpWall' | 'wallLeft' | 'wallUp' | 'wallRight' | 'dropWall',
   ): ControlLogicalRect | null;
   setControlsVisible(visible: boolean): void;
   setKeyBindings(bindings: KeyBindingMap): void;
@@ -215,7 +215,7 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
   const applyKeyBindingsToMaps = (bindings: KeyBindingMap): void => {
     activeBindings = { ...bindings };
     const uniq = (arr: string[]) => Array.from(new Set(arr));
-    const used = new Set([bindings.moveLeft, bindings.moveRight, bindings.dropWall]);
+    const used = new Set([bindings.moveLeft, bindings.moveRight, bindings.dropWall, bindings.hopTable]);
     const auxUp = ['KeyW', 'ArrowUp'].filter((c) => !used.has(c));
     pcAxes['move.h'] = {
       negative: uniq([bindings.moveLeft, 'ArrowLeft']),
@@ -224,6 +224,7 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
     pcActions.wallLeft = uniq([bindings.moveLeft, 'ArrowLeft']);
     pcActions.wallRight = uniq([bindings.moveRight, 'ArrowRight']);
     pcActions.dropWall = uniq([bindings.dropWall, 'ArrowDown']);
+    pcActions.hopTable = uniq([bindings.hopTable]);
     pcActions.jumpWall = uniq([bindings.jumpWall, ...auxUp]);
     pcActions.wallUp = uniq([bindings.jumpWall, ...auxUp]);
   };
@@ -839,7 +840,7 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
 
     const navConfirmEdge = bindPadBtn(0, btn(0), ['jumpWall', 'dropWall']);
     const navBackEdge = bindPadBtn(1, btn(1), ['wallRight']);
-    bindPadBtn(2, btn(2), ['wallLeft']);
+    bindPadBtn(2, btn(2), ['hopTable', 'wallLeft']);
     bindPadBtn(3, btn(3), ['wallUp']);
     bindPadBtn(12, btn(12), ['wallUp']);
     bindPadBtn(13, btn(13), ['dropWall']);

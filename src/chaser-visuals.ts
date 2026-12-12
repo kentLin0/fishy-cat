@@ -48,12 +48,11 @@ export class ChaserVisuals {
   }
   hasPendingUpgrade(): boolean {
     for (const view of this.views) {
-      if (!view.rig.isGlbBacked) {
-        if (isVendorGlbReady(resolveVendorGlbId(view.kind, false))) return true;
+      const wantId = resolveVendorGlbId(view.kind, false);
+      if (!view.rig.isGlbBacked || view.rig.glbId !== wantId) {
         return true;
       }
       if (!view.rig.hasGlbBroom) {
-        if (isBroomGlbReady()) return true;
         return true;
       }
     }

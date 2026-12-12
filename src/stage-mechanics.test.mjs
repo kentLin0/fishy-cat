@@ -8,7 +8,7 @@ const built = await build({
     contents: `
       export * from './stage-mechanics.ts';
       export { wallChartPhrase, wallTickSeconds } from './sfx.ts';
-      export { getLevelConfig } from './levels.ts';
+      export { computeLevelClearStars, evaluateLevelClearStars, getLevelConfig } from './levels.ts';
     `,
     resolveDir: fileURLToPath(new URL('.', import.meta.url)),
     loader: 'ts',
@@ -30,8 +30,13 @@ const {
   stepCatnipState,
   resolveBossAttackKind,
   shouldSpawnStage10Boss,
+  createSpringQuakeState,
+  impulseSpringQuake,
+  stepSpringQuake,
   wallChartPhrase,
   wallTickSeconds,
+  computeLevelClearStars,
+  evaluateLevelClearStars,
   getLevelConfig,
 } = mod;
 
@@ -63,10 +68,15 @@ test('关卡 1–10 机制解锁矩阵精确对齐策划节奏', () => {
   assert.equal(lv6.clotheslineObstacle, false);
   assert.equal(lv6.vendorNet, false);
 
+  const lv7 = resolveStageMechanics('stage', 7, 10);
+  assert.equal(lv7.clothesline, true);
+  assert.equal(lv7.clotheslineObstacle, false);
+  assert.equal(lv7.vendorNet, true);
+
   const lv8 = resolveStageMechanics('stage', 8, 10);
   assert.equal(lv8.clothesline, true);
   assert.equal(lv8.clotheslineObstacle, true);
-  assert.equal(lv8.vendorNet, false);
+  assert.equal(lv8.vendorNet, true);
 
   const lv9 = resolveStageMechanics('stage', 9, 10);
   assert.equal(lv9.clotheslineObstacle, true);
@@ -142,14 +152,34 @@ test('猫薄荷状态机：地面进入 1.0s 迷糊，墙头到期安全清零�
   assert.equal(endOnWall.endedFrenzy, true);
   assert.equal(endOnWall.enteredGroggy, false);
   assert.equal(wallState.groggyTimer, 0);
+
+  // 猫薄荷防无限连吃不变量：大间距 + 足够拾取冷却
+  assert.ok(STAGE_MECHANIC_TUNING.CATNIP_SPAWN_SPACING >= 150, '猫薄荷刷新间距应 >= 150m 避免同屏密布');
+  const maxSingleFrenzyRunM =
+    getLevelConfig(10).baseSpeed * STAGE_MECHANIC_TUNING.CATNIP_SPEED_MULT * STAGE_MECHANIC_TUNING.CATNIP_DURATION_SEC;
+  assert.ok(
+    STAGE_MECHANIC_TUNING.CATNIP_SPAWN_SPACING > maxSingleFrenzyRunM * 2,
+    '猫薄荷间距必须明显超过最高关单次 4 秒狂奔距离的 2 倍，杜绝连续无敌',
+  );
+  assert.ok(
+    STAGE_MECHANIC_TUNING.CATNIP_PICKUP_COOLDOWN_SEC >=
+      STAGE_MECHANIC_TUNING.CATNIP_DURATION_SEC + STAGE_MECHANIC_TUNING.CATNIP_GROGGY_DURATION_SEC + 6,
+    '猫薄荷冷却时长须覆盖狂奔+迷糊并预留至少 6 秒常规紧张跑酷',
+  );
 });
 
 test('鱼市总管三招切换与第 10 关终极 Boss 配置阈值判定', () => {
-  assert.equal(STAGE_MECHANIC_TUNING.BOSS_MAX_HP, 20);
+  assert.equal(STAGE_MECHANIC_TUNING.CATNIP_SPEED_MULT, 1.95);
+  assert.equal(STAGE_MECHANIC_TUNING.CATNIP_SMASH_RADIUS, 2.0);
+  assert.equal(STAGE_MECHANIC_TUNING.NET_RADIUS_NORMAL, 2.7);
+  assert.equal(STAGE_MECHANIC_TUNING.NET_RADIUS_BOSS, 3.62);
+  assert.equal(STAGE_MECHANIC_TUNING.NET_RADIUS_BOSS_Z, 3.35);
+  assert.equal(STAGE_MECHANIC_TUNING.BOSS_SCALE, 1.6);
+  assert.equal(STAGE_MECHANIC_TUNING.BOSS_MAX_HP, 10);
   assert.ok(STAGE_MECHANIC_TUNING.BOSS_BASE_SPEED_BONUS > 0, '总管基础速度必须高于普通商贩');
-  assert.equal(resolveBossAttackKind(0, false), 'charge');
-  assert.equal(resolveBossAttackKind(1, false), 'net');
-  assert.equal(resolveBossAttackKind(2, false), 'charge');
+  assert.equal(resolveBossAttackKind(0, false), 'net');
+  assert.equal(resolveBossAttackKind(1, false), 'charge');
+  assert.equal(resolveBossAttackKind(2, false), 'wall_slam');
   assert.equal(resolveBossAttackKind(0, true), 'wall_slam');
   assert.equal(resolveBossAttackKind(1, true), 'net');
 
@@ -160,11 +190,109 @@ test('鱼市总管三招切换与第 10 关终极 Boss 配置阈值判定', () =
 
   const lv10 = getLevelConfig(10);
   assert.equal(lv10.isBossLevel, true);
-  assert.equal(lv10.bossMaxHp, 20);
+  assert.equal(lv10.bossMaxHp, 10);
   assert.equal(lv10.timeLimitSec, 0);
   assert.equal(lv10.targetFish, 0);
   assert.equal(lv10.patrolCount, 0);
   assert.equal(lv10.doublePatrolLane, false);
+});
+
+test('stepSpringQuake 产生多波正负衰减余波并最终静止回零', () => {
+  const q = createSpringQuakeState();
+  impulseSpringQuake(q, -14.0, -0.45);
+  let minY = 0;
+  let maxY = 0;
+  let signChanges = 0;
+  let prevSign = 0;
+  for (let i = 0; i < 180; i++) {
+    stepSpringQuake(q, 1 / 60);
+    if (q.y < minY) minY = q.y;
+    if (q.y > maxY) maxY = q.y;
+    const s = q.y > 0.005 ? 1 : q.y < -0.005 ? -1 : 0;
+    if (s !== 0 && prevSign !== 0 && s !== prevSign) signChanges++;
+    if (s !== 0) prevSign = s;
+  }
+  assert.ok(minY < -0.1, `应产生明显向下顿挫波谷，实际 minY=${minY}`);
+  assert.ok(maxY > 0.05, `应产生明显向上反弹余波，实际 maxY=${maxY}`);
+  assert.ok(signChanges >= 3, `应包含多波交变余波，实际转向 ${signChanges} 次`);
+
+  for (let i = 0; i < 180; i++) {
+    stepSpringQuake(q, 1 / 60);
+  }
+  assert.equal(q.y, 0);
+  assert.equal(q.vy, 0);
+  assert.equal(q.pitch, 0);
+});
+
+test('关卡过关星级按思路 A 分关规则评定（第1关通关即3★，第2~10关按丢鱼与时间双达标）', () => {
+  // 第 1 关教学关：无论丢鱼与剩余时间多少，过关固定满 3★
+  const lv1Eval = evaluateLevelClearStars({
+    config: getLevelConfig(1),
+    fishLostCount: 5,
+    timeRemainingSec: 1,
+    clearTimeMs: 59_000,
+  });
+  assert.equal(lv1Eval.stars, 3);
+  assert.equal(lv1Eval.tutorialAutoThreeStars, true);
+  assert.deepEqual(lv1Eval.criteria, [true, true, true]);
+
+  // 逐关阈值表核验：第 2~9 关 [丢鱼上限, 剩余时间阈值]
+  const expectedRules = [
+    [2, 0, 44],
+    [3, 0, 38],
+    [4, 0, 36],
+    [5, 1, 35],
+    [6, 1, 33],
+    [7, 1, 31],
+    [8, 1, 29],
+    [9, 1, 27],
+  ];
+  for (const [lv, maxDrop, minRem] of expectedRules) {
+    const cfg = getLevelConfig(lv);
+    assert.equal(cfg.starRules.maxFishLost, maxDrop, `Lv.${lv} maxFishLost`);
+    assert.equal(cfg.starRules.minRemainingSec, minRem, `Lv.${lv} minRemainingSec`);
+
+    // 3★: 丢鱼达标 && 时间达标
+    const r3 = evaluateLevelClearStars({ config: cfg, fishLostCount: maxDrop, timeRemainingSec: minRem, clearTimeMs: 20_000 });
+    assert.equal(r3.stars, 3);
+    assert.deepEqual(r3.criteria, [true, true, true]);
+
+    // 2★(缺时间): 丢鱼达标 && 时间未达标
+    const r2TimeMiss = evaluateLevelClearStars({ config: cfg, fishLostCount: maxDrop, timeRemainingSec: minRem - 0.1, clearTimeMs: 40_000 });
+    assert.equal(r2TimeMiss.stars, 2);
+    assert.deepEqual(r2TimeMiss.criteria, [true, true, false]);
+
+    // 2★(丢鱼超限): 丢鱼超限 && 时间达标 -> criteria[1]=false, criteria[2]=true
+    const r2DropMiss = evaluateLevelClearStars({ config: cfg, fishLostCount: maxDrop + 1, timeRemainingSec: minRem, clearTimeMs: 20_000 });
+    assert.equal(r2DropMiss.stars, 2);
+    assert.deepEqual(r2DropMiss.criteria, [true, false, true]);
+
+    // 1★: 两项均未达标
+    const r1 = evaluateLevelClearStars({ config: cfg, fishLostCount: maxDrop + 1, timeRemainingSec: minRem - 1, clearTimeMs: 45_000 });
+    assert.equal(r1.stars, 1);
+    assert.deepEqual(r1.criteria, [true, false, false]);
+  }
+
+  // 第 10 关 Boss：丢鱼 <= 1 且用时 <= 60s
+  const lv10 = getLevelConfig(10);
+  assert.equal(lv10.starRules.maxFishLost, 1);
+  assert.equal(lv10.starRules.maxClearTimeSec, 60);
+  assert.deepEqual(
+    evaluateLevelClearStars({ config: lv10, fishLostCount: 1, timeRemainingSec: 0, clearTimeMs: 60_000 }).criteria,
+    [true, true, true],
+  );
+  assert.equal(
+    computeLevelClearStars({ level: 10, fishLostCount: 2, timeRemainingSec: 0, clearTimeMs: 55_000 }),
+    2,
+  );
+  assert.equal(
+    computeLevelClearStars({ level: 10, fishLostCount: 0, timeRemainingSec: 0, clearTimeMs: 65_000 }),
+    2,
+  );
+  assert.equal(
+    computeLevelClearStars({ level: 10, fishLostCount: 2, timeRemainingSec: 0, clearTimeMs: 70_000 }),
+    1,
+  );
 });
 
 test('wallChartPhrase 跨街晾衣绳与床单障碍生成不变量', () => {

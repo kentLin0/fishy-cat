@@ -267,11 +267,11 @@ export class FloatingScore {
     this.text = text;
     ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
 
-    const fontFamily = "system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif";
+    const fontFamily = "'ZCOOL KuaiLe', system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif";
     const fishIconW = 82;
     const gap = 20;
     const maxTotalW = this.canvas.width - 56;
-    let fontSize = text.length <= 4 ? 72 : 58;
+    let fontSize = text.length <= 6 ? 64 : 56;
     ctx.font = `900 ${fontSize}px ${fontFamily}`;
     let textW = ctx.measureText(text).width;
     const maxTextW = Math.max(120, maxTotalW - fishIconW - gap);
@@ -328,11 +328,13 @@ export class FloatingScore {
     ctx.fill();
     ctx.restore();
 
-    // 右侧绘制粗描边飘字（按字号等比例设置描边，确保长文案与数字均不越界）
-    ctx.font = `900 ${fontSize}px ${fontFamily}`;
+    // 右侧绘制粗描边飘字（避免合成 900 伪粗体错位重影，使用 700 字重配合圆角描边）
+    ctx.font = `700 ${fontSize}px ${fontFamily}`;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.miterLimit = 2;
     ctx.lineWidth = Math.max(7, Math.round(fontSize * 0.2));
     ctx.strokeStyle = '#5b3b24';
     ctx.strokeText(text, textX, 74);

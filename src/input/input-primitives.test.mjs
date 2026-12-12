@@ -156,17 +156,27 @@ test('assignKeyBindingWithSwap 支持键位冲突自动互换 (Swap) 并拒收�
   const base = { ...DEFAULT_KEY_BINDINGS };
   assert.equal(base.moveLeft, 'KeyA');
   assert.equal(base.moveRight, 'KeyD');
+  assert.equal(base.hopTable, 'Space');
+  assert.equal(base.jumpWall, 'KeyW');
+  assert.equal(base.dropWall, 'KeyS');
 
   // 将左移重映射为已被右移占用的 KeyD：自动互换为 moveLeft=KeyD, moveRight=KeyA
   const swapped = assignKeyBindingWithSwap(base, 'moveLeft', 'KeyD');
   assert.ok(swapped);
   assert.equal(swapped.moveLeft, 'KeyD');
   assert.equal(swapped.moveRight, 'KeyA');
-  assert.equal(swapped.jumpWall, 'Space');
+  assert.equal(swapped.hopTable, 'Space');
+  assert.equal(swapped.jumpWall, 'KeyW');
   assert.equal(swapped.dropWall, 'KeyS');
 
+  // 将跳上墙重映射为已被上桌占用的 Space：两者安全互换
+  const swapHopAndWall = assignKeyBindingWithSwap(swapped, 'jumpWall', 'Space');
+  assert.ok(swapHopAndWall);
+  assert.equal(swapHopAndWall.jumpWall, 'Space');
+  assert.equal(swapHopAndWall.hopTable, 'KeyW');
+
   // 支持修饰键/数字键等合法键位
-  const shifted = assignKeyBindingWithSwap(swapped, 'jumpWall', 'ShiftLeft');
+  const shifted = assignKeyBindingWithSwap(swapHopAndWall, 'jumpWall', 'ShiftLeft');
   assert.ok(shifted);
   assert.equal(shifted.jumpWall, 'ShiftLeft');
   assert.equal(formatKeyCodeLabel(shifted.jumpWall), 'Shift');

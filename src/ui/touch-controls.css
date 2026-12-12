@@ -177,6 +177,29 @@
   transition: transform 0.06s ease-out, box-shadow 0.1s ease-out;
 }
 
+.touch-btn[data-action='hopTable'] {
+  background:
+    var(--touch-btn-image, none) center / 100% 100% no-repeat,
+    radial-gradient(
+      circle,
+      rgba(182, 102, 24, 0.56) 0 68%,
+      rgba(255, 224, 146, 0.58) 70% 84%,
+      rgba(128, 66, 12, 0.36) 86%
+    );
+  color: #fff8ea;
+}
+
+.touch-btn[data-action='jumpWall'] {
+  background:
+    var(--touch-btn-image, none) center / 100% 100% no-repeat,
+    radial-gradient(
+      circle,
+      rgba(34, 102, 92, 0.54) 0 68%,
+      rgba(186, 242, 228, 0.48) 70% 84%,
+      rgba(22, 68, 62, 0.34) 86%
+    );
+}
+
 /* 上墙左右交替节奏的当前建议方向高光（不覆盖按压/锁存态） */
 .touch-btn.is-highlighted {
   box-shadow:

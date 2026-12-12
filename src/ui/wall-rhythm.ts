@@ -9,6 +9,25 @@ const ARROW: Record<WallKey, string> = { left: '←', right: '→', up: '↑', d
 const LINE = 12; // 百分比；所有箭头的中心在到拍瞬间和竖线重合。
 const VISIBLE_TICKS = 8;
 
+function arrowSvgHtml(dir: WallKey, cls = 'wr-arrow-svg'): string {
+  const rot = dir === 'right' ? 0 : dir === 'down' ? 90 : dir === 'left' ? 180 : -90;
+  return `<svg class="${cls}" viewBox="0 0 36 36" aria-hidden="true" style="transform:rotate(${rot}deg)"><path d="M5 18H28M20 9L29 18L20 27" fill="none" stroke="currentColor" stroke-width="5.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
+
+function escapeHtml(raw: string): string {
+  return raw.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function renderCueRichHtml(text: string): string {
+  if (!text) return '';
+  let html = escapeHtml(text);
+  html = html.replace(/←/g, arrowSvgHtml('left', 'wr-cue-arrow-svg'));
+  html = html.replace(/→/g, arrowSvgHtml('right', 'wr-cue-arrow-svg'));
+  html = html.replace(/↑/g, arrowSvgHtml('up', 'wr-cue-arrow-svg'));
+  html = html.replace(/↓/g, arrowSvgHtml('down', 'wr-cue-arrow-svg'));
+  return html;
+}
+
 function waitPromptForKey(key: WallKey, device: ActiveInputDevice, special?: WallNote['special']): string {
   if (special === 'cross') {
     const dir = key === 'right' ? '→' : '←';
@@ -177,7 +196,7 @@ export class WallRhythmHud {
       cap.addEventListener('click', event => {
         if (!event.detail) this.onKey(note.key, event.timeStamp);
       });
-      cap.textContent = ARROW[note.key];
+      cap.innerHTML = arrowSvgHtml(note.key, 'wr-btn-arrow-svg');
       if (isHold) {
         const badge = document.createElement('span');
         badge.className = 'wr-hold-badge';
@@ -200,6 +219,8 @@ export class WallRhythmHud {
     this.nudgeText = text;
     this.nudgeUntil = realTimeSec + 0.68;
   }
+
+  private lastCueText = '';
 
   draw(
     notes: readonly WallNote[],
@@ -257,8 +278,9 @@ export class WallRhythmHud {
       text = '';
       state = '';
     }
-    if (this.cue.textContent !== text || this.cue.dataset.state !== state) {
-      this.cue.textContent = text;
+    if (this.lastCueText !== text || this.cue.dataset.state !== state) {
+      this.lastCueText = text;
+      this.cue.innerHTML = renderCueRichHtml(text);
       this.cue.dataset.state = state;
       this.cue.classList.remove('wr-cue-pop');
       void this.cue.offsetWidth;

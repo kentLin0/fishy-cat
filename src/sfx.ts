@@ -41,6 +41,14 @@ export function wallPhrase(visit: number, tickSeconds: number): WallNote[] {
 const WALL_CHART_FIRST_TICK = 3;
 const WALL_CHART_TICKS = [3, 7, 11, 15, 19] as const;
 const WALL_RANDOM_KEYS: readonly WallKey[] = ['left', 'right', 'up'];
+/** 预计算上墙计划缓冲队列容量（进关卡前填满 10 组，消费 1 组立即于队尾补 1 组） */
+export const WALL_PLAN_QUEUE_SIZE = 10;
+/** 墙头 ↑ 横栏摆在对应拍点后 0.42s（严密大于最大判定窗 0.315s，杜绝窗口未结束猫已撞栏或压哨来不及跃起） */
+export const WALL_OBSTACLE_APPROACH_SEC = 0.42;
+/** 跃过横栏顶点后统一 0.28s 利落落地（即使 165 BPM 连续两次 ↑ 也有足够落地缓冲） */
+export const WALL_JUMP_FALL_SEC = 0.28;
+/** 墙头 ↑ 跳跃最高相对墙顶高度（米） */
+export const WALL_JUMP_APEX_HEIGHT = 2.65;
 /** 两条口令均在上墙一秒内完成。 */
 export const WALL_CUE_GO_AT = 0.4;
 export const WALL_CUE_END = 0.95;
@@ -107,6 +115,12 @@ export function wallChartPhrase(
     if (clothesline.withObstacle) {
       chosen[3] = 'up';
     }
+    // 无论上墙前从左还是从右起跳，都保证第 0/1/3 拍不全部等同于同一个水平方向（避免翻转第 2 拍后变成四连全同）
+    const otherSlots = [chosen[0], chosen[1], chosen[3]];
+    if (otherSlots.every((k) => k === 'left') || otherSlots.every((k) => k === 'right')) {
+      const alts = WALL_RANDOM_KEYS.filter((k) => k !== chosen[0]);
+      chosen[0] = alts[Math.floor(nextRand() * alts.length)];
+    }
     if (chosen.every((k) => k === chosen[0])) {
       const alts = WALL_RANDOM_KEYS.filter((k) => k !== chosen[2]);
       chosen[0] = alts[Math.floor(nextRand() * alts.length)];
@@ -137,6 +151,213 @@ export function wallChartPhrase(
       ...(holdDuration !== undefined ? { holdDuration } : {}),
     };
   });
+}
+
+/**
+ * 顶点锁死横栏中心的非对称墙头跳跃抛物线：
+ * - 无论玩家在判定窗内偏早按、准点按还是压哨晚按，rise 阶段严格持续至 `jumpApexAt (= obs.contactTime)` 并恰好在栏目正上方抵达最高点 `2.65m`；
+ * - 越过栏杆中心后固定用 `fallDuration (0.28s)` 干脆落地，兼顾视觉真实与高速连续 ↑ 衔接。
+ */
+export function evalWallJumpArc(
+  time: number,
+  jumpStartAt: number,
+  jumpApexAt: number,
+  fallDuration = WALL_JUMP_FALL_SEC,
+  startHeight = 0,
+): number {
+  if (jumpApexAt <= jumpStartAt || time <= jumpStartAt) return 0;
+  const endAt = jumpApexAt + Math.max(0.12, fallDuration);
+  if (time >= endAt) return 0;
+  if (time <= jumpApexAt) {
+    const riseSpan = Math.max(0.08, jumpApexAt - jumpStartAt);
+    const u = Math.max(0, Math.min(1, (time - jumpStartAt) / riseSpan));
+    const h0 = Math.max(0, Math.min(WALL_JUMP_APEX_HEIGHT * 0.85, startHeight));
+    return h0 + (WALL_JUMP_APEX_HEIGHT - h0) * Math.sin(Math.PI * 0.5 * u);
+  }
+  const fallSpan = Math.max(0.12, fallDuration);
+  const v = Math.max(0, Math.min(1, (time - jumpApexAt) / fallSpan));
+  return WALL_JUMP_APEX_HEIGHT * Math.cos(Math.PI * 0.5 * v);
+}
+
+export interface PrecomputedWallObstaclePlan {
+  noteIndex: number;
+  noteTick: number;
+  noteTime: number;
+  contactTime: number;
+  relativeSide: 'same' | 'opposite';
+  relOffsetZ: number;
+}
+
+export interface PrecomputedWallPlan {
+  visit: number;
+  tickSeconds: number;
+  plannedWallSpeed: number;
+  hasClothesline: boolean;
+  clotheslineWithObstacle: boolean;
+  clotheslineRelOffsetZ: number;
+  canonicalNotes: WallNote[];
+  obstacles: PrecomputedWallObstaclePlan[];
+  patternKey: string;
+}
+
+export interface ResolvedWallObstacle {
+  noteIndex: number;
+  noteTick: number;
+  noteTime: number;
+  contactTime: number;
+  side: 'left' | 'right';
+  offsetZ: number;
+}
+
+export interface ResolvedWallPlan {
+  visit: number;
+  tickSeconds: number;
+  wallCruiseSpeed: number;
+  hasClothesline: boolean;
+  clotheslineWithObstacle: boolean;
+  clotheslineOffsetZ: number;
+  notes: WallNote[];
+  obstacles: ResolvedWallObstacle[];
+}
+
+export interface WallPlanSpec {
+  tickSeconds: number;
+  plannedWallSpeed: number;
+  ensureUp?: boolean;
+  hasClothesline?: boolean;
+  clotheslineWithObstacle?: boolean;
+  rng?: () => number;
+}
+
+/**
+ * 预计算上墙序列与静态障碍物偏移缓冲队列：
+ * - 进关卡前先预计算满 `capacity`（默认 10）组上墙按键顺序与对应的障碍物相对距离；
+ * - 触发上墙时直接取出队头放出来用（不再上墙瞬间现场乱算位置），同时立刻在队尾补算 1 组保持满队储备。
+ */
+export class WallPlanQueue {
+  private readonly capacity: number;
+  private readonly queue: PrecomputedWallPlan[] = [];
+  private readonly recentPatterns: string[] = [];
+  private nextVisit = 0;
+  private lastSpecKey = '';
+
+  constructor(capacity = WALL_PLAN_QUEUE_SIZE) {
+    this.capacity = Math.max(1, Math.floor(capacity));
+  }
+
+  get size(): number {
+    return this.queue.length;
+  }
+
+  peekAll(): readonly PrecomputedWallPlan[] {
+    return this.queue;
+  }
+
+  private buildSpecKey(spec: WallPlanSpec): string {
+    return [
+      spec.tickSeconds.toFixed(6),
+      spec.ensureUp ? 1 : 0,
+      spec.hasClothesline ? 1 : 0,
+      spec.clotheslineWithObstacle ? 1 : 0,
+    ].join(':');
+  }
+
+  private buildOne(spec: WallPlanSpec): PrecomputedWallPlan {
+    const visit = this.nextVisit++;
+    const hasClothesline = Boolean(spec.hasClothesline);
+    const clotheslineWithObstacle = hasClothesline && Boolean(spec.clotheslineWithObstacle);
+    const ensureUp = Boolean(spec.ensureUp);
+    const notes = wallChartPhrase(visit, spec.tickSeconds, {
+      rng: spec.rng,
+      avoidPatterns: this.recentPatterns,
+      ensureUp,
+      ...(hasClothesline ? { clothesline: { fromSide: 'left', withObstacle: clotheslineWithObstacle } } : {}),
+    });
+    const patternKey = notes.slice(0, -1).map((n) => n.key).join(',');
+    this.recentPatterns.push(patternKey);
+    if (this.recentPatterns.length > 3) this.recentPatterns.shift();
+
+    const obstacles: PrecomputedWallObstaclePlan[] = [];
+    for (let idx = 0; idx < notes.length; idx++) {
+      const note = notes[idx];
+      if (note.key !== 'up' || note.special === 'rope_up') continue;
+      const contactTime = note.time + WALL_OBSTACLE_APPROACH_SEC;
+      obstacles.push({
+        noteIndex: idx,
+        noteTick: note.tick,
+        noteTime: note.time,
+        contactTime,
+        relativeSide: hasClothesline && idx >= 3 ? 'opposite' : 'same',
+        relOffsetZ: contactTime * spec.plannedWallSpeed,
+      });
+    }
+
+    const clotheslineRelOffsetZ =
+      hasClothesline && notes[2] ? notes[2].time * spec.plannedWallSpeed : 0;
+
+    return {
+      visit,
+      tickSeconds: spec.tickSeconds,
+      plannedWallSpeed: spec.plannedWallSpeed,
+      hasClothesline,
+      clotheslineWithObstacle,
+      clotheslineRelOffsetZ,
+      canonicalNotes: notes,
+      obstacles,
+      patternKey,
+    };
+  }
+
+  prefill(spec: WallPlanSpec, resetVisit = true): void {
+    this.queue.length = 0;
+    this.recentPatterns.length = 0;
+    if (resetVisit) this.nextVisit = 0;
+    this.lastSpecKey = this.buildSpecKey(spec);
+    for (let i = 0; i < this.capacity; i++) {
+      this.queue.push(this.buildOne(spec));
+    }
+  }
+
+  syncSpecIfChanged(spec: WallPlanSpec): void {
+    const key = this.buildSpecKey(spec);
+    if (this.queue.length === 0 || key !== this.lastSpecKey) {
+      this.prefill(spec, this.queue.length === 0);
+    }
+  }
+
+  consume(actualSide: 'left' | 'right', actualWallSpeed: number, replenishSpec: WallPlanSpec): ResolvedWallPlan {
+    const key = this.buildSpecKey(replenishSpec);
+    if (this.queue.length === 0 || key !== this.lastSpecKey) {
+      this.prefill(replenishSpec, this.queue.length === 0);
+    }
+    const plan = this.queue.shift()!;
+    this.queue.push(this.buildOne(replenishSpec));
+
+    const notes = plan.canonicalNotes.map((n) => ({ ...n }));
+    if (plan.hasClothesline && notes[2]) {
+      notes[2].key = actualSide === 'left' ? 'right' : 'left';
+    }
+    const crossSide: 'left' | 'right' = actualSide === 'left' ? 'right' : 'left';
+    const scale = plan.plannedWallSpeed > 1e-6 ? actualWallSpeed / plan.plannedWallSpeed : 1;
+
+    return {
+      visit: plan.visit,
+      tickSeconds: plan.tickSeconds,
+      wallCruiseSpeed: actualWallSpeed,
+      hasClothesline: plan.hasClothesline,
+      clotheslineWithObstacle: plan.clotheslineWithObstacle,
+      clotheslineOffsetZ: plan.clotheslineRelOffsetZ * scale,
+      notes,
+      obstacles: plan.obstacles.map((o) => ({
+        noteIndex: o.noteIndex,
+        noteTick: o.noteTick,
+        noteTime: o.noteTime,
+        contactTime: o.contactTime,
+        side: o.relativeSide === 'same' ? actualSide : crossSide,
+        offsetZ: o.relOffsetZ * scale,
+      })),
+    };
+  }
 }
 
 /** 四拍底鼓、反拍木击、切分低音和三音切片主旋律，均为现合成，不另取音源。 */

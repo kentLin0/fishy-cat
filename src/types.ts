@@ -24,7 +24,7 @@ export type BossPhaseState = 'inactive' | 'pursuit' | 'windup' | 'strike' | 'sta
 
 export type GuideStep = 'none' | 'steer_to_fish' | 'chain_choice' | 'wall_beat';
 
-export type GuideHighlightTarget = 'move' | 'jumpWall' | 'wallLeft' | 'wallRight' | 'wallUp' | 'dropWall';
+export type GuideHighlightTarget = 'move' | 'hopTable' | 'jumpWall' | 'wallLeft' | 'wallRight' | 'wallUp' | 'dropWall';
 
 export interface GuidePromptState {
   /** 第一关实操引导当前是否激活 */
@@ -182,6 +182,20 @@ export interface HudSnapshot {
   runBonusFish?: number;
   /** 本局过关星级（1..3，未过关时为 0） */
   clearStars?: number;
+  /** 本局累计丢鱼次数（掉鱼或金鱼各计 1 次，面包挡刀不算） */
+  fishLostCount?: number;
+  /** 本关 ★2 允许丢鱼上限 */
+  starMaxFishLost?: number;
+  /** 本关 ★3 限时剩余时间下限（秒） */
+  starMinRemainingSec?: number;
+  /** 本关 ★3 Boss 用时上限（秒） */
+  starMaxClearTimeSec?: number;
+  /** 是否第 1 关教学关通关即 3★ */
+  starTutorialAutoThree?: boolean;
+  /** 结算三条判定明细：[通关, 丢鱼达标, 时间达标] */
+  clearStarCriteria?: [boolean, boolean, boolean];
+  /** 锁定结算瞬间剩余秒数（供结算对比差距） */
+  clearTimeRemainingSec?: number;
   /** 第 10 关/无限事件鱼市总管状态 */
   isBossLevel?: boolean;
   bossActive?: boolean;
@@ -190,6 +204,8 @@ export interface HudSnapshot {
   bossHp?: number;
   bossMaxHp?: number;
   bossHits?: number;
+  /** 第 10 关开场生气跺脚特写是否正在播放 */
+  bossIntroActive?: boolean;
   /** 无限模式当前事件解锁阶段（0..4） */
   endlessEventStage?: 0 | 1 | 2 | 3 | 4;
 }
@@ -259,6 +275,12 @@ export interface GameProbeSnapshot {
     };
     carryingGoldenFish: boolean;
     tableLeaping: boolean;
+    /** 第 10 关开场鱼市总管怒吼跺脚特写是否正在播放 */
+    bossIntroActive?: boolean;
+    /** 物理弹簧地面震动当前垂直位移（m） */
+    quakeY?: number;
+    /** 本趟已在地面上桌的总次数 */
+    tableHopCount?: number;
     spilledStalls: number;
     wrongStallsHit: number;
     hate: number;
@@ -287,6 +309,15 @@ export interface GameProbeSnapshot {
     ropeCrossing?: boolean;
     ropeCrossCount?: number;
     hasClotheslineThisWall?: boolean;
+    wallQueueSize?: number;
+    wallCruiseSpeed?: number;
+    wallObstacles?: Array<{
+      tick: number;
+      z: number;
+      locked: boolean;
+      cleared: boolean;
+      hit: boolean;
+    }>;
     activeNetWarnings?: number;
     activeLandedNets?: number;
     netCounters?: number;

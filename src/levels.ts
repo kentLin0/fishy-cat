@@ -4,6 +4,30 @@ import type { UiGlyphKind } from './ui/hud-art';
 export const TOTAL_LEVELS = 10;
 export const STAGE_TIME_LIMIT_SEC = 60;
 
+export interface LevelStarRules {
+  /** 是否教学关通关直接满 3★（仅第 1 关） */
+  tutorialAutoThreeStars?: boolean;
+  /** ★2 允许丢鱼上限（面包挡刀与单纯被晕不计；掉鱼/金鱼每次计 1） */
+  maxFishLost: number;
+  /** ★3 限时关剩余时间下限（秒）；不限时/Boss 关为 0 */
+  minRemainingSec: number;
+  /** ★3 不限时/Boss 关用时上限（秒）；限时关为 0 */
+  maxClearTimeSec: number;
+}
+
+export interface LevelStarEvalResult {
+  stars: 1 | 2 | 3;
+  criteria: [boolean, boolean, boolean]; // [★1通关, ★2丢鱼达标, ★3时间达标]
+  allThree: boolean;
+  fishLostCount: number;
+  maxFishLost: number;
+  timeRemainingSec: number;
+  minRemainingSec: number;
+  clearTimeMs: number;
+  maxClearTimeSec: number;
+  tutorialAutoThreeStars: boolean;
+}
+
 export interface LevelConfig {
   /** 关卡编号（1..10） */
   level: number;
@@ -47,6 +71,8 @@ export interface LevelConfig {
   bossMaxHp?: number;
   /** 14 个循环摊位的品类编排（索引 0 固定在左侧最近位置） */
   stallPattern: readonly StallKind[];
+  /** 三星评定阈值配置 */
+  starRules: LevelStarRules;
 }
 
 /** 第 1 关：连续两摊在左右两侧，随后引入面包与干扰摊 */
@@ -79,10 +105,10 @@ const MASTER_STALL_PATTERN: readonly StallKind[] = [
   'veggie', 'bakery', 'fish', 'fruit', 'fish', 'veggie', 'fish',
 ];
 
-/** 第 10 关终极 Boss 战：高频水果与蔬菜反击弹药，辅以鱼摊与面包补充护身道具 */
+/** 第 10 关终极 Boss 战：偷鱼送回扣血为主，配合水果蔬菜击退总管与面包护身 */
 const BOSS_STALL_PATTERN: readonly StallKind[] = [
-  'fruit', 'veggie', 'fish', 'fruit', 'bakery', 'veggie', 'fruit',
-  'fish', 'veggie', 'fruit', 'veggie', 'bakery', 'fruit', 'veggie',
+  'fish', 'fruit', 'fish', 'veggie', 'bakery', 'fish', 'fruit',
+  'fish', 'veggie', 'fish', 'bakery', 'fruit', 'fish', 'veggie',
 ];
 
 export const ALL_LEVELS: readonly LevelConfig[] = [
@@ -106,6 +132,7 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     hasGoldenFish: false,
     hasEndingVideo: false,
     stallPattern: TUTORIAL_STALL_PATTERN,
+    starRules: { tutorialAutoThreeStars: true, maxFishLost: 0, minRemainingSec: 0, maxClearTimeSec: 0 },
   },
   {
     level: 2,
@@ -127,6 +154,7 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     hasGoldenFish: false,
     hasEndingVideo: false,
     stallPattern: EASY_STALL_PATTERN,
+    starRules: { maxFishLost: 0, minRemainingSec: 44, maxClearTimeSec: 0 },
   },
   {
     level: 3,
@@ -148,6 +176,7 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     hasGoldenFish: false,
     hasEndingVideo: false,
     stallPattern: STANDARD_STALL_PATTERN,
+    starRules: { maxFishLost: 0, minRemainingSec: 38, maxClearTimeSec: 0 },
   },
   {
     level: 4,
@@ -169,6 +198,7 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     hasGoldenFish: false,
     hasEndingVideo: false,
     stallPattern: STANDARD_STALL_PATTERN,
+    starRules: { maxFishLost: 0, minRemainingSec: 36, maxClearTimeSec: 0 },
   },
   {
     level: 5,
@@ -190,6 +220,7 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     hasGoldenFish: true,
     hasEndingVideo: false,
     stallPattern: CHALLENGING_STALL_PATTERN,
+    starRules: { maxFishLost: 1, minRemainingSec: 35, maxClearTimeSec: 0 },
   },
   {
     level: 6,
@@ -211,12 +242,13 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     hasGoldenFish: true,
     hasEndingVideo: false,
     stallPattern: CHALLENGING_STALL_PATTERN,
+    starRules: { maxFishLost: 1, minRemainingSec: 33, maxClearTimeSec: 0 },
   },
   {
     level: 7,
     name: '集市急行',
-    subtitle: '巧用晾衣绳跨街避开高额仇恨，落地瞄准双倍大金鱼一口满载！',
-    featureTag: '眼力辨摊 · 极速抢鱼',
+    subtitle: '第 7 关起鱼贩会高抛撒红圈大网！看清空中抛网弧线并绕开，或踩果蔬反制打断！',
+    featureTag: '鱼贩高抛撒网 · 晾衣绳跨街',
     icon: 'eyes',
     targetFish: 5,
     timeLimitSec: STAGE_TIME_LIMIT_SEC,
@@ -232,6 +264,7 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     hasGoldenFish: true,
     hasEndingVideo: false,
     stallPattern: CHALLENGING_STALL_PATTERN,
+    starRules: { maxFishLost: 1, minRemainingSec: 31, maxClearTimeSec: 0 },
   },
   {
     level: 8,
@@ -253,12 +286,13 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     hasGoldenFish: true,
     hasEndingVideo: false,
     stallPattern: MASTER_STALL_PATTERN,
+    starRules: { maxFishLost: 1, minRemainingSec: 29, maxClearTimeSec: 0 },
   },
   {
     level: 9,
     name: '满街追兵',
-    subtitle: '鱼贩会提前铺红圈撒网封路，趁他蓄力时踩水果或蔬菜摊反制打断拿赏金！',
-    featureTag: '鱼贩红圈撒网 · 果蔬反制',
+    subtitle: '高密高压连环抛网围堵！趁鱼贩蓄力撒网时踩水果或蔬菜摊反制打断拿赏金！',
+    featureTag: '高压连环抛网 · 果蔬反制',
     icon: 'fire',
     targetFish: 6,
     timeLimitSec: STAGE_TIME_LIMIT_SEC,
@@ -274,19 +308,20 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     hasGoldenFish: true,
     hasEndingVideo: false,
     stallPattern: MASTER_STALL_PATTERN,
+    starRules: { maxFishLost: 1, minRemainingSec: 27, maxClearTimeSec: 0 },
   },
   {
     level: 10,
     name: '终战鱼市总管',
-    subtitle: '没有时间限制，鱼市总管全力穷追不舍！狂踩水果和蔬菜轰击他 20 次打空血条，看喜剧彩蛋收尾！',
-    featureTag: '终章决战 · 20发果蔬击倒总管',
+    subtitle: '没有时间限制，但总管会越追越快！偷鱼上墙送回扣总管 10 格血，踩果蔬可砸退他，击倒后看结局彩蛋！',
+    featureTag: '终章决战 · 偷鱼扣10血',
     icon: 'video',
     targetFish: 0,
     timeLimitSec: 0,
     hasStartCountdown: true,
     isTutorial: false,
     isBossLevel: true,
-    bossMaxHp: 20,
+    bossMaxHp: 10,
     baseSpeed: 14.5,
     vendorBaseSpeed: 16.7,
     stallSpacing: 13.8,
@@ -297,6 +332,7 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     hasGoldenFish: true,
     hasEndingVideo: true,
     stallPattern: BOSS_STALL_PATTERN,
+    starRules: { maxFishLost: 1, minRemainingSec: 0, maxClearTimeSec: 60 },
   },
 ];
 
@@ -336,4 +372,93 @@ export const ENDLESS_LEVEL_CONFIG: LevelConfig = {
   hasGoldenFish: true,
   hasEndingVideo: false,
   stallPattern: ENDLESS_STALL_PATTERN,
+  starRules: { maxFishLost: 0, minRemainingSec: 0, maxClearTimeSec: 0 },
 };
+
+/**
+ * 思路 A 三星明细判定：
+ * - 第 1 关教学关：过关直接 3★；
+ * - 第 2~9 关：★1 通关、★2 本局丢鱼次数 ≤ maxFishLost、★3 剩余时间 ≥ minRemainingSec；
+ * - 第 10 关 Boss：★1 击倒总管、★2 本局丢鱼次数 ≤ maxFishLost、★3 用时 ≤ maxClearTimeSec。
+ */
+export function evaluateLevelClearStars(opts: {
+  config: LevelConfig;
+  fishLostCount: number;
+  timeRemainingSec: number;
+  clearTimeMs: number;
+}): LevelStarEvalResult {
+  const rules = opts.config.starRules;
+  const fishLostCount = Math.max(0, Math.floor(Number.isFinite(opts.fishLostCount) ? opts.fishLostCount : 0));
+  const timeRemainingSec = Math.max(0, Number.isFinite(opts.timeRemainingSec) ? opts.timeRemainingSec : 0);
+  const clearTimeMs = Math.max(0, Number.isFinite(opts.clearTimeMs) ? opts.clearTimeMs : 0);
+
+  if (rules.tutorialAutoThreeStars) {
+    return {
+      stars: 3,
+      criteria: [true, true, true],
+      allThree: true,
+      fishLostCount,
+      maxFishLost: rules.maxFishLost,
+      timeRemainingSec,
+      minRemainingSec: rules.minRemainingSec,
+      clearTimeMs,
+      maxClearTimeSec: rules.maxClearTimeSec,
+      tutorialAutoThreeStars: true,
+    };
+  }
+
+  const star1 = true;
+  const star2 = fishLostCount <= rules.maxFishLost;
+  const star3 =
+    opts.config.isBossLevel || opts.config.timeLimitSec <= 0
+      ? clearTimeMs <= rules.maxClearTimeSec * 1000
+      : timeRemainingSec >= rules.minRemainingSec;
+  const stars = (1 + (star2 ? 1 : 0) + (star3 ? 1 : 0)) as 1 | 2 | 3;
+
+  return {
+    stars,
+    criteria: [star1, star2, star3],
+    allThree: star1 && star2 && star3,
+    fishLostCount,
+    maxFishLost: rules.maxFishLost,
+    timeRemainingSec,
+    minRemainingSec: rules.minRemainingSec,
+    clearTimeMs,
+    maxClearTimeSec: rules.maxClearTimeSec,
+    tutorialAutoThreeStars: false,
+  };
+}
+
+/**
+ * 计算过关星级（1~3 星），复用 evaluateLevelClearStars。
+ */
+export function computeLevelClearStars(opts: {
+  level?: number;
+  config?: LevelConfig;
+  isBossLevel?: boolean;
+  timeLimitSec?: number;
+  timeRemainingSec: number;
+  clearTimeMs: number;
+  fishLostCount?: number;
+}): 1 | 2 | 3 {
+  const cfg: LevelConfig =
+    opts.config ??
+    (opts.level !== undefined
+      ? getLevelConfig(opts.level)
+      : {
+          ...getLevelConfig(opts.isBossLevel ? 10 : 2),
+          isBossLevel: Boolean(opts.isBossLevel),
+          timeLimitSec: opts.timeLimitSec ?? (opts.isBossLevel ? 0 : STAGE_TIME_LIMIT_SEC),
+          starRules: {
+            maxFishLost: opts.isBossLevel ? 1 : 0,
+            minRemainingSec: opts.isBossLevel ? 0 : 44,
+            maxClearTimeSec: opts.isBossLevel ? 60 : 0,
+          },
+        });
+  return evaluateLevelClearStars({
+    config: cfg,
+    fishLostCount: opts.fishLostCount ?? 0,
+    timeRemainingSec: opts.timeRemainingSec,
+    clearTimeMs: opts.clearTimeMs,
+  }).stars;
+}

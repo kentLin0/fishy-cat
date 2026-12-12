@@ -27,18 +27,29 @@
     }
   },
   "actions": {
+    "hopTable": {
+      "pc": [
+        "Space"
+      ],
+      "mobile": {
+        "type": "button",
+        "label": "上桌",
+        "x": -408,
+        "y": -186,
+        "radius": 108
+      }
+    },
     "jumpWall": {
       "pc": [
-        "Space",
         "KeyW",
         "ArrowUp"
       ],
       "mobile": {
         "type": "button",
         "label": "跳墙",
-        "x": -212,
-        "y": -236,
-        "radius": 124
+        "x": -164,
+        "y": -374,
+        "radius": 104
       }
     },
     "dropWall": {
@@ -84,7 +95,7 @@
       }
     },
     "wallUp": {
-      "pc": ["KeyW", "ArrowUp", "Space"],
+      "pc": ["KeyW", "ArrowUp"],
       "mobile": {
         "type": "button",
         "label": "↑",

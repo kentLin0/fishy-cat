@@ -231,8 +231,8 @@ const LEVEL_EN_COPY: Record<number, LocalizedLevelCopy> = {
   },
   7: {
     name: 'Market Dash',
-    subtitle: 'Cross on clotheslines to lose heat and carry double-value golden fish in a clutch trip.',
-    featureTag: 'Closely Spaced Stalls',
+    subtitle: 'Vendors now arc red-ring fishnets overhead! Dodge the throw trajectory or counter with fruit & veggie stalls.',
+    featureTag: 'Net Throws · Clothesline Escape',
   },
   8: {
     name: 'Bolt Weave',
@@ -241,13 +241,13 @@ const LEVEL_EN_COPY: Record<number, LocalizedLevelCopy> = {
   },
   9: {
     name: 'Full Pursuit',
-    subtitle: 'Vendors cast red-ring fishnets! Smash fruit or veggie stalls while they wind up to counter for +1 fish.',
-    featureTag: 'Net Hazards · Produce Counter',
+    subtitle: 'High-pressure net volleys and dense patrols! Smash produce stalls while vendors wind up for +1 fish.',
+    featureTag: 'Relentless Nets · Produce Counter',
   },
   10: {
     name: 'Boss Showdown',
-    subtitle: 'No timer! The relentless Market Boss will never let up—smash 20 fruit & veggie stalls to drain his HP and trigger the comedy splash!',
-    featureTag: 'Final Boss · 20 Produce Hits',
+    subtitle: 'Boss opens with an earth-shaking stomp! Steal fish & dash on the wall to chip all 10 HP—produce only pushes him back!',
+    featureTag: 'Final Boss · 10 HP Fish Heist',
   },
 };
 

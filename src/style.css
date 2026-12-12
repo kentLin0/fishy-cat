@@ -91,7 +91,7 @@
 @font-face {
   font-family: 'Fredoka';
   font-style: normal;
-  font-weight: 600;
+  font-weight: 100 699;
   font-display: swap;
   src: url('./assets/fonts/fredoka-600.woff2') format('woff2');
 }
@@ -99,7 +99,7 @@
 @font-face {
   font-family: 'Fredoka';
   font-style: normal;
-  font-weight: 700;
+  font-weight: 700 900;
   font-display: swap;
   src: url('./assets/fonts/fredoka-700.woff2') format('woff2');
 }
@@ -107,7 +107,7 @@
 @font-face {
   font-family: 'ZCOOL KuaiLe';
   font-style: normal;
-  font-weight: 400;
+  font-weight: 100 900;
   font-display: swap;
   src: url('./assets/fonts/zcool-kuaile-zh.woff2') format('woff2');
 }
@@ -115,7 +115,7 @@
 @font-face {
   font-family: 'ZCOOL KuaiLe';
   font-style: normal;
-  font-weight: 400;
+  font-weight: 100 900;
   font-display: swap;
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
   src: url('./assets/fonts/zcool-kuaile-latin.woff2') format('woff2');
@@ -5064,6 +5064,13 @@ html, body {
   filter: brightness(0.97);
 }
 
+#game .stall-img-primary-btn:focus-visible,
+#game .stall-img-sound-btn:focus-visible {
+  outline: 0;
+  transform: translateY(-2px) scale(1.025);
+  filter: drop-shadow(0 8px 14px rgba(24, 68, 36, 0.34)) brightness(1.07);
+}
+
 .stall-btn-img {
   width: 100%;
   height: 100%;
@@ -5941,25 +5948,68 @@ html[data-lang='en'] .title-en-pill {
 }
 
 .ending-choice-board {
-  padding: 26px 32px 30px;
-  gap: 18px;
+  padding: 20px 30px 22px;
+  gap: 10px;
   display: flex;
   flex-direction: column;
   align-items: center;
 }
 
+.ending-stars-stage {
+  padding-top: 2px;
+  gap: 14px;
+}
+
+.ending-stars-stage .clear-star-slot {
+  width: 58px;
+  height: 58px;
+}
+
+.ending-stars-stage .clear-star-slot.is-center {
+  width: 72px;
+  height: 72px;
+  margin-bottom: 6px;
+}
+
+.ending-star-criteria {
+  max-width: 680px;
+  gap: 6px;
+}
+
+.ending-star-criteria .clear-criteria-row {
+  padding: 7px 14px;
+  font-size: 18px;
+  gap: 10px;
+}
+
+.ending-star-criteria .crit-star-ico {
+  width: 20px;
+  height: 20px;
+}
+
+.ending-star-criteria .crit-badge {
+  width: 24px;
+  height: 24px;
+  font-size: 14px;
+}
+
+.ending-choice-card.is-settled .ending-star-criteria .clear-criteria-row {
+  opacity: 1;
+  transform: translateY(0);
+}
+
 .ending-choice-card .ending-title {
-  margin: 8px 0 0;
-  font-size: 46px;
+  margin: 4px 0 0;
+  font-size: 42px;
   font-weight: 900;
   color: #6b3508;
   text-shadow: 0 3px 0 rgba(255, 252, 236, 0.92);
 }
 
 .ending-choice-card .ending-stats-row {
-  font-size: 28px;
-  gap: 16px;
-  padding: 10px 24px;
+  font-size: 24px;
+  gap: 14px;
+  padding: 8px 20px;
   border-radius: 999px;
   background: rgba(255, 249, 232, 0.9);
   border: 2px solid rgba(196, 142, 74, 0.42);
@@ -6048,8 +6098,23 @@ html[data-lang='en'] .ending-choice-actions .stall-img-btn-label {
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .ending-choice-board {
-  padding: 18px 24px 20px;
-  gap: 12px;
+  padding: 14px 20px 16px;
+  gap: 8px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .ending-stars-stage .clear-star-slot {
+  width: 48px;
+  height: 48px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .ending-stars-stage .clear-star-slot.is-center {
+  width: 60px;
+  height: 60px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .ending-star-criteria .clear-criteria-row {
+  padding: 5px 11px;
+  font-size: 16px;
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .ending-mode-btn {
@@ -6758,6 +6823,9 @@ html[lang='en'] #ui-stage[data-orientation='landscape'] .shop-grid .shop-cat-bad
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 10px;
 }
+.settings-bind-btn:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
 .settings-bind-btn {
   display: flex;
   align-items: center;
@@ -6926,6 +6994,11 @@ html[lang='en'] #ui-stage[data-orientation='landscape'] .shop-grid .shop-cat-bad
   position: absolute;
   inset: 0;
   z-index: -1;
+  font: inherit;
+  letter-spacing: inherit;
+  line-height: inherit;
+  white-space: inherit;
+  pointer-events: none;
   color: #fffdf5;
   -webkit-text-stroke: 8px #fffdf5;
   paint-order: stroke fill;
@@ -7106,7 +7179,7 @@ html[lang='en'] #ui-stage[data-orientation='landscape'] .shop-grid .shop-cat-bad
   position: relative;
   width: 450px;
   max-width: 100%;
-  padding: 58px 26px 68px;
+  padding: 48px 24px 62px;
   border-radius: 30px;
   border: 5px solid #c3833c;
   background: linear-gradient(180deg, #fffdf7 0%, #fbedd2 100%);
@@ -7119,7 +7192,7 @@ html[lang='en'] #ui-stage[data-orientation='landscape'] .shop-grid .shop-cat-bad
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
+  gap: 10px;
   box-sizing: border-box;
   overflow: visible;
 }
@@ -7184,6 +7257,11 @@ html[lang='en'] #ui-stage[data-orientation='landscape'] .shop-grid .shop-cat-bad
   position: absolute;
   inset: 0;
   z-index: -1;
+  font: inherit;
+  letter-spacing: inherit;
+  line-height: inherit;
+  white-space: inherit;
+  pointer-events: none;
   color: #fffef7;
   -webkit-text-stroke: 8px #fffef7;
   paint-order: stroke fill;
@@ -7225,19 +7303,28 @@ html[lang='en'] #ui-stage[data-orientation='landscape'] .shop-grid .shop-cat-bad
   flex: none;
 }
 
+.result-stage-subtitle.is-lock-notice {
+  padding: 4px 14px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #fff1c7 0%, #fbd67a 100%);
+  border: 2px solid #d38d22;
+  color: #733906;
+  box-shadow: 0 2px 0 rgba(164, 102, 20, 0.2);
+}
+
 /* ── 四幕第 2 幕：3 颗★领奖台 ── */
 .clear-stars-stage {
   display: flex;
   align-items: flex-end;
   justify-content: center;
   gap: 16px;
-  padding: 6px 6px 2px;
+  padding: 4px 6px 0;
 }
 
 .clear-star-slot {
   position: relative;
-  width: 76px;
-  height: 76px;
+  width: 68px;
+  height: 68px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -7248,9 +7335,9 @@ html[lang='en'] #ui-stage[data-orientation='landscape'] .shop-grid .shop-cat-bad
 }
 
 .clear-star-slot.is-center {
-  width: 94px;
-  height: 94px;
-  margin-bottom: 10px;
+  width: 84px;
+  height: 84px;
+  margin-bottom: 8px;
 }
 
 .clear-star-svg {
@@ -7311,7 +7398,92 @@ html[lang='en'] #ui-stage[data-orientation='landscape'] .shop-grid .shop-cat-bad
   }
 }
 
-/* ── 四幕第 3 幕：单行紧致贴身鲜鱼奖励胶囊 ── */
+/* ── 四幕第 3 幕：单行紧致贴身鲜鱼奖励胶囊与三星明细清单 ── */
+.clear-star-criteria {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  box-sizing: border-box;
+}
+.clear-criteria-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  padding: 5px 12px;
+  border-radius: 14px;
+  border: 1.5px solid rgba(196, 150, 86, 0.34);
+  background: rgba(255, 252, 244, 0.86);
+  color: #6b451f;
+  font-size: 13.5px;
+  font-weight: 800;
+  line-height: 1.2;
+  box-sizing: border-box;
+  opacity: 0.45;
+  transform: translateY(4px);
+  transition: opacity 200ms ease, transform 220ms ease, background 180ms ease, border-color 180ms ease;
+}
+.clear-criteria-row.is-revealed,
+.result-stage-card.is-settled .clear-criteria-row {
+  opacity: 1;
+  transform: translateY(0);
+}
+.clear-criteria-row.is-met {
+  border-color: rgba(86, 162, 102, 0.48);
+  background: linear-gradient(180deg, rgba(246, 255, 244, 0.96), rgba(229, 249, 224, 0.92));
+  color: #255a31;
+}
+.clear-criteria-row.is-miss {
+  border-color: rgba(196, 112, 92, 0.42);
+  background: rgba(252, 238, 232, 0.88);
+  color: #8f3c2c;
+}
+.clear-criteria-row.is-tutorial {
+  justify-content: center;
+}
+.crit-star-ico {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.clear-criteria-row.is-miss .crit-star-ico {
+  filter: grayscale(1);
+  opacity: 0.45;
+}
+.crit-label {
+  flex: 1;
+  text-align: left;
+  white-space: nowrap;
+}
+.clear-criteria-row.is-tutorial .crit-label {
+  flex: 0 1 auto;
+  text-align: center;
+}
+.crit-val {
+  font-family: 'Fredoka', system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  opacity: 0.92;
+}
+.crit-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  font-size: 12px;
+  font-weight: 900;
+  flex: none;
+  background: rgba(94, 174, 106, 0.18);
+  color: #1f6b32;
+}
+.clear-criteria-row.is-miss .crit-badge {
+  background: rgba(196, 76, 56, 0.16);
+  color: #b03224;
+}
+
 .clear-reward-stage {
   width: 100%;
   display: flex;
@@ -7399,6 +7571,7 @@ html[lang='en'] #ui-stage[data-orientation='landscape'] .shop-grid .shop-cat-bad
   gap: 5px;
   font-size: 20px;
   font-weight: 800;
+  line-height: 1;
   color: #6c4622;
 }
 
@@ -7410,14 +7583,18 @@ html[lang='en'] #ui-stage[data-orientation='landscape'] .shop-grid .shop-cat-bad
 .clear-record-tag {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 3px;
-  padding: 2px 10px;
+  margin: 0;
+  padding: 3px 10px;
   border-radius: 999px;
   background: linear-gradient(180deg, #ffe998, #f8be3a);
   border: 1.5px solid #c97f10;
   color: #703904;
   font-size: 13px;
   font-weight: 900;
+  line-height: 1.15;
+  box-shadow: 0 2px 6px rgba(201, 127, 16, 0.22);
 }
 .clear-record-tag.hidden {
   display: none;
@@ -7598,10 +7775,10 @@ html[data-lang='en'] .result-primary-anchor .stall-img-btn-label {
 
 #ui-stage[data-orientation='portrait'] .result-stage-board {
   width: 730px;
-  padding: 76px 32px 86px;
+  padding: 66px 28px 78px;
   border-radius: 42px;
   border-width: 8px;
-  gap: 20px;
+  gap: 15px;
 }
 
 #ui-stage[data-orientation='portrait'] .result-stage-awning {
@@ -7626,20 +7803,48 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .result-stage-title 
   font-size: 27px;
 }
 
+#ui-stage[data-orientation='portrait'] .result-stage-subtitle.is-lock-notice {
+  padding: 6px 20px;
+  border-width: 3px;
+}
+
 #ui-stage[data-orientation='portrait'] .clear-stars-stage {
   gap: 22px;
-  padding: 10px 8px 4px;
+  padding: 6px 8px 2px;
 }
 
 #ui-stage[data-orientation='portrait'] .clear-star-slot {
-  width: 118px;
-  height: 118px;
+  width: 106px;
+  height: 106px;
 }
 
 #ui-stage[data-orientation='portrait'] .clear-star-slot.is-center {
-  width: 146px;
-  height: 146px;
-  margin-bottom: 14px;
+  width: 132px;
+  height: 132px;
+  margin-bottom: 12px;
+}
+
+#ui-stage[data-orientation='portrait'] .clear-star-criteria {
+  gap: 8px;
+}
+
+#ui-stage[data-orientation='portrait'] .clear-criteria-row {
+  padding: 9px 18px;
+  border-radius: 18px;
+  border-width: 2px;
+  font-size: 22px;
+  gap: 10px;
+}
+
+#ui-stage[data-orientation='portrait'] .crit-star-ico {
+  width: 24px;
+  height: 24px;
+}
+
+#ui-stage[data-orientation='portrait'] .crit-badge {
+  width: 30px;
+  height: 30px;
+  font-size: 18px;
 }
 
 #ui-stage[data-orientation='portrait'] .clear-reward-pill {
