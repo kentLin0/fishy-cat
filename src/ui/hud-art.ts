@@ -165,3 +165,8 @@ export function uiGlyphSvg(kind: UiGlyphKind, extraClass = ''): string {
   const cls = extraClass ? `ui-glyph-svg ui-glyph-${kind} ${extraClass}` : `ui-glyph-svg ui-glyph-${kind}`;
   return `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${UI_GLYPH_BODY[kind]}</svg>`;
 }
+
+export function globeIconSvg(extraClass = ''): string {
+  const cls = extraClass ? `hud-globe-svg ${extraClass}` : 'hud-globe-svg';
+  return `<svg class="${cls}" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8.2" fill="#63b8d6" stroke="#6b4118" stroke-width="1.7"/><ellipse cx="10" cy="10" rx="4.1" ry="8.1" fill="none" stroke="#fff8e3" stroke-width="1.4"/><path d="M2.4 10h15.2M3.8 6.2h12.4M3.8 13.8h12.4" fill="none" stroke="#fff8e3" stroke-width="1.25" stroke-linecap="round"/><circle cx="10" cy="10" r="8.2" fill="none" stroke="#6b4118" stroke-width="1.7"/></svg>`;
+}

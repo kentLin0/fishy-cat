@@ -2,7 +2,7 @@ import { ACHIEVEMENTS, type AchievementId, type AchievementMeta } from '../achie
 import { L } from '../i18n';
 import { retryBrokenImages } from './asset-preloader';
 import { ACHIEVEMENT_COIN_ART, RANK_UI_ART } from './home-art';
-import { subtitleSproutSvg } from './stall-modal';
+import { stallAwningSvg, subtitleSproutSvg } from './stall-modal';
 
 export interface AchievementsOverlayHandlers {
   onVisibilityChange: () => void;
@@ -44,6 +44,7 @@ export class AchievementsOverlay {
     this.root.className = 'modal-wrap ach-modal-wrap hidden';
     this.root.innerHTML = `
       <div class="modal-card ach-card" data-role="ach-card" role="dialog" aria-modal="true" aria-labelledby="ach-modal-title">
+        <div class="modal-inline-awning" aria-hidden="true">${stallAwningSvg('clear')}</div>
         <div class="ach-head">
           <div class="ach-title-row">
             ${subtitleSproutSvg('left')}

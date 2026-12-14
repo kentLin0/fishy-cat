@@ -1,5 +1,5 @@
 import { L } from '../i18n';
-import { TOTAL_LEVELS } from '../levels';
+import { getLevelConfig, TOTAL_LEVELS } from '../levels';
 import type { LeaderboardEntry } from '../platform-bridge/contracts';
 import {
   formatBoardScore,
@@ -10,7 +10,7 @@ import {
 import type { PlayerProgressState } from '../progression';
 import { RANK_UI_ART } from './home-art';
 import { retryBrokenImages } from './asset-preloader';
-import { subtitleSproutSvg } from './stall-modal';
+import { celebrationStarSvg, subtitleSproutSvg } from './stall-modal';
 
 export interface LeaderboardOverlayHandlers {
   onReload: () => void;
@@ -434,11 +434,11 @@ export class LeaderboardOverlay {
       title.textContent = L('暂无排行纪录', 'No Records Yet');
       desc.textContent =
         data.message || L('快来抢下全服榜首！', 'Be the first to claim the #1 spot!');
-      box.append(medalIcon, title, desc);
+      box.append(medalIcon, title, desc, this.buildBenchmarkBox());
     } else if (data.status === 'local_only') {
       title.textContent = L('本机纪录', 'Your Records');
       desc.textContent = data.message;
-      box.append(medalIcon, title, desc);
+      box.append(medalIcon, title, desc, this.buildBenchmarkBox());
     } else if (data.status === 'not_ready') {
       title.textContent = L('平台连接失败', 'Connection Failed');
       desc.textContent =
@@ -478,6 +478,75 @@ export class LeaderboardOverlay {
 
     this.listContainer.append(box);
     this.renderSelfFooter(data.self, data.selfPlayerId);
+  }
+
+  private buildBenchmarkBox(): HTMLDivElement {
+    const bench = document.createElement('div');
+    bench.className = 'rank-bench-box';
+    const head = document.createElement('div');
+    head.className = 'rank-bench-head';
+    head.textContent = L('官方挑战标杆 · Target Benchmarks', 'Target Benchmarks');
+    bench.append(head);
+
+    let rows: Array<[number, string, string]>;
+    if (this.activeTab === 'endless') {
+      rows = [
+        [3, L('金牌档位', 'Gold Tier'), L('30+ 条鲜鱼', '30+ Fish')],
+        [2, L('银牌档位', 'Silver Tier'), L('18+ 条鲜鱼', '18+ Fish')],
+        [1, L('铜牌档位', 'Bronze Tier'), L('10+ 条鲜鱼', '10+ Fish')],
+      ];
+    } else if (this.activeTab === 'all') {
+      rows = [
+        [3, L('宗师速通', 'Master Pace'), '≤ 03:20.0'],
+        [2, L('疾风速通', 'Swift Pace'), '≤ 04:30.0'],
+        [1, L('全关通关', 'Full Clear'), L('完成全部 10 关', 'All 10 Stages')],
+      ];
+    } else {
+      const cfg = getLevelConfig(this.activeLevel);
+      if (cfg.starRules.tutorialAutoThreeStars) {
+        rows = [
+          [3, L(`第 ${cfg.level} 关满星`, `Stage ${cfg.level} Clear`), L(`送回 ${cfg.targetFish} 条鱼`, `Bank ${cfg.targetFish} Fish`)],
+          [2, L('稳健过关', 'Steady Run'), L('熟悉墙头节拍', 'Learn Wall Beats')],
+          [1, L('基础目标', 'Clear Goal'), L('限时 60 秒内', 'Within 60s')],
+        ];
+      } else if (cfg.isBossLevel) {
+        rows = [
+          [3, L('闪电击败总管', 'Master Pace'), `≤ ${cfg.starRules.maxClearTimeSec}s · ${L(`丢鱼 ≤ ${cfg.starRules.maxFishLost}`, `Drops ≤ ${cfg.starRules.maxFishLost}`)}`],
+          [2, L('稳健守鱼线', 'Swift Pace'), L(`丢鱼 ≤ ${cfg.starRules.maxFishLost} 条`, `Drops ≤ ${cfg.starRules.maxFishLost}`)],
+          [1, L('击败总管', 'Defeat Boss'), L(`削空 ${cfg.bossMaxHp ?? 10} 格血条`, `Deplete ${cfg.bossMaxHp ?? 10} HP`)],
+        ];
+      } else {
+        const clearSec3 = Math.max(5, cfg.timeLimitSec - cfg.starRules.minRemainingSec);
+        rows = [
+          [3, L('满星疾风线', 'Master Pace'), `≤ ${clearSec3}s · ${L(`丢鱼 ≤ ${cfg.starRules.maxFishLost}`, `Drops ≤ ${cfg.starRules.maxFishLost}`)}`],
+          [2, L('无损过关线', 'Swift Pace'), L(`丢鱼 ≤ ${cfg.starRules.maxFishLost} 条`, `Drops ≤ ${cfg.starRules.maxFishLost}`)],
+          [1, L('通关基准线', 'Clear Goal'), `≤ ${cfg.timeLimitSec}s · ${L(`送回 ${cfg.targetFish} 鱼`, `Bank ${cfg.targetFish} Fish`)}`],
+        ];
+      }
+    }
+
+    for (const [stars, label, val] of rows) {
+      const row = document.createElement('div');
+      row.className = 'rank-bench-row';
+      const lEl = document.createElement('span');
+      lEl.className = 'rank-bench-label';
+      const starsSpan = document.createElement('span');
+      starsSpan.className = 'rank-bench-stars';
+      starsSpan.setAttribute('aria-label', `${stars}/3`);
+      starsSpan.innerHTML = [0, 1, 2]
+        .map((i) => celebrationStarSvg(i < stars ? 'rank-bench-star' : 'rank-bench-star is-dim'))
+        .join('');
+      const txtEl = document.createElement('span');
+      txtEl.textContent = label;
+      lEl.append(starsSpan, txtEl);
+
+      const rEl = document.createElement('strong');
+      rEl.className = 'rank-bench-val';
+      rEl.textContent = val;
+      row.append(lEl, rEl);
+      bench.append(row);
+    }
+    return bench;
   }
 
   private buildRow(item: LeaderboardEntry, isSelf: boolean, tab: LeaderboardTab): HTMLDivElement {
@@ -538,11 +607,11 @@ export class LeaderboardOverlay {
 
     const score = this.localScore(this.progress);
     if (this.activeTab === 'all') {
-      left.textContent = L('我的十关最佳总用时', 'My 10-stage total');
+      left.textContent = L('我的十关最佳总用时', 'My 10-Stage Total');
       right.textContent = score ? formatBoardScore('all', score) : L('尚未集齐十关纪录', 'All 10 times needed');
     } else {
-      left.textContent = this.activeTab === 'endless' ? L('我的无限单局最高', 'My endless best')
-        : L(`我的第 ${this.activeLevel} 关最快`, `My stage ${this.activeLevel} best time`);
+      left.textContent = this.activeTab === 'endless' ? L('我的无限单局最高', 'My Endless Best')
+        : L(`我的第 ${this.activeLevel} 关最快`, `My Stage ${this.activeLevel} Best Time`);
       right.textContent = score ? formatBoardScore(this.activeTab, score) : L('暂无纪录', 'No record');
     }
     this.selfBar.append(left, right);

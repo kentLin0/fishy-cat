@@ -30,9 +30,9 @@ export interface RenderQualityState {
   bufferHeight: number;
 }
 
-const MIN_SHORT_EDGE_PX = 1080;
+const MIN_SHORT_EDGE_PX = 720;
 const MAX_RATIO = 3;
-const MAX_PIXELS = 4_200_000;
+const MAX_PIXELS = 2_400_000;
 const SLOW_FRAME_MS = 26;
 const SEVERE_FRAME_MS = 45;
 const SMOOTH_FRAME_MS = 18.5;

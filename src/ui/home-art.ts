@@ -17,6 +17,9 @@ import modeStageCardUrl from '../assets/ui/cards/mode-stage-card.webp';
 import modeEndlessCardUrl from '../assets/ui/cards/mode-endless-card.webp';
 
 import hudFishBadgeUrl from '../assets/ui/home/hud-fish-badge.webp';
+import titleEarsUrl from '../assets/ui/home/title-ears.webp';
+import titlePawUrl from '../assets/ui/home/title-paw.webp';
+import titleFishUrl from '../assets/ui/home/title-fish.webp';
 import btnShopWoodUrl from '../assets/ui/home/btn-shop-wood.webp';
 import btnRankWoodUrl from '../assets/ui/home/btn-rank-wood.webp';
 import btnAchWoodUrl from '../assets/ui/home/btn-ach-wood.webp';
@@ -76,6 +79,10 @@ export interface LevelCardTheme {
   frameRight: string;
   frameBottom: string;
   frameLeft: string;
+  outerTop: string;
+  outerRight: string;
+  outerBottom: string;
+  outerLeft: string;
 }
 
 export const LEVEL_CARD_THEMES: Readonly<Record<number, LevelCardTheme>> = {
@@ -89,6 +96,10 @@ export const LEVEL_CARD_THEMES: Readonly<Record<number, LevelCardTheme>> = {
     frameRight: '11.0%',
     frameBottom: '5.8%',
     frameLeft: '7.6%',
+    outerTop: '8.75%',
+    outerRight: '9.78%',
+    outerBottom: '4.50%',
+    outerLeft: '6.33%',
   },
   2: {
     accent: '#d97b1e',
@@ -100,6 +111,10 @@ export const LEVEL_CARD_THEMES: Readonly<Record<number, LevelCardTheme>> = {
     frameRight: '12.9%',
     frameBottom: '5.8%',
     frameLeft: '9.5%',
+    outerTop: '8.83%',
+    outerRight: '11.67%',
+    outerBottom: '4.50%',
+    outerLeft: '8.33%',
   },
   3: {
     accent: '#1e8a9c',
@@ -111,6 +126,10 @@ export const LEVEL_CARD_THEMES: Readonly<Record<number, LevelCardTheme>> = {
     frameRight: '8.5%',
     frameBottom: '5.8%',
     frameLeft: '8.2%',
+    outerTop: '8.17%',
+    outerRight: '7.22%',
+    outerBottom: '4.50%',
+    outerLeft: '7.00%',
   },
   4: {
     accent: '#d95338',
@@ -122,6 +141,10 @@ export const LEVEL_CARD_THEMES: Readonly<Record<number, LevelCardTheme>> = {
     frameRight: '12.8%',
     frameBottom: '5.8%',
     frameLeft: '13.0%',
+    outerTop: '6.50%',
+    outerRight: '11.44%',
+    outerBottom: '4.50%',
+    outerLeft: '11.67%',
   },
   5: {
     accent: '#2374cf',
@@ -133,6 +156,10 @@ export const LEVEL_CARD_THEMES: Readonly<Record<number, LevelCardTheme>> = {
     frameRight: '9.9%',
     frameBottom: '5.8%',
     frameLeft: '10.1%',
+    outerTop: '4.58%',
+    outerRight: '8.56%',
+    outerBottom: '4.50%',
+    outerLeft: '8.78%',
   },
   6: {
     accent: '#2c864e',
@@ -144,6 +171,10 @@ export const LEVEL_CARD_THEMES: Readonly<Record<number, LevelCardTheme>> = {
     frameRight: '8.3%',
     frameBottom: '5.9%',
     frameLeft: '8.5%',
+    outerTop: '6.17%',
+    outerRight: '7.00%',
+    outerBottom: '4.50%',
+    outerLeft: '7.22%',
   },
   7: {
     accent: '#c97816',
@@ -155,6 +186,10 @@ export const LEVEL_CARD_THEMES: Readonly<Record<number, LevelCardTheme>> = {
     frameRight: '8.3%',
     frameBottom: '5.9%',
     frameLeft: '8.4%',
+    outerTop: '5.00%',
+    outerRight: '7.11%',
+    outerBottom: '4.50%',
+    outerLeft: '7.22%',
   },
   8: {
     accent: '#1888cc',
@@ -166,6 +201,10 @@ export const LEVEL_CARD_THEMES: Readonly<Record<number, LevelCardTheme>> = {
     frameRight: '14.0%',
     frameBottom: '5.8%',
     frameLeft: '14.1%',
+    outerTop: '7.00%',
+    outerRight: '12.67%',
+    outerBottom: '4.50%',
+    outerLeft: '12.89%',
   },
   9: {
     accent: '#d64b2a',
@@ -177,6 +216,10 @@ export const LEVEL_CARD_THEMES: Readonly<Record<number, LevelCardTheme>> = {
     frameRight: '9.2%',
     frameBottom: '5.9%',
     frameLeft: '9.0%',
+    outerTop: '6.50%',
+    outerRight: '7.89%',
+    outerBottom: '4.58%',
+    outerLeft: '7.67%',
   },
   10: {
     accent: '#c77c0c',
@@ -188,6 +231,10 @@ export const LEVEL_CARD_THEMES: Readonly<Record<number, LevelCardTheme>> = {
     frameRight: '9.6%',
     frameBottom: '6.0%',
     frameLeft: '9.8%',
+    outerTop: '6.08%',
+    outerRight: '8.33%',
+    outerBottom: '4.58%',
+    outerLeft: '8.44%',
   },
 };
 
@@ -201,6 +248,9 @@ export const CAT_AVATAR_ART = {
 
 export const HOME_UI_ART = {
   fishBadge: hudFishBadgeUrl,
+  titleEars: titleEarsUrl,
+  titlePaw: titlePawUrl,
+  titleFish: titleFishUrl,
   btnShopWood: btnShopWoodUrl,
   btnRankWood: btnRankWoodUrl,
   btnAchWood: btnAchWoodUrl,
@@ -246,6 +296,9 @@ export const RANK_UI_ART = {
 export const HOME_BOOT_IMAGES: readonly string[] = [
   ...Object.values(MODE_CARD_ART),
   HOME_UI_ART.fishBadge,
+  HOME_UI_ART.titleEars,
+  HOME_UI_ART.titlePaw,
+  HOME_UI_ART.titleFish,
   HOME_UI_ART.btnShopWood,
   HOME_UI_ART.btnRankWood,
   HOME_UI_ART.btnAchWood,

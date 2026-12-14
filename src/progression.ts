@@ -72,7 +72,7 @@ const LEGACY_LOCAL_CACHE_KEY = 'craft_cat_going_out_progress_v1';
 const LOCAL_CACHE_KEY = 'craft_cat_going_out_progress_v2';
 const ACHIEVEMENTS_CACHE_KEY = 'fishy_hajimi_achievements_v1';
 const SAVE_SLOT_KEY = 'player_progress_v1';
-const SAVE_SLOT_LABEL = '哈基米偷鱼吃进度';
+const SAVE_SLOT_LABEL = '爱吃鱼的猫进度';
 
 function safeInt(value: unknown, fallback = 0): number {
   const n = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : NaN;

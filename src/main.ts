@@ -19,6 +19,7 @@ import { CatGoingOutGame, type TitleCatIdleStyle } from './game';
 import { GameAudio, preloadPrimaryMusicBytes } from './audio';
 import { createWarmSkyEnvironment, createWarmSkyEnvironmentAsync } from './env-lighting';
 import { createProceduralTextures, type ProceduralTextureSet } from './textures';
+import { preloadChalkMuralImages } from './chalk-murals';
 import { ensureCatGlbReady, isCatGlbReady, preloadCatGlb } from './yuzi-glb';
 import {
   ensureVendorGlbsReady,
@@ -28,6 +29,7 @@ import {
   preloadRemainingVendorGlbs,
 } from './vendor-glb';
 import { CAT_SHOP_ENABLED, GameUiController } from './ui';
+import { hudIconHtml } from './ui/hud-art';
 import { preloadCatShopAssets } from './ui/cat-shop';
 import {
   preloadGameVisualAssets,
@@ -46,7 +48,7 @@ import type { GameConfig, GameProbeSnapshot } from './types';
 
 // 必须在任何 markReady() 之前初始化平台桥接服务与自动双语引擎（绝不 await 阻塞首帧）
 const platformBridge = createPlatformBridge();
-initI18n(platformBridge.target === 'craft' ? 'zh' : 'en', {
+initI18n(platformBridge.target === 'craft' || platformBridge.target === 'taptap' ? 'zh' : 'en', {
   preferFallback: platformBridge.target === 'opengame' && isOpenGameHosted(),
 });
 setLoadingStage(32, 'module-ready', L('正在铺设暖阳街巷…', 'Setting up the sunny alley…'));
@@ -84,6 +86,8 @@ declare global {
       forceBossSkill?(kind: BossAttackKind): boolean;
       hitBoss?(hits?: number): void;
       forceNetCast?(): boolean;
+      getChalkMuralStatus?(): ReturnType<CatGoingOutGame['getChalkMuralReadiness']>;
+      getShadowReadiness?(): ReturnType<CatGoingOutGame['getShadowAndVisibilityReadiness']>;
     };
   }
 }
@@ -113,6 +117,8 @@ const input = createInputLayer({
 });
 
 function syncMobileActionLabels(): void {
+  input.setActionBadge('hopTable', hudIconHtml('fish', 'touch-btn-svg'));
+  input.setActionBadge('jumpWall', hudIconHtml('bolt', 'touch-btn-svg'));
   input.setActionLabel('hopTable', L('上桌', 'Hop'));
   input.setActionLabel('jumpWall', L('跳墙', 'Wall'));
   input.setActionLabel('dropWall', '↓');
@@ -186,6 +192,8 @@ const bootCatGlbPromise = preloadCatGlb(bootCatId, maxAnisotropy);
 const coreVendorGlbPromise = preloadCoreVendorGlbs(maxAnisotropy);
 // 主旋律背景音乐同步率先发起预下载（带软超时与自动重试，避免与后台重资源抢带宽导致偶发静音）
 const bootMusicPromise = preloadPrimaryMusicBytes();
+// 外墙粉笔画贴图同步在启动早期并发预取解码，确保首屏加载阶段内上传显存、入画首帧立即可见
+void preloadChalkMuralImages();
 setLoadingStage(38, 'webgl-ready', L('正在铺开暖阳晴空…', 'Preparing sunny sky…'));
 
 const scene = new THREE.Scene();
@@ -214,7 +222,6 @@ let uiController: GameUiController | null = null;
 let bootPreloadTimer = 0;
 let readyFallbackTimer = 0;
 let idleUiPreloadTimer = 0;
-let assetWaitTimer = 0;
 let unsubProgress: (() => void) | null = null;
 let unsubPlatformReport: (() => void) | null = null;
 let unsubPlayerChange: (() => void) | undefined;
@@ -223,6 +230,10 @@ let unsubHostPause: (() => void) | undefined;
 let unsubLocale: (() => void) | null = null;
 let assetPreload: { ready: Promise<void>; dispose: () => void } | null = null;
 let busyPlaying = false;
+let ruleVideoPreloadPaused = false;
+const syncBackgroundPreloadPause = (): void => {
+  setBackgroundPreloadPaused(ruleVideoPreloadPaused || busyPlaying || lastPhase === 'playing');
+};
 let vendorUpgradePending = false;
 let lastVendorUpgrade = -Infinity;
 let backgroundVendorsPending = false;
@@ -241,14 +252,23 @@ const yieldForLoadingPaint = (): Promise<void> =>
 
 const scheduleIdleSecondaryPreloads = (): void => {
   if (isDisposed || headlessShotMode) return;
-  const catShopRoot = uiStage.root.querySelector<HTMLElement>('.shop-stage') ?? undefined;
-  void preloadSecondaryUiAssets(uiStage.root);
   if (idleUiPreloadTimer) return;
+  if (!busyPlaying && lastPhase !== 'playing') {
+    void preloadSecondaryUiAssets(uiStage.root);
+  }
   idleUiPreloadTimer = window.setTimeout(() => {
     idleUiPreloadTimer = 0;
     if (isDisposed) return;
+    if (busyPlaying || lastPhase === 'playing') {
+      scheduleIdleSecondaryPreloads();
+      return;
+    }
+    const catShopRoot = uiStage.root.querySelector<HTMLElement>('.shop-stage') ?? undefined;
+    void preloadSecondaryUiAssets(uiStage.root);
     void preloadIdleUiAssets().then(() => {
-      if (!isDisposed) void preloadCatShopAssets(catShopRoot);
+      if (!isDisposed && !busyPlaying && lastPhase !== 'playing') {
+        void preloadCatShopAssets(catShopRoot);
+      }
     });
   }, 4500);
 };
@@ -364,7 +384,8 @@ function openPatrolDemoModal(
 ): void {
   if (patrolDemoOpen) return;
   patrolDemoOpen = true;
-  setBackgroundPreloadPaused(true);
+  ruleVideoPreloadPaused = true;
+  syncBackgroundPreloadPause();
   const overlay = document.createElement('div');
   overlay.className = 'patrol-demo';
   overlay.dataset.qa = 'patrol-demo';
@@ -459,7 +480,8 @@ function openPatrolDemoModal(
     window.removeEventListener('fishycat-gamepad-nav', onGamepadNav, true);
     overlay.remove();
     patrolDemoOpen = false;
-    setBackgroundPreloadPaused(false);
+    ruleVideoPreloadPaused = false;
+    syncBackgroundPreloadPause();
     if (dismissActivePatrolDemo === forceDismiss) {
       dismissActivePatrolDemo = null;
     }
@@ -599,15 +621,22 @@ function openRuleDemoFromHud(): void {
 function warmSceneShadersIdle(): void {
   if (sceneShaderWarmInFlight || isDisposed || isContextLost || lastPhase !== 'title') return;
   sceneShaderWarmInFlight = true;
-  const runWarm = () => {
-    sceneShaderWarmInFlight = false;
-    if (isDisposed || isContextLost || lastPhase !== 'title') return;
-    void renderer.compileAsync(scene, camera).catch(() => {});
+  const runWarm = async () => {
+    try {
+      if (isDisposed || isContextLost || lastPhase !== 'title') return;
+      if (game) {
+        await game.warmAllCombatShaders(renderer);
+      } else {
+        await renderer.compileAsync(scene, camera).catch(() => {});
+      }
+    } finally {
+      sceneShaderWarmInFlight = false;
+    }
   };
   if (typeof window.requestIdleCallback === 'function') {
-    window.requestIdleCallback(runWarm, { timeout: 500 });
+    window.requestIdleCallback(() => { void runWarm(); }, { timeout: 500 });
   } else {
-    window.setTimeout(runWarm, 0);
+    window.setTimeout(() => { void runWarm(); }, 0);
   }
 }
 
@@ -689,6 +718,9 @@ async function launchRunWhenVendorsReady(
   const needed = getRequiredVendorIdsForRun(level, mode);
   const vendorsReady = needed.every((id) => isVendorGlbReady(id));
   if (vendorsReady && marketPropsWarmed) {
+    if (vendorUpgradePending && !isDisposed && game) {
+      vendorUpgradePending = game.upgradeVendorsToGlb(Infinity) > 0;
+    }
     startAction();
     return;
   }
@@ -751,6 +783,9 @@ function mountUiController(): GameUiController {
   },
   onRestart: () => {
     clearTransientPauses();
+    if (vendorUpgradePending && game) {
+      vendorUpgradePending = game.upgradeVendorsToGlb(Infinity) > 0;
+    }
     game?.restartRun();
   },
   onNextLevel: () => {
@@ -768,6 +803,7 @@ function mountUiController(): GameUiController {
     game?.returnToTitle();
   },
   onOpenRuleDemo: () => openRuleDemoFromHud(),
+  onUiTap: () => game?.playUiTapSound(),
   onReload: () => window.location.reload(),
   onToggleSound: () => game?.toggleMuted() ?? false,
   onPreloadCat: (catId) => {
@@ -860,12 +896,17 @@ function mountGameAndSubscriptions(
     input,
     {
       onHudUpdate: (hud) => {
-        if (lastPhase !== hud.phase) { lastPhase = hud.phase; shadowClock.reset(); }
+        if (lastPhase !== hud.phase) {
+          lastPhase = hud.phase;
+          shadowClock.reset();
+        }
         busyPlaying = hud.phase === 'playing' && hud.startCountdown <= 0;
+        syncBackgroundPreloadPause();
         ui.update(hud);
       },
       onToast: (toast) => ui.showToast(toast),
       onDamageFeedback: (dir, heavy) => ui.showDamageArc(dir, heavy),
+      onAudioVisualCue: (kind, side) => ui.showAudioVisualCue(kind, side),
       isBankDeliveryInFlight: () => ui.isBankDeliveryInFlight(),
       prepareFinaleDoor: warmFinaleDoor,
       onFishEarned: (delta, currentRunFish, mode, level) => {
@@ -1028,6 +1069,11 @@ const onPageHide = (): void => {
   isPageHidden = true;
   input.resetInputs();
   game?.suspendForBackground();
+  try {
+    window.localStorage.setItem(SESSION_CLEAN_EXIT_KEY, 'clean');
+  } catch {
+    /* ignore */
+  }
 };
 
 const onContextLost = (event: Event): void => {
@@ -1050,8 +1096,47 @@ const onContextRestored = (): void => {
   }
 };
 
+const CRASH_RING_STORAGE_KEY = 'fishy_cat_crash_ring_v1';
+const SESSION_CLEAN_EXIT_KEY = 'fishy_cat_session_exit_v1';
+const recordRuntimeCrash = (kind: string, message: string, stack?: string): void => {
+  try {
+    const raw = window.localStorage.getItem(CRASH_RING_STORAGE_KEY);
+    const prev: unknown = raw ? JSON.parse(raw) : [];
+    const list = Array.isArray(prev) ? prev.slice(-9) : [];
+    list.push({
+      ts: Date.now(),
+      kind,
+      msg: String(message || 'unknown').slice(0, 280),
+      stack: stack ? String(stack).slice(0, 1200) : undefined,
+    });
+    window.localStorage.setItem(CRASH_RING_STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    /* 无痕模式或受限存储环境静默跳过 */
+  }
+};
+try {
+  if (window.localStorage.getItem(SESSION_CLEAN_EXIT_KEY) === 'running') {
+    recordRuntimeCrash('unclean_exit', 'Previous session ended unexpectedly before pagehide');
+  }
+  window.localStorage.setItem(SESSION_CLEAN_EXIT_KEY, 'running');
+} catch {
+  /* ignore */
+}
+const onGlobalRuntimeError = (ev: ErrorEvent): void => {
+  const errStack = ev.error instanceof Error ? ev.error.stack : undefined;
+  recordRuntimeCrash('error', ev.message || ev.filename || 'Error', errStack);
+};
+const onGlobalUnhandledRejection = (ev: PromiseRejectionEvent): void => {
+  const r = ev.reason;
+  const msg = r instanceof Error ? r.message : typeof r === 'string' ? r : 'UnhandledRejection';
+  const stack = r instanceof Error ? r.stack : undefined;
+  recordRuntimeCrash('rejection', msg, stack);
+};
+
 document.addEventListener('visibilitychange', onVisibilityChange);
 window.addEventListener('pagehide', onPageHide);
+window.addEventListener('error', onGlobalRuntimeError);
+window.addEventListener('unhandledrejection', onGlobalUnhandledRejection);
 canvas.addEventListener('webglcontextlost', onContextLost);
 canvas.addEventListener('webglcontextrestored', onContextRestored);
 
@@ -1117,6 +1202,12 @@ if (allowDevHooks) {
     game?.debugTriggerLevelClear(level, opts);
   };
   probeApi.startStageLevel = (level: number, opts?: { withBossIntro?: boolean }): void => {
+    lastPhase = 'playing';
+    busyPlaying = true;
+    syncBackgroundPreloadPause();
+    if (vendorUpgradePending && game) {
+      vendorUpgradePending = game.upgradeVendorsToGlb(Infinity) > 0;
+    }
     game?.debugStartLevel(level, opts);
   };
   probeApi.bankBossFish = (count?: number): void => {
@@ -1129,9 +1220,18 @@ if (allowDevHooks) {
     ]);
     if (!isDisposed && game) {
       vendorUpgradePending = game.upgradeVendorsToGlb(Infinity) > 0;
+      if (!isContextLost) {
+        await game.warmAllCombatShaders(renderer);
+      }
     }
   };
   probeApi.startEndless = (): void => {
+    lastPhase = 'playing';
+    busyPlaying = true;
+    syncBackgroundPreloadPause();
+    if (vendorUpgradePending && game) {
+      vendorUpgradePending = game.upgradeVendorsToGlb(Infinity) > 0;
+    }
     game?.debugStartEndless();
   };
   probeApi.advanceEndlessTime = (elapsedSec: number): void => {
@@ -1149,6 +1249,30 @@ if (allowDevHooks) {
   probeApi.forceNetCast = (): boolean => {
     return game?.debugForceNetCast() ?? false;
   };
+  probeApi.getChalkMuralStatus = () =>
+    game?.getChalkMuralReadiness() ?? {
+      totalMaterials: 0,
+      loadedMaterials: 0,
+      visibleMaterials: 0,
+      visibleSegments: 0,
+      hiddenMuralsInVisibleSegments: 0,
+      hiddenFencesInVisibleSegments: 0,
+    };
+  probeApi.getShadowReadiness = () =>
+    game?.getShadowAndVisibilityReadiness() ?? {
+      shadowSpan: 0,
+      shadowCameraFar: 0,
+      shadowCenterLead: 0,
+      missingShadowSegments: 0,
+      missingShadowStalls: 0,
+      missingShadowVendors: 0,
+      missingShadowPatrols: 0,
+      missingShadowChasers: 0,
+      hiddenPropsInVisibleStalls: 0,
+      hiddenBuntingInVisibleSegments: 0,
+      hiddenFencesInVisibleSegments: 0,
+      hiddenMuralsInVisibleSegments: 0,
+    };
   probeApi.stepFrame = (dtSec = 1 / 60): void => {
     if (!game) return;
     input.sample();
@@ -1211,21 +1335,19 @@ function renderLoop(now: number): void {
   const frameMs = now - lastTs;
   const dt = Math.max(0, frameMs / 1000);
   lastTs = now;
-  if (renderQuality.sampleFrame(frameMs)) applyRendererResolution();
+  if (renderQuality.sampleFrame(frameMs)) {
+    applyRendererResolution();
+    game?.setShadowQualityTier(renderQuality.getState().adaptiveScale <= 0.25);
+  }
 
   if (backgroundVendorsPending && !getLoadingState().visible) {
     backgroundVendorsPending = false;
     scheduleIdleSecondaryPreloads();
     scheduleHeavyBackgroundPreloads();
   }
-  // 模型回调只标记；标题空闲态允许加速完成装配，游玩激战帧按 450ms 间隔温和装配，防止开局尖峰与 60Hz 饿死。
-  if (
-    vendorUpgradePending &&
-    (!busyPlaying ||
-      (now - lastVendorUpgrade >= 450 && (frameMs < 14 || now - lastVendorUpgrade >= 900)))
-  ) {
-    const batch = lastPhase === 'title' ? 3 : 1;
-    vendorUpgradePending = game!.upgradeVendorsToGlb(batch) > 0;
+  // 仅在非激战主页/空闲态分批装配商贩蒙皮；进入 playing 前已完成全量装配，彻底消除游玩帧时间毛刺
+  if (vendorUpgradePending && !busyPlaying && lastPhase !== 'playing') {
+    vendorUpgradePending = game!.upgradeVendorsToGlb(3) > 0;
     lastVendorUpgrade = now;
     if (!vendorUpgradePending && lastPhase === 'title') {
       warmSceneShadersIdle();
@@ -1376,22 +1498,10 @@ async function bootstrapSceneAndLoading(): Promise<void> {
     if (isDisposed) return;
   }
   if (skyEnvPromise) {
-    let skyPct = 60;
-    const skyTimer = window.setInterval(() => {
-      if (isDisposed) return;
-      skyPct = Math.min(61, skyPct + 1);
-      setLoadingStage(
-        skyPct,
-        'sky-ready',
-        L('正在点亮街巷暖阳…', 'Lighting up the sunny alley…'),
-      );
-    }, 160);
-    let envTex: THREE.Texture | null = null;
-    try {
-      envTex = await skyEnvPromise;
-    } finally {
-      window.clearInterval(skyTimer);
-    }
+    setLoadingStage(60, 'sky-waiting', L('正在点亮街巷暖阳…', 'Lighting up the sunny alley…'));
+    await yieldForLoadingPaint();
+    if (isDisposed) return;
+    const envTex = await skyEnvPromise;
     if (isDisposed) {
       envTex?.dispose();
       return;
@@ -1403,6 +1513,11 @@ async function bootstrapSceneAndLoading(): Promise<void> {
     await yieldForLoadingPaint();
     if (isDisposed) return;
   }
+  if (!headlessShotMode) {
+    setLoadingStage(61, 'murals-ready', L('正在绘制街巷粉笔猫画…', 'Painting alley chalk cat murals…'));
+  }
+  await game.preloadChalkMurals(isContextLost ? undefined : renderer);
+  if (isDisposed) return;
   window.__GAME_PROBE__ = probeApi;
   applyViewSize();
 
@@ -1473,15 +1588,15 @@ async function bootstrapSceneAndLoading(): Promise<void> {
     }
   }
 
-  setLoadingStage(65, 'scene-ready', L('哈基米正在压腿热身…', 'The orange cat is stretching those paws…'));
+  setLoadingStage(65, 'scene-ready', L('小橘猫正在压腿热身…', 'The orange cat is stretching those paws…'));
   await yieldForLoadingPaint();
   if (isDisposed) return;
 
   let assetPct = 65;
-  let lastAssetTickAt = performance.now();
   assetPreload = headlessShotMode
     ? {
         ready: Promise.all([
+          game.preloadEssentialMarketProps(maxAnisotropy),
           game.preloadMarketProps(maxAnisotropy).then(() => {
             marketPropsWarmed = true;
           }),
@@ -1513,6 +1628,10 @@ async function bootstrapSceneAndLoading(): Promise<void> {
             weightBytes: 1_225_000,
           },
           {
+            promise: game.preloadEssentialMarketProps(maxAnisotropy).catch(() => {}),
+            weightBytes: 360_000,
+          },
+          {
             promise: Promise.race([
               bootMusicPromise.then(() => undefined),
               new Promise<void>((resolve) => {
@@ -1532,7 +1651,6 @@ async function bootstrapSceneAndLoading(): Promise<void> {
           const pct = 65 + Math.round(ratio * 30);
           if (pct > assetPct) {
             assetPct = pct;
-            lastAssetTickAt = performance.now();
           }
           setLoadingStage(
             Math.max(assetPct, pct),
@@ -1545,23 +1663,7 @@ async function bootstrapSceneAndLoading(): Promise<void> {
         },
       });
 
-  if (!headlessShotMode) {
-    if (assetWaitTimer) window.clearInterval(assetWaitTimer);
-    assetWaitTimer = window.setInterval(() => {
-      if (isDisposed) return;
-      if (performance.now() - lastAssetTickAt >= 200 && assetPct < 95) {
-        assetPct += 1;
-        lastAssetTickAt = performance.now();
-        setLoadingStage(assetPct, 'loading-assets');
-      }
-    }, 220);
-  }
-
   void assetPreload.ready.then(async () => {
-    if (assetWaitTimer) {
-      window.clearInterval(assetWaitTimer);
-      assetWaitTimer = 0;
-    }
     if (isDisposed) return;
     if (!headlessShotMode) {
       setLoadingStage(96, 'upgrading-models', L('正在唤醒橘猫与鱼摊老板…', 'Waking up Yuzu & fishmonger…'));
@@ -1626,8 +1728,10 @@ if (import.meta.hot) {
     window.clearTimeout(heavyPreloadTimer);
     window.clearTimeout(readyFallbackTimer);
     window.clearTimeout(idleUiPreloadTimer);
-    window.clearInterval(assetWaitTimer);
     dismissActivePatrolDemo?.();
+    ruleVideoPreloadPaused = false;
+    busyPlaying = false;
+    lastPhase = '';
     setBackgroundPreloadPaused(false);
     flushPatrolDemoClosedWaiters();
     assetPreload?.dispose();
@@ -1642,6 +1746,8 @@ if (import.meta.hot) {
     window.removeEventListener('keydown', onFirstUserGesture, { capture: true });
     document.removeEventListener('visibilitychange', onVisibilityChange);
     window.removeEventListener('pagehide', onPageHide);
+    window.removeEventListener('error', onGlobalRuntimeError);
+    window.removeEventListener('unhandledrejection', onGlobalUnhandledRejection);
     canvas.removeEventListener('webglcontextlost', onContextLost);
     canvas.removeEventListener('webglcontextrestored', onContextRestored);
     delete window.__GAME_PROBE__;

@@ -163,6 +163,7 @@ export class WallRhythmHud {
 
       const cap = document.createElement('button');
       cap.type = 'button';
+      cap.tabIndex = -1;
       const baseAria = ariaForKey(note.key);
       cap.setAttribute(
         'aria-label',

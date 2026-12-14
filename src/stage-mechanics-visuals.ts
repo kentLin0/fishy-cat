@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GeometryTracker, WORLD_METRICS, softVolume, type MaterialLibrary, type VendorRig } from './geometry';
 import { STAGE_MECHANIC_TUNING } from './stage-mechanics';
 
@@ -23,17 +24,223 @@ export interface StageMechanicMaterials {
   bossLaneEdge: THREE.MeshBasicMaterial;
   bossWaveCore: THREE.MeshBasicMaterial;
   bossWaveGlow: THREE.MeshBasicMaterial;
+  bossWaveWall: THREE.MeshBasicMaterial;
   dispose(): void;
+}
+
+function makeMechTex(
+  size: number,
+  draw: (ctx: CanvasRenderingContext2D, size: number) => void,
+  repeatY = 1,
+): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  draw(ctx, size);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  if (repeatY > 1) {
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(1, repeatY);
+  }
+  tex.needsUpdate = true;
+  return tex;
 }
 
 export function createStageMechanicMaterials(): StageMechanicMaterials {
   const created: THREE.Material[] = [];
+  const createdTex: THREE.Texture[] = [];
   const track = <T extends THREE.Material>(m: T): T => {
     created.push(m);
     return m;
   };
+  const trackTex = (t: THREE.CanvasTexture | null): THREE.CanvasTexture | undefined => {
+    if (!t) return undefined;
+    createdTex.push(t);
+    return t;
+  };
   const mat = (p: THREE.MeshStandardMaterialParameters) => track(new THREE.MeshStandardMaterial(p));
   const basic = (p: THREE.MeshBasicMaterialParameters) => track(new THREE.MeshBasicMaterial(p));
+
+  const netTargetMap = trackTex(
+    makeMechTex(128, (ctx, s) => {
+      const cx = s * 0.5;
+      const grad = ctx.createRadialGradient(cx, cx, 4, cx, cx, cx * 0.96);
+      grad.addColorStop(0, 'rgba(255, 86, 62, 0.14)');
+      grad.addColorStop(0.65, 'rgba(255, 72, 52, 0.34)');
+      grad.addColorStop(0.88, 'rgba(255, 62, 46, 0.88)');
+      grad.addColorStop(1, 'rgba(255, 62, 46, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, s, s);
+      // 双重非纯色警示纹：深棕红描底 + 奶油亮黄高对比粗虚线环 + 中心十字与45°交叉靶标（色弱可瞬认）
+      ctx.strokeStyle = 'rgba(62, 20, 14, 0.65)';
+      ctx.lineWidth = 9;
+      ctx.setLineDash([14, 9]);
+      ctx.beginPath();
+      ctx.arc(cx, cx, cx * 0.81, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255, 246, 196, 0.96)';
+      ctx.lineWidth = 6;
+      ctx.setLineDash([14, 9]);
+      ctx.beginPath();
+      ctx.arc(cx, cx, cx * 0.81, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.strokeStyle = 'rgba(62, 20, 14, 0.55)';
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(cx, cx, cx * 0.50, 0, Math.PI * 2);
+      ctx.moveTo(cx - cx * 0.44, cx - cx * 0.44);
+      ctx.lineTo(cx + cx * 0.44, cx + cx * 0.44);
+      ctx.moveTo(cx + cx * 0.44, cx - cx * 0.44);
+      ctx.lineTo(cx - cx * 0.44, cx + cx * 0.44);
+      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255, 236, 152, 0.86)';
+      ctx.lineWidth = 2.8;
+      ctx.beginPath();
+      ctx.arc(cx, cx, cx * 0.50, 0, Math.PI * 2);
+      ctx.moveTo(cx - cx * 0.44, cx - cx * 0.44);
+      ctx.lineTo(cx + cx * 0.44, cx + cx * 0.44);
+      ctx.moveTo(cx + cx * 0.44, cx - cx * 0.44);
+      ctx.lineTo(cx - cx * 0.44, cx + cx * 0.44);
+      ctx.stroke();
+    }),
+  );
+
+  const bossLaneMap = trackTex(
+    makeMechTex(
+      128,
+      (ctx, s) => {
+        const edgeGrad = ctx.createLinearGradient(0, 0, s, 0);
+        edgeGrad.addColorStop(0, 'rgba(255, 198, 72, 0.88)');
+        edgeGrad.addColorStop(0.14, 'rgba(255, 56, 38, 0.44)');
+        edgeGrad.addColorStop(0.5, 'rgba(255, 72, 42, 0.24)');
+        edgeGrad.addColorStop(0.86, 'rgba(255, 56, 38, 0.44)');
+        edgeGrad.addColorStop(1, 'rgba(255, 198, 72, 0.88)');
+        ctx.fillStyle = edgeGrad;
+        ctx.fillRect(0, 0, s, s);
+        // 两侧 45° 高对比警示斑马纹边带 + 中路粗双 V 前冲箭头（色弱可瞬认）
+        ctx.fillStyle = 'rgba(46, 18, 10, 0.78)';
+        for (let y = -16; y < s + 16; y += 20) {
+          ctx.beginPath();
+          ctx.moveTo(0, y);
+          ctx.lineTo(13, y - 10);
+          ctx.lineTo(13, y);
+          ctx.lineTo(0, y + 10);
+          ctx.closePath();
+          ctx.fill();
+          ctx.beginPath();
+          ctx.moveTo(s, y);
+          ctx.lineTo(s - 13, y - 10);
+          ctx.lineTo(s - 13, y);
+          ctx.lineTo(s, y + 10);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.strokeStyle = 'rgba(255, 244, 178, 0.88)';
+        ctx.lineWidth = 5.5;
+        for (const y of [22, 86]) {
+          ctx.beginPath();
+          ctx.moveTo(s * 0.24, y + 18);
+          ctx.lineTo(s * 0.5, y);
+          ctx.lineTo(s * 0.76, y + 18);
+          ctx.stroke();
+        }
+      },
+      5,
+    ),
+  );
+
+  const waveGlowMap = trackTex(
+    makeMechTex(128, (ctx, s) => {
+      const cx = s * 0.5;
+      const grad = ctx.createRadialGradient(cx, cx, cx * 0.58, cx, cx, cx * 0.98);
+      grad.addColorStop(0, 'rgba(255, 224, 110, 0)');
+      grad.addColorStop(0.5, 'rgba(255, 166, 62, 0.55)');
+      grad.addColorStop(0.82, 'rgba(255, 92, 44, 0.92)');
+      grad.addColorStop(1, 'rgba(255, 72, 36, 0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, s, s);
+      // 双圈脉冲亮环 + 放射短刻度纹
+      ctx.strokeStyle = 'rgba(255, 246, 198, 0.82)';
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([8, 6]);
+      ctx.beginPath();
+      ctx.arc(cx, cx, cx * 0.84, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(cx, cx, cx * 0.72, 0, Math.PI * 2);
+      ctx.stroke();
+    }),
+  );
+
+  const waveWallMap = trackTex(
+    makeMechTex(128, (ctx, s) => {
+      const grad = ctx.createLinearGradient(0, 0, 0, s);
+      grad.addColorStop(0, 'rgba(255, 110, 48, 0)');
+      grad.addColorStop(0.38, 'rgba(255, 92, 42, 0.38)');
+      grad.addColorStop(0.78, 'rgba(255, 198, 86, 0.78)');
+      grad.addColorStop(1, 'rgba(255, 245, 196, 0.96)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, s, s);
+      ctx.fillStyle = 'rgba(255, 244, 190, 0.32)';
+      for (let x = 6; x < s; x += 22) {
+        ctx.fillRect(x, s * 0.25, 6, s * 0.75);
+      }
+    }),
+  );
+
+  const applyStreetWallClip = (m: THREE.MeshBasicMaterial, halfWidth = 4.62): THREE.MeshBasicMaterial => {
+    m.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying float vStreetWorldX;')
+        .replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nvStreetWorldX = (modelMatrix * vec4(transformed, 1.0)).x;',
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying float vStreetWorldX;')
+        .replace(
+          '#include <dithering_fragment>',
+          `if (abs(vStreetWorldX) > ${halfWidth.toFixed(2)}) discard;\nfloat wallEdgeGlow = smoothstep(${halfWidth.toFixed(2)}, ${(halfWidth - 0.42).toFixed(2)}, abs(vStreetWorldX));\ngl_FragColor.a *= wallEdgeGlow;\n#include <dithering_fragment>`,
+        );
+    };
+    m.customProgramCacheKey = () => `street-wall-clip-${halfWidth.toFixed(2)}`;
+    return m;
+  };
+
+  const bossWaveCore = applyStreetWallClip(
+    basic({
+      color: '#ff5126',
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
+  const bossWaveGlow = applyStreetWallClip(
+    basic({
+      color: '#ffffff',
+      map: waveGlowMap,
+      transparent: true,
+      opacity: 0.9,
+      depthWrite: false,
+    }),
+  );
+  const bossWaveWall = applyStreetWallClip(
+    basic({
+      color: '#ffffff',
+      map: waveWallMap,
+      transparent: true,
+      opacity: 0.88,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    }),
+  );
 
   return {
     potClay: mat({ color: '#d47c4f', roughness: 0.78, metalness: 0.02 }),
@@ -50,7 +257,6 @@ export function createStageMechanicMaterials(): StageMechanicMaterials {
       transparent: true,
       opacity: 0.58,
       depthWrite: false,
-      side: THREE.DoubleSide,
     }),
     netRope: mat({ color: '#d9be8b', roughness: 0.86, metalness: 0 }),
     netWeight: mat({ color: '#4c5763', roughness: 0.48, metalness: 0.35 }),
@@ -59,21 +265,19 @@ export function createStageMechanicMaterials(): StageMechanicMaterials {
       transparent: true,
       opacity: 0.92,
       depthWrite: false,
-      side: THREE.DoubleSide,
     }),
     netRingInner: basic({
       color: '#ffd166',
       transparent: true,
       opacity: 0.88,
       depthWrite: false,
-      side: THREE.DoubleSide,
     }),
     netRingFill: basic({
-      color: '#ff4232',
+      color: '#ffffff',
+      map: netTargetMap,
       transparent: true,
-      opacity: 0.26,
+      opacity: 0.92,
       depthWrite: false,
-      side: THREE.DoubleSide,
     }),
     netTrailDot: basic({
       color: '#ffae38',
@@ -100,35 +304,24 @@ export function createStageMechanicMaterials(): StageMechanicMaterials {
       emissiveIntensity: 0.25,
     }),
     bossLaneFill: basic({
-      color: '#ff3428',
+      color: '#ffffff',
+      map: bossLaneMap,
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.94,
       depthWrite: false,
-      side: THREE.DoubleSide,
     }),
     bossLaneEdge: basic({
       color: '#ffd24d',
       transparent: true,
       opacity: 0.92,
       depthWrite: false,
-      side: THREE.DoubleSide,
     }),
-    bossWaveCore: basic({
-      color: '#ff5126',
-      transparent: true,
-      opacity: 0.92,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    }),
-    bossWaveGlow: basic({
-      color: '#ffd65c',
-      transparent: true,
-      opacity: 0.72,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    }),
+    bossWaveCore,
+    bossWaveGlow,
+    bossWaveWall,
     dispose(): void {
       for (const m of created) m.dispose();
+      for (const t of createdTex) t.dispose();
     },
   };
 }
@@ -200,35 +393,65 @@ function buildNetStrandBundle(
   rimMat: THREE.Material,
 ): THREE.Group {
   const bundle = new THREE.Group();
-  const strandGeo = geo.track(new THREE.CylinderGeometry(0.024, 0.024, 1.88, 6));
   const rimTorus = new THREE.Mesh(geo.track(new THREE.TorusGeometry(0.92, 0.04, 7, 24)), rimMat);
   rimTorus.rotation.x = Math.PI / 2;
   rimTorus.position.y = 0.08;
   bundle.add(rimTorus);
 
+  // 合批 10 根交叉网绳 + 6 枚铅坠为 2 个几何体，降低场上多飞网时 Draw Calls
+  const strandProto = new THREE.CylinderGeometry(0.024, 0.024, 1.88, 6);
+  const strandParts: THREE.BufferGeometry[] = [];
+  const mat4 = new THREE.Matrix4();
+  const pos = new THREE.Vector3();
+  const quat = new THREE.Quaternion();
+  const scl = new THREE.Vector3();
+  const euler = new THREE.Euler();
+
   for (let i = -2; i <= 2; i++) {
     const off = i * 0.34;
     const lenFactor = Math.sqrt(Math.max(0.2, 1 - (off * off) / 0.96));
-    const s1 = new THREE.Mesh(strandGeo, mechMats.netRope);
-    s1.rotation.z = Math.PI / 2;
-    s1.scale.set(1, lenFactor, 1);
-    s1.position.set(0, 0.1 + (2 - Math.abs(i)) * 0.015, off);
-    bundle.add(s1);
+    const y = 0.1 + (2 - Math.abs(i)) * 0.015;
 
-    const s2 = new THREE.Mesh(strandGeo, mechMats.netRope);
-    s2.rotation.x = Math.PI / 2;
-    s2.scale.set(1, lenFactor, 1);
-    s2.position.set(off, 0.1 + (2 - Math.abs(i)) * 0.015, 0);
-    bundle.add(s2);
+    const p1 = strandProto.clone();
+    euler.set(0, 0, Math.PI / 2);
+    quat.setFromEuler(euler);
+    pos.set(0, y, off);
+    scl.set(1, lenFactor, 1);
+    mat4.compose(pos, quat, scl);
+    p1.applyMatrix4(mat4);
+    strandParts.push(p1);
+
+    const p2 = strandProto.clone();
+    euler.set(Math.PI / 2, 0, 0);
+    quat.setFromEuler(euler);
+    pos.set(off, y, 0);
+    scl.set(1, lenFactor, 1);
+    mat4.compose(pos, quat, scl);
+    p2.applyMatrix4(mat4);
+    strandParts.push(p2);
+  }
+  strandProto.dispose();
+  const mergedStrands = mergeGeometries(strandParts, false);
+  for (const p of strandParts) p.dispose();
+  if (mergedStrands) {
+    bundle.add(new THREE.Mesh(geo.track(mergedStrands), mechMats.netRope));
   }
 
-  const weightGeo = geo.track(softVolume(0.12, 0.1, 0.12, 0.9, 8));
+  const weightProto = softVolume(0.12, 0.1, 0.12, 0.9, 8);
+  const weightParts: THREE.BufferGeometry[] = [];
   for (let i = 0; i < 6; i++) {
     const a = (i / 6) * Math.PI * 2;
-    const w = new THREE.Mesh(weightGeo, mechMats.netWeight);
-    w.position.set(Math.cos(a) * 0.92, 0.06, Math.sin(a) * 0.92);
-    bundle.add(w);
+    const wp = weightProto.clone();
+    wp.translate(Math.cos(a) * 0.92, 0.06, Math.sin(a) * 0.92);
+    weightParts.push(wp);
   }
+  weightProto.dispose();
+  const mergedWeights = mergeGeometries(weightParts, false);
+  for (const p of weightParts) p.dispose();
+  if (mergedWeights) {
+    bundle.add(new THREE.Mesh(geo.track(mergedWeights), mechMats.netWeight));
+  }
+
   return bundle;
 }
 
@@ -335,29 +558,38 @@ export interface BossShockwaveRig {
   root: THREE.Group;
   torus: THREE.Mesh;
   innerRing: THREE.Mesh;
+  waveWall: THREE.Mesh;
   chargeAura: THREE.Mesh;
   wallWarnLeft: THREE.Mesh;
   wallWarnRight: THREE.Mesh;
 }
 
-/** 技能 3：总管霸王跺地 3D 扩散橙红冲击波环 + 蓄力聚能圈 + 震墙闪红警条 */
+/** 技能 3：总管霸王跺地 3D 立体拱起冲击波墙 + 地面震波光环 + 蓄力聚能圈 + 震墙闪红警条 */
 export function createBossShockwaveVisual(
   mechMats: StageMechanicMaterials,
   geo: GeometryTracker,
 ): BossShockwaveRig {
   const root = new THREE.Group();
 
-  const torus = new THREE.Mesh(geo.track(new THREE.TorusGeometry(1, 0.085, 10, 48)), mechMats.bossWaveCore);
+  const torus = new THREE.Mesh(geo.track(new THREE.TorusGeometry(1, 0.11, 8, 36)), mechMats.bossWaveCore);
   torus.rotation.x = Math.PI / 2;
-  torus.position.y = 0.18;
+  torus.position.y = 0.22;
   torus.renderOrder = 5;
 
-  const innerRing = new THREE.Mesh(geo.track(new THREE.RingGeometry(0.76, 1.0, 48)), mechMats.bossWaveGlow);
+  const innerRing = new THREE.Mesh(geo.track(new THREE.RingGeometry(0.68, 1.0, 40)), mechMats.bossWaveGlow);
   innerRing.rotation.x = -Math.PI / 2;
   innerRing.position.y = 0.06;
   innerRing.renderOrder = 4;
 
-  const chargeAura = new THREE.Mesh(geo.track(new THREE.RingGeometry(0.8, 1.45, 32)), mechMats.bossWaveGlow);
+  const waveWall = new THREE.Mesh(
+    geo.track(new THREE.CylinderGeometry(0.92, 1.06, 0.76, 28, 1, true)),
+    mechMats.bossWaveWall,
+  );
+  waveWall.position.y = 0.39;
+  waveWall.renderOrder = 6;
+  waveWall.visible = false;
+
+  const chargeAura = new THREE.Mesh(geo.track(new THREE.CircleGeometry(1.45, 36)), mechMats.bossWaveGlow);
   chargeAura.rotation.x = -Math.PI / 2;
   chargeAura.position.y = 0.05;
   chargeAura.visible = false;
@@ -370,10 +602,10 @@ export function createBossShockwaveVisual(
   wallWarnRight.position.set(WORLD_METRICS.WALL_CENTER_X, WORLD_METRICS.WALL_TOP_Y + 0.14, 0);
   wallWarnRight.visible = false;
 
-  root.add(torus, innerRing, chargeAura, wallWarnLeft, wallWarnRight);
+  root.add(torus, innerRing, waveWall, chargeAura, wallWarnLeft, wallWarnRight);
   torus.visible = false;
   innerRing.visible = false;
-  return { root, torus, innerRing, chargeAura, wallWarnLeft, wallWarnRight };
+  return { root, torus, innerRing, waveWall, chargeAura, wallWarnLeft, wallWarnRight };
 }
 
 export interface ClotheslineRig {

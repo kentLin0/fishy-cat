@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import type {
+  AudioVisualCueKind,
+  AudioVisualCueSide,
   BossAttackState,
   BossPhaseState,
   CaughtKind,
@@ -85,6 +87,7 @@ import type { AchievementId } from './achievements';
 import type { AccessibilityAndAudioSettings } from './settings';
 import { createDetailedCatModel } from './cat-models';
 import { isCatGlbReady } from './yuzi-glb';
+import { NIGHT_RIM_UNIFORM } from './auto-rig';
 import {
   createGlbVendorRig,
   isBroomGlbReady,
@@ -92,6 +95,12 @@ import {
   resolveVendorGlbId,
   type VendorGlbId,
 } from './vendor-glb';
+import {
+  STALL_PLAN_BATCH_SIZE,
+  StallPlanQueue,
+  type PrecomputedStallPlan,
+  type StallPlanSpec,
+} from './stall-plan-queue';
 import {
   ENDLESS_LEVEL_CONFIG,
   evaluateLevelClearStars,
@@ -135,7 +144,7 @@ function wallKeyToAction(key: WallKey): 'wallLeft' | 'wallRight' | 'wallUp' | 'd
   return key === 'left' ? 'wallLeft' : key === 'right' ? 'wallRight' : key === 'up' ? 'wallUp' : 'dropWall';
 }
 
-interface BroomSwatPose {
+export interface BroomSwatPose {
   armX: number;
   armY: number;
   armZ: number;
@@ -148,7 +157,7 @@ interface BroomSwatPose {
  * 商贩追击非对称挥舞扫把打猫关键帧（高举蓄力 -> 极速斜劈下砸 -> 砸落微弹 -> 回抬），
  * 首尾姿态在周期端点完全闭合以保证零跳变连贯循环。
  */
-function evalBroomSwat(u: number, intensity = 0.6): BroomSwatPose {
+export function evalBroomSwat(u: number, intensity = 0.6): BroomSwatPose {
   const k = Math.max(0, Math.min(1.25, intensity));
   const p = ((u % 1) + 1) % 1;
   const smooth = (x: number): number => {
@@ -181,11 +190,11 @@ function evalBroomSwat(u: number, intensity = 0.6): BroomSwatPose {
     spineY: -0.22 * (0.7 + 0.3 * k),
   };
   const hitPose: BroomSwatPose = {
-    armX: -0.08 + 0.16 * k,
+    armX: -0.04 + 0.22 * k,
     armY: 0.08,
-    armZ: 0.20,
-    elbowX: -0.04,
-    spineX: 0.24 + 0.10 * k,
+    armZ: 0.18,
+    elbowX: -0.02,
+    spineX: 0.26 + 0.12 * k,
     spineY: 0.24 * (0.7 + 0.3 * k),
   };
   const bouncePose: BroomSwatPose = {
@@ -234,13 +243,17 @@ interface VendorPost { vendorRig: VendorRig }
 interface StallEntity extends VendorPost {
   kind: StallKind;
   side: 'left' | 'right';
+  variant: 0 | 1;
+  planSeq: number;
   z: number;
   /** 摊位是否尚未被跳上 / 掀翻 */
   intact: boolean;
   /** 甩开该追击商贩时是否算偷到鱼（仅鱼摊为 true） */
   rewardsFish: boolean;
-  /** 是否为第 5~10 关刷出的「双倍大金鱼」鱼摊（吃掉 +2 条鱼） */
+  /** 是否为「双倍大金鱼」鱼摊（吃掉 +2 条鱼） */
   isGoldenFish: boolean;
+  /** 开局首摊（seq === 0）按 10% 概率抽签决定的金鱼标记 */
+  planFirstGolden?: boolean;
   stallRig: FishStallRig;
   /** 仅金鱼摊借用第二个岗位；普通摊不持有第二套在场模型。 */
   partner?: VendorPost;
@@ -374,6 +387,7 @@ export interface GameCallbacks {
   onHudUpdate: (hud: HudSnapshot) => void;
   onToast: (toast: ToastNotice) => void;
   onDamageFeedback?: (dir: DamageDirection, heavy: boolean) => void;
+  onAudioVisualCue?: (kind: AudioVisualCueKind, side: AudioVisualCueSide) => void;
   isBankDeliveryInFlight?: () => boolean;
   prepareFinaleDoor?: (door: THREE.Group) => void;
   onFishEarned?: (delta: number, runFishEaten: number, mode: GameMode, level: number) => void;
@@ -386,7 +400,7 @@ export interface GameCallbacks {
     level: number;
     mode: GameMode;
     score: number;
-    durationMs: number;
+    duration_ms: number;
     step: CaughtKind;
   }) => void;
   getProgress?: () => {
@@ -425,17 +439,17 @@ interface TimeOfDayPreset {
 
 const TIME_OF_DAY_PRESETS: Record<TimeOfDayKey, TimeOfDayPreset> = {
   morning: {
-    sky: '#eef4ef',
-    fogNear: 66,
-    fogFar: 160,
+    sky: '#d8eae8',
+    fogNear: 58,
+    fogFar: 134,
     hemiSky: '#fffef8',
     hemiGround: '#a6b38f',
     hemiIntensity: 1.06,
     sunColor: '#fff5dc',
-    sunIntensity: 2.65,
+    sunIntensity: 2.68,
     sunOffset: [-17, 21, 14],
-    fillColor: '#dff2ff',
-    fillIntensity: 0.36,
+    fillColor: '#cce8ff',
+    fillIntensity: 0.42,
     windowEmissive: '#5e4618',
     windowIntensity: 0.1,
     lanternColor: '#fff7de',
@@ -443,17 +457,17 @@ const TIME_OF_DAY_PRESETS: Record<TimeOfDayKey, TimeOfDayPreset> = {
     lanternIntensity: 0.18,
   },
   noon: {
-    sky: '#f7eed8',
-    fogNear: 64,
-    fogFar: 158,
+    sky: '#ecdfc2',
+    fogNear: 58,
+    fogFar: 132,
     hemiSky: '#fffdf5',
     hemiGround: '#a89872',
     hemiIntensity: 1.04,
     sunColor: '#fff6e5',
-    sunIntensity: 2.75,
+    sunIntensity: 2.78,
     sunOffset: [-13, 24, 15],
     fillColor: '#f4f7e8',
-    fillIntensity: 0.40,
+    fillIntensity: 0.4,
     windowEmissive: '#664a1a',
     windowIntensity: 0.16,
     lanternColor: '#fff5d6',
@@ -461,40 +475,40 @@ const TIME_OF_DAY_PRESETS: Record<TimeOfDayKey, TimeOfDayPreset> = {
     lanternIntensity: 0.25,
   },
   sunset: {
-    sky: '#f3caa1',
-    fogNear: 58,
-    fogFar: 148,
-    hemiSky: '#ffe3bc',
-    hemiGround: '#9f785c',
-    hemiIntensity: 1.08,
-    sunColor: '#ffbe7b',
-    sunIntensity: 2.82,
+    sky: '#e8ae7c',
+    fogNear: 50,
+    fogFar: 120,
+    hemiSky: '#ffd9a8',
+    hemiGround: '#8c624a',
+    hemiIntensity: 0.96,
+    sunColor: '#ffaf60',
+    sunIntensity: 2.48,
     sunOffset: [-20, 16, 13],
-    fillColor: '#ffd4e2',
+    fillColor: '#ffc4d8',
     fillIntensity: 0.38,
     windowEmissive: '#ffbd52',
-    windowIntensity: 0.9,
+    windowIntensity: 1.35,
     lanternColor: '#ffe79c',
     lanternEmissive: '#ffb638',
-    lanternIntensity: 1.25,
+    lanternIntensity: 1.75,
   },
   dusk: {
-    sky: '#4b446e',
-    fogNear: 52,
-    fogFar: 138,
-    hemiSky: '#a896d4',
-    hemiGround: '#634358',
-    hemiIntensity: 1.12,
-    sunColor: '#ffad66',
-    sunIntensity: 2.05,
+    sky: '#221f42',
+    fogNear: 46,
+    fogFar: 114,
+    hemiSky: '#9a8eb8',
+    hemiGround: '#6e5038',
+    hemiIntensity: 0.68,
+    sunColor: '#ffe0b2',
+    sunIntensity: 1.52,
     sunOffset: [-14, 22, 16],
-    fillColor: '#ffbc6b',
-    fillIntensity: 0.62,
-    windowEmissive: '#ffbd4a',
-    windowIntensity: 2.2,
-    lanternColor: '#ffe08a',
-    lanternEmissive: '#ff7b29',
-    lanternIntensity: 2.95,
+    fillColor: '#f5d5ad',
+    fillIntensity: 0.50,
+    windowEmissive: '#ffc658',
+    windowIntensity: 2.85,
+    lanternColor: '#ffe596',
+    lanternEmissive: '#ff852e',
+    lanternIntensity: 3.5,
   },
 };
 
@@ -520,17 +534,32 @@ export class CatGoingOutGame {
   private readonly mats: MaterialLibrary;
   private readonly geo = new GeometryTracker();
   private stallGeo = new GeometryTracker();
-  private builtStallPattern: readonly StallKind[] | null = null;
 
   private readonly hemi: THREE.HemisphereLight;
   private readonly sunLight: THREE.DirectionalLight;
   private readonly fillLight = new THREE.DirectionalLight('#f4f7e8', 0.55);
+  private readonly fillTarget = new THREE.Object3D();
+  private readonly baseFillColor = new THREE.Color('#f4f7e8');
+  private readonly introKeyColor = new THREE.Color('#ffe8c8');
+  private readonly titleDuskCatColor = new THREE.Color('#ffd698');
+  private readonly fillTargetPos = new THREE.Vector3();
+  private readonly fillSourcePos = new THREE.Vector3();
+  private readonly fillTargetGoal = new THREE.Vector3();
+  private readonly fillSourceGoal = new THREE.Vector3();
+  private readonly dayWhiteCol = new THREE.Color('#ffffff');
+  private readonly duskLawnCol = new THREE.Color('#66737a');
+  private readonly duskCanopyCol = new THREE.Color('#75808a');
+  private readonly dayCloudCol = new THREE.Color('#fbf9f0');
+  private readonly duskCloudCol = new THREE.Color('#38366a');
   private baseFillIntensity = 0.55;
+  private finaleFillBoost = 0;
+  private lastNightFactor = 0;
+  private titleNightDimFactor = 0;
   private currentTimeOfDayKey: TimeOfDayKey | '' = '';
   private readonly sunTarget: THREE.Object3D;
   private readonly sunBaseOffset = new THREE.Vector3(-13, 24, 15);
-  private readonly shadowSpan = 42;
-  private readonly shadowMapSize = 2048;
+  private readonly shadowSpan = 96;
+  private shadowMapSize = 2048;
   private readonly lightForward = new THREE.Vector3();
   private readonly lightRight = new THREE.Vector3();
   private readonly lightUp = new THREE.Vector3();
@@ -544,6 +573,11 @@ export class CatGoingOutGame {
   private readonly segments: Array<{ group: THREE.Group; z: number }> = [];
   private readonly muralRunSeed: number;
   private readonly stalls: StallEntity[] = [];
+  private readonly stallPlanQueue = new StallPlanQueue(STALL_PLAN_BATCH_SIZE);
+  private readonly freeStallRigs = new Map<string, FishStallRig[]>();
+  private readonly freeVendorRigs = new Map<StallKind, VendorRig[]>();
+  private readonly expiredStallsBuf: StallEntity[] = [];
+  private stallReplenishedCount = 0;
   private readonly chasers: Chaser[] = [];
   private readonly chaserAtStall = new Map<VendorPost, Chaser>();
   private readonly freeGoldPosts: VendorPost[] = [];
@@ -580,6 +614,9 @@ export class CatGoingOutGame {
   private relaxedWallBeat = false;
 
   private cat: CatRig;
+  private readonly catFootHaloTex: THREE.CanvasTexture;
+  private readonly catFootHaloMat: THREE.MeshBasicMaterial;
+  private readonly catFootHalo: THREE.Mesh;
   private activeCatId: CatId = DEFAULT_CAT_ID;
   private shopShowcase = false;
   private shopSpinOffset = 0;
@@ -622,18 +659,18 @@ export class CatGoingOutGame {
   private get stealCapacity(): number {
     return Math.max(1, getCatDefinition(this.activeCatId).stealCapacity);
   }
-  /** 嘴里食物槽已满：不能再上鱼摊或面包摊，但可经过水果/蔬菜摊，或被抢回/送鱼腾出槽位后继续上桌。 */
+  /** 嘴里食物槽已满：不能再上鱼摊或面包摊，但可经过或主动踩水果/蔬菜摊反制，或被抢回/送鱼腾出槽位后继续上桌。 */
   private get stealLimitReached(): boolean {
-    return this.loot.count >= this.stealCapacity;
+    return this.loot.isFull(this.stealCapacity);
   }
   /** 跳上墙全过程（含扑向安全墙和飞向电墙）以及墙头奔跑期间对地面/墙根攻击完全免疫。 */
   private isWallImmune(): boolean {
     return this.onWall || this.pendingElectrocuteSide !== null;
   }
-  /** 本趟落地期间内触发过上桌偷窃的总次数（无论上的是鱼/面包还是果蔬，满容量触发固定 10m 民愤）。 */
+  /** 嘴里叼着的鱼与面包总数达到当前猫咪容量上限时激发 10m 民愤（踩水果摊、蔬菜摊不占嘴部容量也不激发民愤）。 */
   private isOutrageActive(): boolean {
     if (this.phase !== 'playing' || this.levelClearPending || this.isWallImmune()) return false;
-    return this.stealLimitReached || this.tableHopCount >= this.stealCapacity;
+    return this.stealLimitReached;
   }
   private get outrageAggroRadius(): number {
     return Math.max(4, this.config.outrageAggroRadius ?? CatGoingOutGame.DEFAULT_OUTRAGE_AGGRO_RADIUS);
@@ -650,6 +687,7 @@ export class CatGoingOutGame {
   private tableLeapStall: StallEntity | null = null;
   private tableHopCount = 0;
   private hopTableBufferTimer = 0;
+  private climbWallBufferTimer = 0;
   private nearHopStall: StallEntity | null = null;
   private spilledStalls = 0;
   private wrongStallsHit = 0;
@@ -683,6 +721,7 @@ export class CatGoingOutGame {
     time: number;
     wallStartZ: number;
     wallCruiseSpeed: number;
+    extraSprintZ: number;
     jumpAt: number;
     jumpApexAt: number;
     jumpFallDuration: number;
@@ -764,11 +803,18 @@ export class CatGoingOutGame {
   private bossStaggers = 0;
   private bossSplashPlayed = false;
   private bossWindowWasOpen = false;
+  private endlessBossQuakeActive = false;
+  private endlessBossQuakeTimer = 0;
+  private endlessBossQuakeStomps = 0;
   private bossIntroActive = false;
   private bossIntroTime = 0;
   private bossIntroStompCount = 0;
   private bossIntroSmokeTimer = 0;
   private bossSmokeTimer = 0;
+  private bossSwatPhase = 0;
+  private bossSwatStrike = 0;
+  private bossNearWarned = false;
+  private bossPursuitRamp = 0;
   private readonly quakeState: SpringQuakeState = createSpringQuakeState();
   private lastEndlessStage: 0 | 1 | 2 | 3 | 4 = 0;
   private mechGlowPulse = 0;
@@ -916,10 +962,10 @@ export class CatGoingOutGame {
     this.currentLevelConfig = getLevelConfig(callbacks.getProgress?.().currentLevel ?? 1);
     this.activeCatId = options.initialCatId ?? this.getEffectiveSelectedCatId();
 
-    // 暖奶油日光天幕与柔和远景雾（呼应绘本微缩风）
+    // 暖奶油日光天幕与柔和远景雾（呼应绘本微缩风：雾远边界远低于远裁面，保证尽头完全融于天色无硬截断）
     this.scene.background = new THREE.Color(config.background);
-    this.scene.fog = new THREE.Fog(config.background, 64, 158);
-    this.camera.far = Math.min(this.camera.far, this.scene.fog.far);
+    this.scene.fog = new THREE.Fog(config.background, 58, 132);
+    this.camera.far = 225;
     this.camera.updateProjectionMatrix();
 
     // 柔和奶油日光三点布光
@@ -927,6 +973,8 @@ export class CatGoingOutGame {
     this.scene.add(this.hemi);
 
     this.fillLight.position.set(12, 13, 16);
+    this.scene.add(this.fillTarget);
+    this.fillLight.target = this.fillTarget;
     this.scene.add(this.fillLight);
 
     this.sunLight = new THREE.DirectionalLight('#fff6e5', 2.65);
@@ -938,10 +986,10 @@ export class CatGoingOutGame {
     this.sunLight.shadow.camera.top = halfSpan;
     this.sunLight.shadow.camera.bottom = -halfSpan;
     this.sunLight.shadow.camera.near = 2;
-    this.sunLight.shadow.camera.far = 80;
-    this.sunLight.shadow.bias = -0.00035;
-    this.sunLight.shadow.normalBias = 0.02;
-    this.sunLight.shadow.radius = 2.8;
+    this.sunLight.shadow.camera.far = 180;
+    this.sunLight.shadow.bias = -0.00045;
+    this.sunLight.shadow.normalBias = 0.03;
+    this.sunLight.shadow.radius = 2.4;
 
     this.sunTarget = new THREE.Object3D();
     this.scene.add(this.sunTarget);
@@ -963,7 +1011,7 @@ export class CatGoingOutGame {
     this.reduceFlashing = this.reducedMotion;
     this.cameraShakeEnabled = !this.reducedMotion;
     this.fx = new ParticlePool(280);
-    this.scene.add(this.fx.mesh);
+    this.scene.add(this.fx.mesh, this.fx.softMesh);
     this.floatScore = new FloatingScore();
     this.scene.add(this.floatScore.sprite);
     this.shake = new CameraShake(this.reducedMotion ? 0 : 1);
@@ -974,9 +1022,41 @@ export class CatGoingOutGame {
       this.buildNextStreetSegments(WORLD_METRICS.SEGMENT_COUNT);
     }
 
-    // 构建主角小猫（支持五只精细建模猫咪热切换）
+    // 构建主角脚下双层同心接触暗影 + 柔暖定位光环（NormalBlending：白昼内圈暖褐稳托剪影，夜晚外圈金环清晰高亮）
+    const haloCanvas = document.createElement('canvas');
+    haloCanvas.width = 64;
+    haloCanvas.height = 64;
+    const hctx = haloCanvas.getContext('2d')!;
+    const hGrad = hctx.createRadialGradient(32, 32, 2, 32, 32, 31);
+    hGrad.addColorStop(0.0, 'rgba(58, 34, 14, 0.72)');
+    hGrad.addColorStop(0.36, 'rgba(58, 34, 14, 0.34)');
+    hGrad.addColorStop(0.46, 'rgba(58, 34, 14, 0.08)');
+    hGrad.addColorStop(0.54, 'rgba(255, 236, 172, 0.36)');
+    hGrad.addColorStop(0.72, 'rgba(255, 236, 172, 0.62)');
+    hGrad.addColorStop(0.88, 'rgba(255, 236, 172, 0.18)');
+    hGrad.addColorStop(1.0, 'rgba(255, 236, 172, 0)');
+    hctx.fillStyle = hGrad;
+    hctx.fillRect(0, 0, 64, 64);
+    this.catFootHaloTex = new THREE.CanvasTexture(haloCanvas);
+    this.catFootHaloTex.colorSpace = THREE.SRGBColorSpace;
+    this.catFootHaloMat = new THREE.MeshBasicMaterial({
+      color: '#ffffff',
+      map: this.catFootHaloTex,
+      transparent: true,
+      opacity: 0.58,
+      blending: THREE.NormalBlending,
+      depthWrite: false,
+    });
+    const haloGeo = this.geo.track(new THREE.PlaneGeometry(2.35, 2.35));
+    haloGeo.rotateX(-Math.PI / 2);
+    this.catFootHalo = new THREE.Mesh(haloGeo, this.catFootHaloMat);
+    this.catFootHalo.position.set(0, 0.014, 0);
+    this.catFootHalo.renderOrder = 1;
+    this.catFootHalo.castShadow = false;
+    this.catFootHalo.receiveShadow = false;
+
     this.cat = createDetailedCatModel(this.activeCatId, this.mats);
-    this.cat.root.add(this.catLightningArcs.root);
+    this.attachCatAccessories();
     this.scene.add(this.cat.root);
 
     // 构建当前关卡对应的市井商贩池（不同关卡动态切换鱼摊与错摊编排）
@@ -1023,13 +1103,13 @@ export class CatGoingOutGame {
       });
     }
 
-    // 构建飘浮天际的柔和粘土白云
+    // 构建飘浮在平视天际高空的柔和粘土白云（仅在平视首页/封面显示，避免俯视视角与草地重合）
     for (let i = 0; i < 6; i++) {
       const side = i % 2 === 0 ? -1 : 1;
       const mesh = createCloudMesh(this.mats, this.geo, 0.9 + (i % 3) * 0.24);
-      const baseX = side * (14.5 + (i % 3) * 2.6);
-      const y = 9.8 + (i % 2) * 1.4;
-      const z = -12 - i * 28;
+      const baseX = side * (22 + (i % 3) * 4.2);
+      const y = 14.5 + (i % 2) * 2.2;
+      const z = -38 - i * 24;
       mesh.position.set(baseX, y, z);
       this.scene.add(mesh);
       this.clouds.push({ mesh, baseX, y, z, driftPhase: i * 1.3 });
@@ -1136,56 +1216,226 @@ export class CatGoingOutGame {
       if (s.partner) releaseVendorRig(s.partner.vendorRig);
     }
     for (const post of this.freeGoldPosts) releaseVendorRig(post.vendorRig);
+    for (const list of this.freeStallRigs.values()) {
+      for (const rig of list) rig.root.removeFromParent();
+    }
+    for (const list of this.freeVendorRigs.values()) {
+      for (const rig of list) releaseVendorRig(rig);
+    }
+    this.freeStallRigs.clear();
+    this.freeVendorRigs.clear();
     this.stalls.length = this.freeGoldPosts.length = 0;
     this.stallGeo.dispose();
   }
 
-  /** 按当前关卡的摊位编排构建/刷新 14 个摊位与摊主（切关时安全释放旧摊位几何体，零内存泄漏） */
-  private rebuildStallsForLevel(levelCfg: LevelConfig): void {
-    if (this.builtStallPattern === levelCfg.stallPattern && this.stalls.length === levelCfg.stallPattern.length) {
-      return;
-    }
-    this.clearStallModels();
-    this.stallGeo = new GeometryTracker();
-
-    const pattern = levelCfg.stallPattern;
-    for (let i = 0; i < pattern.length; i++) {
-      const side: 'left' | 'right' = i % 2 === 0 ? 'left' : 'right';
-      const variant: 0 | 1 = i % 4 < 2 ? 0 : 1;
-      const kind = pattern[i];
-      const stallRig = createFishStallModel(this.mats, this.stallGeo, side, variant, kind);
-      const vendorRig = this.buildVendorRig(this.stallGeo, variant, false, kind);
-      this.scene.add(stallRig.root, vendorRig.root);
-      this.stalls.push({
-        kind,
-        side,
-        z: 0,
-        intact: true,
-        rewardsFish: false,
-        isGoldenFish: false,
-        stallRig,
-        vendorRig,
-        vendorState: 'idle',
-        vendorX: 0,
-        vendorZ: 0,
-        enragedSprint: false,
-        alertTimer: 0,
-        chaseElapsed: 0,
-        spillActive: false,
-        spillTime: 0,
-        frenzyFlipped: false,
-        frenzyFlipTime: 0,
-        frenzyFlipDir: side === 'left' ? -1 : 1,
-        animPhase: i * 1.1,
-        alertPop: 1,
-        steamTimer: 0,
-        fishFlop: i * 0.73,
-      });
-    }
-    this.builtStallPattern = pattern;
+  private stallRigPoolKey(side: 'left' | 'right', kind: StallKind, variant: 0 | 1): string {
+    return kind === 'fish' ? `${side}:fish:${variant}` : `${side}:${kind}:0`;
   }
 
-  /** 将全部 14 个摊位与摊主摆放到两侧人行道正确 Z 轴位置，防止重建后堆叠在马路正中央 (0,0,0) */
+  private acquireStallRig(side: 'left' | 'right', kind: StallKind, variant: 0 | 1): FishStallRig {
+    const key = this.stallRigPoolKey(side, kind, variant);
+    const bucket = this.freeStallRigs.get(key);
+    if (bucket && bucket.length > 0) {
+      return bucket.pop()!;
+    }
+    const rig = createFishStallModel(this.mats, this.stallGeo, side, kind === 'fish' ? variant : 0, kind);
+    this.scene.add(rig.root);
+    return rig;
+  }
+
+  private releaseStallRig(side: 'left' | 'right', kind: StallKind, variant: 0 | 1, rig: FishStallRig): void {
+    rig.root.visible = false;
+    const key = this.stallRigPoolKey(side, kind, variant);
+    let bucket = this.freeStallRigs.get(key);
+    if (!bucket) {
+      bucket = [];
+      this.freeStallRigs.set(key, bucket);
+    }
+    bucket.push(rig);
+  }
+
+  private acquireVendorRig(kind: StallKind, variant: 0 | 1): VendorRig {
+    const bucket = this.freeVendorRigs.get(kind);
+    if (bucket && bucket.length > 0) {
+      const glbIdx = bucket.findIndex((r) => r.isGlbBacked);
+      if (glbIdx >= 0) {
+        const [rig] = bucket.splice(glbIdx, 1);
+        return rig;
+      }
+      return bucket.pop()!;
+    }
+    const rig = this.buildVendorRig(this.stallGeo, variant, false, kind);
+    this.scene.add(rig.root);
+    return rig;
+  }
+
+  private releaseVendorRigToPool(kind: StallKind, rig: VendorRig): void {
+    rig.root.visible = false;
+    rig.angryBrows.visible = false;
+    rig.alertMark.visible = false;
+    let bucket = this.freeVendorRigs.get(kind);
+    if (!bucket) {
+      bucket = [];
+      this.freeVendorRigs.set(kind, bucket);
+    }
+    bucket.push(rig);
+  }
+
+  private applyStallPlan(stall: StallEntity, plan: PrecomputedStallPlan): void {
+    this.detachBorrower(stall);
+    if (stall.partner) {
+      this.detachBorrower(stall.partner);
+      stall.partner.vendorRig.root.visible = false;
+      stall.partner.vendorRig.root.removeFromParent();
+      this.freeGoldPosts.push(stall.partner);
+      stall.partner = undefined;
+    }
+
+    const oldRigKey = this.stallRigPoolKey(stall.side, stall.kind, stall.variant);
+    const nextRigKey = this.stallRigPoolKey(plan.side, plan.kind, plan.variant);
+    if (oldRigKey !== nextRigKey) {
+      this.releaseStallRig(stall.side, stall.kind, stall.variant, stall.stallRig);
+      stall.stallRig = this.acquireStallRig(plan.side, plan.kind, plan.variant);
+    }
+    if (stall.kind !== plan.kind) {
+      this.releaseVendorRigToPool(stall.kind, stall.vendorRig);
+      stall.vendorRig = this.acquireVendorRig(plan.kind, plan.variant);
+    }
+
+    stall.kind = plan.kind;
+    stall.side = plan.side;
+    stall.variant = plan.variant;
+    stall.planSeq = plan.seq;
+    stall.planFirstGolden = Boolean(plan.firstStallGolden);
+    stall.frenzyFlipDir = plan.side === 'left' ? -1 : 1;
+  }
+
+  /** 在开局前确保各类摊台及商贩模型池具备隐藏备用件，跑动途中补摊零实时新建几何与着色器编译。 */
+  private prewarmStallPools(): void {
+    const stallSpecs: ReadonlyArray<readonly [StallKind, 0 | 1]> = [
+      ['fish', 0],
+      ['fish', 1],
+      ['fruit', 0],
+      ['veggie', 0],
+      ['bakery', 0],
+    ];
+    for (const side of ['left', 'right'] as const) {
+      for (const [kind, variant] of stallSpecs) {
+        const key = this.stallRigPoolKey(side, kind, variant);
+        let bucket = this.freeStallRigs.get(key);
+        if (!bucket) {
+          bucket = [];
+          this.freeStallRigs.set(key, bucket);
+        }
+        while (bucket.length < 2) {
+          const rig = createFishStallModel(this.mats, this.stallGeo, side, variant, kind);
+          rig.root.visible = false;
+          this.scene.add(rig.root);
+          bucket.push(rig);
+        }
+      }
+    }
+
+    const vendorKinds: readonly StallKind[] = ['fish', 'fruit', 'veggie', 'bakery'];
+    for (const kind of vendorKinds) {
+      let bucket = this.freeVendorRigs.get(kind);
+      if (!bucket) {
+        bucket = [];
+        this.freeVendorRigs.set(kind, bucket);
+      }
+      while (bucket.length < 3) {
+        const rig = this.buildVendorRig(this.stallGeo, 0, false, kind);
+        rig.root.visible = false;
+        this.scene.add(rig.root);
+        bucket.push(rig);
+      }
+    }
+  }
+
+  private buildStallPlanSpec(levelCfg: LevelConfig): StallPlanSpec {
+    return {
+      level: this.isEndlessMode() ? 0 : levelCfg.level,
+      isTutorial: levelCfg.isTutorial,
+      basePattern: levelCfg.stallPattern,
+    };
+  }
+
+  private buildPreviewStallPlans(levelCfg: LevelConfig): PrecomputedStallPlan[] {
+    const base = levelCfg.stallPattern;
+    const plans: PrecomputedStallPlan[] = [];
+    for (let i = 0; i < STALL_PLAN_BATCH_SIZE; i++) {
+      plans.push({
+        seq: i,
+        kind: base[i % base.length],
+        side: i % 2 === 0 ? 'left' : 'right',
+        variant: i % 4 < 2 ? 0 : 1,
+      });
+    }
+    return plans;
+  }
+
+  private ensureStallSlotsCreated(initialPlans: readonly PrecomputedStallPlan[]): void {
+    if (this.stalls.length === 0) {
+      for (let i = 0; i < initialPlans.length; i++) {
+        const plan = initialPlans[i];
+        const stallRig = this.acquireStallRig(plan.side, plan.kind, plan.variant);
+        const vendorRig = this.acquireVendorRig(plan.kind, plan.variant);
+        this.stalls.push({
+          kind: plan.kind,
+          side: plan.side,
+          variant: plan.variant,
+          planSeq: plan.seq,
+          z: 0,
+          intact: true,
+          rewardsFish: false,
+          isGoldenFish: false,
+          planFirstGolden: Boolean(plan.firstStallGolden),
+          stallRig,
+          vendorRig,
+          vendorState: 'idle',
+          vendorX: 0,
+          vendorZ: 0,
+          enragedSprint: false,
+          alertTimer: 0,
+          chaseElapsed: 0,
+          spillActive: false,
+          spillTime: 0,
+          frenzyFlipped: false,
+          frenzyFlipTime: 0,
+          frenzyFlipDir: plan.side === 'left' ? -1 : 1,
+          animPhase: i * 1.1,
+          alertPop: 1,
+          steamTimer: 0,
+          fishFlop: i * 0.73,
+        });
+      }
+      return;
+    }
+
+    for (let i = 0; i < this.stalls.length && i < initialPlans.length; i++) {
+      this.applyStallPlan(this.stalls[i], initialPlans[i]);
+    }
+  }
+
+  /**
+   * 按 20 个一组构建并切换场上摊位与商贩：
+   * - 游玩开局前（randomizeRun = true）提前随机算好首批 20 个与队列待补 20 个摊位并预热模型池；
+   * - 首页标题预览（randomizeRun = false）使用确定性序列保持封面构图稳定。
+   */
+  private rebuildStallsForLevel(levelCfg: LevelConfig, randomizeRun = false): void {
+    const plans = randomizeRun
+      ? this.stallPlanQueue.prepareRun(this.buildStallPlanSpec(levelCfg))
+      : this.buildPreviewStallPlans(levelCfg);
+    if (randomizeRun) {
+      this.stallReplenishedCount = 0;
+    }
+    this.ensureStallSlotsCreated(plans);
+    if (randomizeRun) {
+      this.prewarmStallPools();
+    }
+  }
+
+  /** 将全部 20 个摊位与摊主摆放到两侧人行道正确 Z 轴位置，防止重建后堆叠在马路正中央 (0,0,0) */
   private layoutStallsForLevel(levelCfg: LevelConfig, allowGolden: boolean): void {
     const firstStallZ = levelCfg.isTutorial ? -17.5 : -15;
     for (let i = 0; i < this.stalls.length; i++) {
@@ -1202,11 +1452,14 @@ export class CatGoingOutGame {
     }
     const aspect = Math.max(0.4, this.camera.aspect);
     const portraitFactor = clamp((1.15 - aspect) / 0.65, 0, 1);
+    const narrowPortrait = clamp((0.72 - aspect) / 0.28, 0, 1);
     const wideFactor = clamp((aspect - 1.7) / 0.5, 0, 1);
-    // 落在平坦马路内侧（道路左缘 -3.10 以右留出充足余量），杜绝前爪卡穿人行道台阶并避开居中卡片
-    const landX = THREE.MathUtils.lerp(-2.34, -2.50, wideFactor);
-    const tx = THREE.MathUtils.lerp(landX, -0.58, portraitFactor);
-    const tz = THREE.MathUtils.lerp(2.05, 2.35, portraitFactor);
+    // 落在平坦马路内侧（道路左缘 -3.10 以右留出充足余量），横屏避开左邻卡、竖屏落于分页圆点与 Play 木牌之间空地
+    const landX = THREE.MathUtils.lerp(-2.58, -2.74, wideFactor);
+    const portraitX = THREE.MathUtils.lerp(-0.54, -0.32, narrowPortrait);
+    const portraitZ = THREE.MathUtils.lerp(1.78, 1.90, narrowPortrait);
+    const tx = THREE.MathUtils.lerp(landX, portraitX, portraitFactor);
+    const tz = THREE.MathUtils.lerp(2.14, portraitZ, portraitFactor);
     this.cat.root.position.set(tx, 0, tz);
   }
 
@@ -1226,6 +1479,18 @@ export class CatGoingOutGame {
     this.applyTimeOfDayLighting(true);
     this.rebuildStallsForLevel(nextCfg);
     this.layoutStallsForLevel(nextCfg, false);
+    if (this.bossRig) {
+      this.bossRig.root.visible = false;
+      this.bossRig.alertMark.visible = false;
+      this.bossRig.angryBrows.visible = false;
+    }
+    for (const s of this.stalls) {
+      s.vendorRig.alertMark.visible = false;
+      if (s.partner) s.partner.vendorRig.alertMark.visible = false;
+    }
+    for (const p of this.patrols) {
+      p.rig.alertMark.visible = false;
+    }
     this.emitHud();
   }
 
@@ -1236,6 +1501,7 @@ export class CatGoingOutGame {
     this.cameraShakeEnabled = settings.cameraShake;
     this.wallAudioOffsetSec = clamp(settings.audioOffsetMs ?? 0, -150, 150) * 0.001;
     this.relaxedWallBeat = Boolean(settings.relaxedWallBeat);
+    this.floatScore.setSuppressed(Boolean(settings.zeroHud));
     this.shake.setIntensity(settings.cameraShake && !this.reducedMotion ? 1 : 0);
   }
 
@@ -1253,6 +1519,11 @@ export class CatGoingOutGame {
 
   playRewardTickSound(progress01 = 0.5): void {
     this.audio.playRewardTick(progress01);
+  }
+
+  playUiTapSound(): void {
+    this.audio.unlock();
+    this.audio.playUiTap();
   }
 
   private getPresetSkyHex(key: TimeOfDayKey): string {
@@ -1285,10 +1556,18 @@ export class CatGoingOutGame {
     } else {
       this.scene.background = this.todSkyCol.clone();
     }
+    const nightFactorFor = (k: TimeOfDayKey): number => (k === 'dusk' ? 1 : k === 'sunset' ? 0.42 : 0);
+    const nf = THREE.MathUtils.lerp(nightFactorFor(fromKey), nightFactorFor(toKey), e);
+    const titleNightDim = this.phase === 'title' && !this.shopShowcase && !this.coverShowcase ? nf : 0;
+    this.lastNightFactor = nf;
+    this.titleNightDimFactor = titleNightDim;
+
     if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.copy(this.todSkyCol);
-      this.scene.fog.near = THREE.MathUtils.lerp(a.fogNear, b.fogNear, e);
-      this.scene.fog.far = THREE.MathUtils.lerp(a.fogFar, b.fogFar, e);
+      const baseFogNear = THREE.MathUtils.lerp(a.fogNear, b.fogNear, e);
+      const baseFogFar = THREE.MathUtils.lerp(a.fogFar, b.fogFar, e);
+      this.scene.fog.near = THREE.MathUtils.lerp(baseFogNear, 24, titleNightDim * 0.85);
+      this.scene.fog.far = THREE.MathUtils.lerp(baseFogFar, 116, titleNightDim * 0.85);
     }
 
     this.todColA.set(a.hemiSky);
@@ -1297,12 +1576,12 @@ export class CatGoingOutGame {
     this.todColA.set(a.hemiGround);
     this.todColB.set(b.hemiGround);
     this.hemi.groundColor.copy(this.todColA).lerp(this.todColB, e);
-    this.hemi.intensity = THREE.MathUtils.lerp(a.hemiIntensity, b.hemiIntensity, e);
+    this.hemi.intensity = THREE.MathUtils.lerp(a.hemiIntensity, b.hemiIntensity, e) * (1 - 0.26 * titleNightDim);
 
     this.todColA.set(a.sunColor);
     this.todColB.set(b.sunColor);
     this.sunLight.color.copy(this.todColA).lerp(this.todColB, e);
-    this.sunLight.intensity = THREE.MathUtils.lerp(a.sunIntensity, b.sunIntensity, e);
+    this.sunLight.intensity = THREE.MathUtils.lerp(a.sunIntensity, b.sunIntensity, e) * (1 - 0.28 * titleNightDim);
     this.sunBaseOffset.set(
       THREE.MathUtils.lerp(a.sunOffset[0], b.sunOffset[0], e),
       THREE.MathUtils.lerp(a.sunOffset[1], b.sunOffset[1], e),
@@ -1314,9 +1593,9 @@ export class CatGoingOutGame {
 
     this.todColA.set(a.fillColor);
     this.todColB.set(b.fillColor);
-    this.fillLight.color.copy(this.todColA).lerp(this.todColB, e);
+    this.baseFillColor.copy(this.todColA).lerp(this.todColB, e);
     this.baseFillIntensity = THREE.MathUtils.lerp(a.fillIntensity, b.fillIntensity, e);
-    this.fillLight.intensity = this.baseFillIntensity;
+    this.syncDynamicFillLight();
 
     this.todColA.set(a.windowEmissive);
     this.todColB.set(b.windowEmissive);
@@ -1330,7 +1609,21 @@ export class CatGoingOutGame {
     this.todColB.set(b.lanternEmissive);
     this.mats.lanternGlow.emissive.copy(this.todColA).lerp(this.todColB, e);
     this.mats.lanternGlow.emissiveIntensity = THREE.MathUtils.lerp(a.lanternIntensity, b.lanternIntensity, e);
+    this.mats.yardGrass.color.copy(this.dayWhiteCol).lerp(this.duskLawnCol, nf);
+    this.mats.canopyPalette.color.copy(this.dayWhiteCol).lerp(this.duskCanopyCol, nf);
+    this.mats.cloud.color.copy(this.dayCloudCol).lerp(this.duskCloudCol, nf);
     this.horizonBackdrop.applyTint(this.todSkyCol);
+
+    this.scene.environmentIntensity = THREE.MathUtils.lerp(0.42, 0.08, nf) * (1 - 0.32 * titleNightDim);
+    const glowOpacity = THREE.MathUtils.clamp(nf * 0.58, 0, 0.60);
+    this.mats.nightLampPool.opacity = glowOpacity;
+    const showNightGlow = glowOpacity > 0.03;
+    for (let i = 0; i < this.segments.length; i++) {
+      const gm = this.segments[i].group.userData.nightGlowMesh as THREE.Object3D | undefined;
+      if (gm && gm.visible !== showNightGlow) {
+        gm.visible = showNightGlow;
+      }
+    }
   }
 
   private resolveTimeOfDayKey(): TimeOfDayKey {
@@ -1358,11 +1651,209 @@ export class CatGoingOutGame {
     this.audio.unlock();
   }
 
+  /** 仅加载首页关键摊位核心鱼道具 GLB，消除揭幕首秒桌面几何鱼替身 */
+  preloadEssentialMarketProps(anisotropy: number): Promise<void> {
+    return this.mats.marketProps.preloadEssential(['fish'], anisotropy);
+  }
+
+  /**
+   * 等待全部 6 张外墙粉笔画贴图下载解码完成并预先上传至 GPU 显存（带软超时防异常离线死锁），
+   * 确保揭幕首帧及远景房屋进入画面前粉笔画已 100% 就绪、零延迟、零着色器重编译。
+   */
+  async preloadChalkMurals(renderer?: THREE.WebGLRenderer, timeoutMs = 6000): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        this.mats.chalkMurals.ready,
+        new Promise<void>((resolve) => {
+          timer = setTimeout(resolve, timeoutMs);
+        }),
+      ]);
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+    if (this.disposed || !renderer) return;
+    for (const tex of this.mats.chalkMurals.textures) {
+      renderer.initTexture(tex);
+    }
+  }
+
+  /** 返回 6 张粉笔画材质加载与可见街段中墙画/栏杆可见性统计（供只读健康检查与测试使用）。 */
+  getChalkMuralReadiness(): {
+    totalMaterials: number;
+    loadedMaterials: number;
+    visibleMaterials: number;
+    visibleSegments: number;
+    hiddenMuralsInVisibleSegments: number;
+    hiddenFencesInVisibleSegments: number;
+  } {
+    let loadedMaterials = 0;
+    let visibleMaterials = 0;
+    for (const entry of this.mats.chalkMurals.entries) {
+      const mat = entry.material;
+      const img = mat.map?.image as { width?: number; naturalWidth?: number } | undefined;
+      if (mat.map && ((img?.naturalWidth ?? img?.width ?? 0) > 0 || mat.map.image != null)) {
+        loadedMaterials++;
+      }
+      if (mat.visible) visibleMaterials++;
+    }
+    let visibleSegments = 0;
+    let hiddenMuralsInVisibleSegments = 0;
+    let hiddenFencesInVisibleSegments = 0;
+    for (const seg of this.segments) {
+      if (!seg.group.visible) continue;
+      visibleSegments++;
+      const decals = seg.group.userData.muralDecals as THREE.Object3D[] | undefined;
+      if (decals) {
+        for (const d of decals) {
+          if (!d.visible) hiddenMuralsInVisibleSegments++;
+        }
+      }
+      const fences = seg.group.userData.fenceInsts as THREE.Object3D[] | undefined;
+      if (fences) {
+        for (const f of fences) {
+          if (!f.visible) hiddenFencesInVisibleSegments++;
+        }
+      }
+    }
+    return {
+      totalMaterials: this.mats.chalkMurals.entries.length,
+      loadedMaterials,
+      visibleMaterials,
+      visibleSegments,
+      hiddenMuralsInVisibleSegments,
+      hiddenFencesInVisibleSegments,
+    };
+  }
+
+  /** 返回当前视口范围（dz ∈ [-4, 50]）内所有阴影投射与景物可见性统计（供只读健康检查与实机审计使用）。 */
+  getShadowAndVisibilityReadiness(): {
+    shadowSpan: number;
+    shadowCameraFar: number;
+    shadowCenterLead: number;
+    missingShadowSegments: number;
+    missingShadowStalls: number;
+    missingShadowVendors: number;
+    missingShadowPatrols: number;
+    missingShadowChasers: number;
+    hiddenPropsInVisibleStalls: number;
+    hiddenBuntingInVisibleSegments: number;
+    hiddenFencesInVisibleSegments: number;
+    hiddenMuralsInVisibleSegments: number;
+  } {
+    const camZ = this.camera.position.z;
+    const isPlaying = this.phase === 'playing';
+    let missingShadowSegments = 0;
+    let hiddenBuntingInVisibleSegments = 0;
+    let hiddenFencesInVisibleSegments = 0;
+    let hiddenMuralsInVisibleSegments = 0;
+    for (const seg of this.segments) {
+      if (!seg.group.visible) continue;
+      const segDz = camZ - seg.z;
+      if (segDz < -4 || segDz > 50) continue;
+      const casters = seg.group.userData.shadowCasters as THREE.Object3D[] | undefined;
+      if (casters && casters.some((m) => !m.castShadow)) missingShadowSegments++;
+      const decals = seg.group.userData.muralDecals as THREE.Object3D[] | undefined;
+      if (decals) {
+        for (const d of decals) {
+          if (!d.visible) hiddenMuralsInVisibleSegments++;
+        }
+      }
+      const fences = seg.group.userData.fenceInsts as THREE.Object3D[] | undefined;
+      if (fences) {
+        for (const f of fences) {
+          if (!f.visible) hiddenFencesInVisibleSegments++;
+        }
+      }
+      const bunting = seg.group.userData.buntingGroup as THREE.Object3D | undefined;
+      const hideForTitle = this.phase === 'title' && !this.shopShowcase && segDz < 27 && segDz > -18;
+      if (bunting && !bunting.visible && (isPlaying || !hideForTitle)) {
+        hiddenBuntingInVisibleSegments++;
+      }
+    }
+
+    const vendorMissingShadow = (rig: VendorRig): boolean => {
+      if (!rig.bodyGroup.visible) return true;
+      if (rig.shadowMeshes && rig.shadowMeshes.length > 0) {
+        return rig.shadowMeshes.some((m) => !m.castShadow);
+      }
+      let missing = false;
+      rig.bodyGroup.traverse((n) => {
+        const m = n as THREE.Mesh;
+        if (m.isMesh && !m.userData?.noCastShadow && !m.castShadow) missing = true;
+      });
+      return missing;
+    };
+
+    let missingShadowStalls = 0;
+    let missingShadowVendors = 0;
+    let hiddenPropsInVisibleStalls = 0;
+    for (const s of this.stalls) {
+      const dz = camZ - s.z;
+      if (dz < -4 || dz > 50 || !s.stallRig.root.visible) continue;
+      const cachedCasters = s.stallRig.root.userData.shadowCasters as THREE.Mesh[] | undefined;
+      if (cachedCasters && cachedCasters.some((m) => !m.castShadow)) missingShadowStalls++;
+      if (s.stallRig.spilledFish.some((sp) => !sp.mesh.visible)) hiddenPropsInVisibleStalls++;
+      if (!this.chaserAtStall.has(s) && s.vendorRig.root.visible && vendorMissingShadow(s.vendorRig)) {
+        missingShadowVendors++;
+      }
+      if (s.partner && !this.chaserAtStall.has(s.partner) && s.partner.vendorRig.root.visible && vendorMissingShadow(s.partner.vendorRig)) {
+        missingShadowVendors++;
+      }
+    }
+
+    let missingShadowPatrols = 0;
+    for (const p of this.patrols) {
+      if (!p.active || !p.rig.root.visible) continue;
+      const dz = camZ - p.z;
+      if (dz >= -4 && dz <= 50 && vendorMissingShadow(p.rig)) missingShadowPatrols++;
+    }
+
+    let missingShadowChasers = 0;
+    for (const c of this.chasers) {
+      if (!c.view || !c.view.rig.root.visible) continue;
+      const dz = camZ - c.view.rig.root.position.z;
+      if (dz >= -4 && dz <= 50 && vendorMissingShadow(c.view.rig)) missingShadowChasers++;
+    }
+
+    return {
+      shadowSpan: this.shadowSpan,
+      shadowCameraFar: this.sunLight.shadow.camera.far,
+      shadowCenterLead: Number((this.cameraAnchorZ - this.shadowCenter.z).toFixed(2)),
+      missingShadowSegments,
+      missingShadowStalls,
+      missingShadowVendors,
+      missingShadowPatrols,
+      missingShadowChasers,
+      hiddenPropsInVisibleStalls,
+      hiddenBuntingInVisibleSegments,
+      hiddenFencesInVisibleSegments,
+      hiddenMuralsInVisibleSegments,
+    };
+  }
+
+  /** 自适应画质触发严重降档时同步将阴影贴图降至 1024 并安全重建 shadow.map */
+  setShadowQualityTier(low: boolean): void {
+    const nextSize = low ? 1024 : 2048;
+    if (this.shadowMapSize === nextSize) return;
+    this.shadowMapSize = nextSize;
+    this.sunLight.shadow.mapSize.set(nextSize, nextSize);
+    if (this.sunLight.shadow.map) {
+      this.sunLight.shadow.map.dispose();
+      this.sunLight.shadow.map = null;
+    }
+  }
+
   preloadMarketProps(anisotropy: number): Promise<void> {
     return this.mats.marketProps.preload(anisotropy).then(() => {
       if (this.disposed) return;
       for (const s of this.stalls) {
         s.stallRig.root.userData.shadowEnabled = undefined;
+      }
+      for (const list of this.freeStallRigs.values()) {
+        for (const rig of list) {
+          rig.root.userData.shadowEnabled = undefined;
+        }
       }
       for (const p of this.patrols) {
         p.rig.bodyGroup.userData.shadowEnabled = undefined;
@@ -1438,7 +1929,7 @@ export class CatGoingOutGame {
 
     this.activeCatId = catId;
     this.cat = createDetailedCatModel(catId, this.mats);
-    this.cat.root.add(this.catLightningArcs.root);
+    this.attachCatAccessories();
     this.cat.root.position.copy(prevPos);
     this.cat.root.rotation.copy(prevRot);
     this.scene.add(this.cat.root);
@@ -1473,7 +1964,7 @@ export class CatGoingOutGame {
     this.cat.disposeCoat();
 
     this.cat = createDetailedCatModel(catId, this.mats);
-    this.cat.root.add(this.catLightningArcs.root);
+    this.attachCatAccessories();
     this.cat.root.position.copy(prevPos);
     this.cat.root.rotation.copy(prevRot);
     this.cat.setMouthItem(prevMouthVisible || this.loot.top ? this.loot.top ?? 'fish' : null);
@@ -1484,7 +1975,7 @@ export class CatGoingOutGame {
 
     this.applyCatMorphAndLightning(this.snakeMorph, this.lightningLevel);
     this.cat.setMouthOpen?.(this.mouthOpen);
-    const weaveAmp = THREE.MathUtils.smoothstep(this.snakeMorph, 0.1, 0.7) * (0.38 + this.lightningLevel * 0.02);
+    const weaveAmp = this.getSnakeWeaveAmp(this.snakeMorph, this.lightningLevel);
     this.cat.updateGlbAnimation?.({
       dt: 0,
       mode: this.inspectMode
@@ -1582,6 +2073,15 @@ export class CatGoingOutGame {
       if (stall.partner) upgradePost(stall.partner, 'fish', stall.animPhase + 1.7);
     }
     for (const post of this.freeGoldPosts) upgradePost(post, 'fish', 0);
+    for (const [kind, pool] of this.freeVendorRigs) {
+      if (upgraded >= maxRigs) break;
+      for (let i = 0; i < pool.length && upgraded < maxRigs; i++) {
+        const next = upgrade(pool[i], kind, this.stallGeo);
+        if (!next) continue;
+        pool[i] = next;
+        upgraded++;
+      }
+    }
     if (this.chaserVisuals && upgraded < maxRigs) upgraded += this.chaserVisuals.upgradeRigs(upgrade, maxRigs - upgraded);
 
     for (let i = 0; i < this.patrols.length && upgraded < maxRigs; i++) {
@@ -1627,6 +2127,17 @@ export class CatGoingOutGame {
         if (!post.vendorRig.isGlbBacked || post.vendorRig.glbId !== 'fish' || !post.vendorRig.hasGlbBroom) {
           stillPending = true; break;
         }
+      }
+    }
+    if (!stillPending) {
+      for (const [kind, pool] of this.freeVendorRigs) {
+        const wantId = resolveVendorGlbId(kind, false);
+        for (const rig of pool) {
+          if (!rig.isGlbBacked || rig.glbId !== wantId || !rig.hasGlbBroom) {
+            stillPending = true; break;
+          }
+        }
+        if (stillPending) break;
       }
     }
     if (!stillPending) {
@@ -1747,16 +2258,46 @@ export class CatGoingOutGame {
     this.emitHud();
   }
 
-  /** E2E 验证辅助：推进无限模式时间轴，测试阶段事件轮换与总管窗口 */
+  /** E2E 验证辅助：推进无限模式时间轴，测试阶段事件轮换与 40s 总管登场震动追击 */
   debugAdvanceEndlessTime(elapsedSec: number): void {
     if (!this.isEndlessMode()) return;
-    this.elapsedMs = Math.max(0, elapsedSec * 1000);
+    const clampedSec = Math.max(0, elapsedSec);
+    this.elapsedMs = clampedSec * 1000;
     const mech = this.getActiveMechanics();
+    this.lastEndlessStage = mech.endlessStage;
     if (mech.catnip && this.catnipPots.every((p) => !p.active)) {
       this.layoutCatnipPots(this.catZ - 16);
     }
-    if (mech.bossAvailable && !this.bossActive) {
-      this.spawnStageBoss();
+    const spawnAt =
+      STAGE_MECHANIC_TUNING.ENDLESS_BOSS_START_SEC +
+      STAGE_MECHANIC_TUNING.ENDLESS_BOSS_SPAWN_DELAY_SEC;
+    if (clampedSec < STAGE_MECHANIC_TUNING.ENDLESS_BOSS_START_SEC) {
+      this.bossActive = false;
+      this.bossState = 'inactive';
+      this.bossAttack = 'none';
+      this.bossWindowWasOpen = false;
+      this.endlessBossQuakeActive = false;
+      this.endlessBossQuakeTimer = 0;
+      this.endlessBossQuakeStomps = 0;
+      if (this.bossRig) this.bossRig.root.visible = false;
+    } else if (clampedSec < spawnAt) {
+      // 保留三连震动起播窗口，方便在下一帧触发完整三次震动并从画面下方切入总管
+      this.bossActive = false;
+      this.bossState = 'inactive';
+      this.bossAttack = 'none';
+      this.bossWindowWasOpen = false;
+      this.endlessBossQuakeActive = false;
+      this.endlessBossQuakeTimer = 0;
+      this.endlessBossQuakeStomps = 0;
+      if (this.bossRig) this.bossRig.root.visible = false;
+    } else {
+      this.bossWindowWasOpen = true;
+      this.endlessBossQuakeActive = false;
+      this.endlessBossQuakeTimer = STAGE_MECHANIC_TUNING.ENDLESS_BOSS_SPAWN_DELAY_SEC;
+      this.endlessBossQuakeStomps = 3;
+      if (!this.bossActive) {
+        this.spawnStageBoss({ fromBottomEdge: true });
+      }
     }
     this.hudDirty = true;
     this.emitHud();
@@ -1876,6 +2417,7 @@ export class CatGoingOutGame {
       }
     }
     this.syncTitleCatPosition();
+    this.applyTimeOfDayLighting(true);
   }
 
   /** 在猫舍展示台中手动转 90°，方便玩家细看三视图 */
@@ -1942,8 +2484,8 @@ export class CatGoingOutGame {
       this.cat.lightningGroup.visible = true;
       this.cat.boostTrail.visible = true;
       const headZ = -0.92;
-      const weaveAmp = 0.38 + this.lightningLevel * 0.02;
-      const snakeHeadYaw = Math.atan(snakeWeaveDxDz(this.catZ + headZ, weaveAmp)) * 0.72;
+      const weaveAmp = this.getSnakeWeaveAmp(1, this.lightningLevel);
+      const snakeHeadYaw = Math.atan(snakeWeaveDxDz(this.catZ + headZ, weaveAmp)) * 0.62;
       this.cat.updateGlbAnimation?.({
         dt: 0,
         mode: 'run',
@@ -2041,7 +2583,11 @@ export class CatGoingOutGame {
       this.input.setActionGuideDimmed(action, tutorialWallGuiding && gt !== action);
     }
 
-    this.input.setActionHighlighted('hopTable', canJumpNow && this.nearHopStall !== null && gt !== 'hopTable');
+    const canHopNearStall =
+      this.nearHopStall !== null &&
+      (!this.stealLimitReached ||
+        (this.nearHopStall.kind !== 'fish' && this.nearHopStall.kind !== 'bakery'));
+    this.input.setActionHighlighted('hopTable', canJumpNow && canHopNearStall && gt !== 'hopTable');
     this.input.setActionGuideHighlight('hopTable', gt === 'hopTable');
     this.input.setAxisGuideHighlight('move', gt === 'move' ? this.guideState.steerDir : null);
     this.input.setActionGuideHighlight('jumpWall', gt === 'jumpWall');
@@ -2085,6 +2631,7 @@ export class CatGoingOutGame {
       ensureUp: tutorialMode,
       hasClothesline,
       clotheslineWithObstacle,
+      endlessVariant: this.isEndlessMode(),
     };
   }
 
@@ -2182,8 +2729,8 @@ export class CatGoingOutGame {
       const hpNeed = cfg.bossMaxHp ?? STAGE_MECHANIC_TUNING.BOSS_MAX_HP;
       this.emitToast(
         L(
-          `终章第 ${cfg.level} 关 ${lvCopy.name}：踩水果和蔬菜轰击总管 ${hpNeed} 次！`,
-          `Stage ${cfg.level} · ${lvCopy.name}: Smash ${hpNeed} fruit/veggie stalls to defeat the Boss!`,
+          `终章第 ${cfg.level} 关 ${lvCopy.name}：偷鱼上墙送回扣总管 ${hpNeed} 血，踩果蔬可击退他！`,
+          `Stage ${cfg.level} · ${lvCopy.name}: Bank stolen fish from the wall to drain ${hpNeed} Boss HP! Produce staggers him!`,
         ),
         'boost',
       );
@@ -2353,10 +2900,9 @@ export class CatGoingOutGame {
   private resetWorld(nextPhase: GamePhase, preserveCamera = false): void {
     const cfg = this.currentLevelConfig;
     this.resetChasers();
-    this.wallVisits = 0;
-    this.rebuildStallsForLevel(cfg);
-
     this.phase = nextPhase;
+    this.wallVisits = 0;
+    this.rebuildStallsForLevel(cfg, nextPhase === 'playing');
     this.debugCheatedRun = false;
     this.coverShowcase = false;
     this.titleIntroTimer = 0;
@@ -2384,12 +2930,17 @@ export class CatGoingOutGame {
     this.goldenRushTimer = 0;
     this.tableHopCount = 0;
     this.hopTableBufferTimer = 0;
+    this.climbWallBufferTimer = 0;
     this.nearHopStall = null;
     this.bossIntroActive = false;
     this.bossIntroTime = 0;
     this.bossIntroStompCount = 0;
     this.bossIntroSmokeTimer = 0;
     this.bossSmokeTimer = 0;
+    this.bossSwatPhase = 0;
+    this.bossSwatStrike = 0;
+    this.bossNearWarned = false;
+    this.bossPursuitRamp = 0;
     this.quakeState.y = 0;
     this.quakeState.vy = 0;
     this.quakeState.pitch = 0;
@@ -2494,7 +3045,8 @@ export class CatGoingOutGame {
     this.finalePortalZ = 0;
     this.finaleWhiteFade = 0;
     this.finaleCatDoor.root.visible = false;
-    this.fillLight.intensity = this.baseFillIntensity;
+    this.finaleFillBoost = 0;
+    this.syncDynamicFillLight();
     this.mouthOpen = 0;
     this.cat.setMouthOpen?.(0);
 
@@ -2521,7 +3073,7 @@ export class CatGoingOutGame {
     this.catchZoom = 0;
 
     // 从身后一段开始，向前铺满街景池；第 10 关开场镜头需朝猫身后看，确保后方街景铺够 115m 不出现断头路
-    const segStartLead = nextPhase === 'playing' && cfg.isBossLevel && willCountdown ? 3.5 : 0.5;
+    const segStartLead = nextPhase === 'playing' && cfg.isBossLevel ? 3.5 : 0.5;
     for (let i = 0; i < this.segments.length; i++) {
       const z = WORLD_METRICS.SEGMENT_LENGTH * (segStartLead - i);
       this.segments[i].z = z;
@@ -2570,12 +3122,13 @@ export class CatGoingOutGame {
       this.startBossIntroCloseup();
     }
 
-    // 重置飘浮白云
+    // 重置飘浮白云（高空远侧避开俯视视口）
     for (let i = 0; i < this.clouds.length; i++) {
       const c = this.clouds[i];
-      c.z = -12 - i * 28;
+      c.z = -38 - i * 24;
       c.mesh.position.set(c.baseX, c.y, c.z);
     }
+    this.updateClouds(0);
 
     this.cat.setMouthItem(null);
     this.cat.stunGroup.visible = false;
@@ -2635,12 +3188,19 @@ export class CatGoingOutGame {
     stall.frenzyFlipTime = 0;
     stall.frenzyFlipDir = sign;
 
-    if (stall.kind === 'fish' && allowGolden && this.currentLevelConfig.hasGoldenFish) {
-      this.fishStallSpawnCounter += 1;
-      // 第 5~10 关每第 3 个鱼摊（及黄金鱼潮期间 75% 概率）刷出「双倍大金鱼」
-      const rushActive = this.goldenRushTimer > 0;
-      if (rushActive ? this.fishStallSpawnCounter % 4 !== 0 : this.fishStallSpawnCounter % 3 === 0) {
-        stall.isGoldenFish = true;
+    if (stall.kind === 'fish' && allowGolden) {
+      if (stall.planSeq === 0) {
+        if (this.currentLevelConfig.hasGoldenFish) {
+          this.fishStallSpawnCounter += 1;
+        }
+        stall.isGoldenFish = Boolean(stall.planFirstGolden);
+      } else if (this.currentLevelConfig.hasGoldenFish) {
+        this.fishStallSpawnCounter += 1;
+        // 第 5~10 关每第 3 个鱼摊（及黄金鱼潮期间 75% 概率）刷出「双倍大金鱼」
+        const rushActive = this.goldenRushTimer > 0;
+        if (rushActive ? this.fishStallSpawnCounter % 4 !== 0 : this.fishStallSpawnCounter % 3 === 0) {
+          stall.isGoldenFish = true;
+        }
       }
     }
 
@@ -2685,7 +3245,7 @@ export class CatGoingOutGame {
   }
 
   private placeVendor(rig: VendorRig, x: number, z: number, yaw: number): void {
-    rig.root.visible = true; rig.root.position.set(x, 0, z); rig.root.rotation.set(0, yaw, 0);
+    rig.root.visible = true; rig.bodyGroup.visible = true; rig.root.position.set(x, 0, z); rig.root.rotation.set(0, yaw, 0);
     rig.angryBrows.visible = rig.alertMark.visible = false;
     rig.alertMark.scale.setScalar(1);
     rig.bodyGroup.position.set(0, 0, 0); rig.bodyGroup.scale.setScalar(1); rig.bodyGroup.rotation.set(0, 0, 0);
@@ -2723,13 +3283,14 @@ export class CatGoingOutGame {
 
     this.provokeStall(stall);
     this.shake.add(0.15);
-    this.audio.playVendorAlert();
     const x = stall.stallRig.root.position.x;
+    const stallPan = this.panFromWorldX(x);
+    this.audio.playVendorAlert(stallPan);
     if (stall.kind === 'fish') {
       this.loot.push(stall.isGoldenFish ? 'gold' : 'fish');
       this.fishStolen++;
       if (this.fishStolen === 1 && this.currentLevelConfig.isTutorial) this.choiceRemaining = 5;
-      this.audio.playFishSteal();
+      this.audio.playFishSteal(stallPan);
       this.spawnBurst(x, 1.35, stall.z, 'fish', stall.isGoldenFish ? 14 : 8);
       this.floatScore.show(stall.isGoldenFish ? '+2' : '+1', x, 1.65, stall.z);
     } else {
@@ -2739,7 +3300,7 @@ export class CatGoingOutGame {
       } else {
         this.wrongStallsHit++;
       }
-      this.audio.playBumpPasserby();
+      this.audio.playBumpPasserby(stallPan);
       this.spawnBurst(x, 1.28, stall.z, stall.kind === 'fruit' ? 'fruit' : stall.kind === 'veggie' ? 'veggie' : 'crumb', 10);
     }
     if (stall.kind === 'fish' || stall.kind === 'bakery') {
@@ -2793,12 +3354,12 @@ export class CatGoingOutGame {
       this.pendingElectrocuteSide = side;
       this.transitionActive = true;
       this.transitionTimer = 0;
-      this.transitionDuration = 0.2;
+      this.transitionDuration = 0.22;
       this.transStartX = this.catX;
       this.transStartY = this.catY;
       this.transEndX = sign * (WORLD_METRICS.WALL_CENTER_X - 0.36);
-      this.transEndY = WORLD_METRICS.WALL_TOP_Y + 0.38;
-      this.transArcHeight = 0.85;
+      this.transEndY = WORLD_METRICS.WALL_TOP_Y + 0.28;
+      this.transArcHeight = 1.05;
       this.audio.playJumpWall();
       this.kickSquash(-0.15, 5.8);
       this.spawnBurst(this.catX, this.catY + 0.35, this.catZ, 'boost', 6);
@@ -2882,6 +3443,7 @@ export class CatGoingOutGame {
       time: 0,
       wallStartZ,
       wallCruiseSpeed,
+      extraSprintZ: 0,
       jumpAt: -10,
       jumpApexAt: -10,
       jumpFallDuration: WALL_JUMP_FALL_SEC,
@@ -2925,12 +3487,12 @@ export class CatGoingOutGame {
 
     this.transitionActive = true;
     this.transitionTimer = 0;
-    this.transitionDuration = 0.24;
+    this.transitionDuration = 0.26;
     this.transStartX = this.catX;
     this.transStartY = this.catY;
     this.transEndX = sign * WORLD_METRICS.WALL_CENTER_X + this.snakeOffset;
     this.transEndY = WORLD_METRICS.WALL_TOP_Y;
-    this.transArcHeight = 1.15;
+    this.transArcHeight = 1.35;
 
     this.audio.playJumpWall();
     this.kickSquash(-0.16, 6.2);
@@ -3037,6 +3599,7 @@ export class CatGoingOutGame {
     this.wallSide = 'none';
     this.tableHopCount = 0;
     this.hopTableBufferTimer = 0;
+    this.climbWallBufferTimer = 0;
     this.nearHopStall = null;
     this.electrifiedWallSide = 'none';
     this.pendingElectrifyWallSide = 'none';
@@ -3054,12 +3617,12 @@ export class CatGoingOutGame {
 
     this.transitionActive = true;
     this.transitionTimer = 0;
-    this.transitionDuration = 0.25;
+    this.transitionDuration = 0.27;
     this.transStartX = this.catX;
     this.transStartY = this.catY;
     this.transEndX = sign * 2.15;
     this.transEndY = 0;
-    this.transArcHeight = 0.65;
+    this.transArcHeight = 0.72;
 
     this.audio.playDropWall();
     this.kickSquash(0.06, 2.4);
@@ -3259,7 +3822,7 @@ export class CatGoingOutGame {
     run.hudHeldKey = null;
     this.wallCombo++;
     this.wallBoost = true;
-    this.wallBoostTimer = 0.69;
+    this.wallBoostTimer = this.currentWallBoostHoldSec();
     this.lastWallTapTime = time;
     this.wallTapRate = Math.min(8.4, 2.8 + this.wallCombo * 1.0);
     this.kickSquash(0, 2.2);
@@ -3382,7 +3945,7 @@ export class CatGoingOutGame {
       run.cursor++;
       this.wallCombo++;
       this.wallBoost = true;
-      this.wallBoostTimer = 0.69;
+      this.wallBoostTimer = this.currentWallBoostHoldSec();
       this.lastWallTapTime = time;
       this.wallTapRate = Math.min(8.4, 2.8 + this.wallCombo * 1.0);
       this.kickSquash(0, dir === 'up' ? 4.0 : 2.0);
@@ -3468,7 +4031,7 @@ export class CatGoingOutGame {
       run.ropeLastHeldTime = time;
       this.snakeOffset = this.snakeTargetOffset = 0;
       this.wallBoost = true;
-      this.wallBoostTimer = 0.69;
+      this.wallBoostTimer = this.currentWallBoostHoldSec();
       this.lastWallTapTime = time;
       this.audio.playClotheslineZip();
       this.spawnBurst(this.catX, this.catY + 0.35, this.catZ, 'boost', 6);
@@ -3503,7 +4066,7 @@ export class CatGoingOutGame {
     run.cursor++;
     this.wallCombo++;
     this.wallBoost = true;
-    this.wallBoostTimer = 0.69;
+    this.wallBoostTimer = this.currentWallBoostHoldSec();
     this.lastWallTapTime = time;
     this.wallTapRate = Math.min(8.4, 2.8 + this.wallCombo * 1.0);
     this.kickSquash(0, dir === 'up' ? 4.0 : 2.0);
@@ -3573,8 +4136,9 @@ export class CatGoingOutGame {
       if (
         (this.timeRemaining > 0 || this.isEndlessMode() || this.currentLevelConfig.timeLimitSec <= 0) &&
         (!this.transitionActive || this.tableLeapStage === 'down') &&
-        this.input.wasPressed('jumpWall')
+        (this.climbWallBufferTimer > 0 || this.input.wasPressed('jumpWall'))
       ) {
+        this.climbWallBufferTimer = 0;
         this.audio.unlock();
         this.tableLeapStage = 'none';
         this.tableLeapStall = null;
@@ -3719,7 +4283,7 @@ export class CatGoingOutGame {
       if (this.isWallKeyHeld(run.ropeHoldKey)) {
         run.ropeLastHeldTime = run.time;
         this.wallBoost = true;
-        this.wallBoostTimer = 0.69;
+        this.wallBoostTimer = this.currentWallBoostHoldSec();
         if (run.ropeHoldProgress >= 0.4) this.markRopeGuideSeen('cross');
         if (run.time >= run.ropeHoldEndTime || run.ropeHoldProgress >= 0.985) {
           this.finishClotheslineHold(run.time);
@@ -3743,6 +4307,50 @@ export class CatGoingOutGame {
     });
   }
 
+  /** 墙头连击保持时长：覆盖整整一拍间隔加宽容尾端（>=1.15s），防止正常 5 拍制途中自动断电。 */
+  private currentWallBoostHoldSec(): number {
+    return Math.max(1.15, (this.wallRun?.tickSeconds ?? 0.25) * 4.8);
+  }
+
+  /** 是否处于墙头高连击 / 尾段冲刺的闪电绕杆穿梭状态（空中跨街晾衣绳期间暂停绕杆）。 */
+  private isWallFinalAccelActive(): boolean {
+    const run = this.wallRun;
+    if (!this.onWall || !run || this.transitionActive || this.stunned || this.electrocuted || run.ropeCrossing) {
+      return false;
+    }
+    return this.wallBoost && (this.wallCombo >= 3 || run.cursor >= 4);
+  }
+
+  /** 第 4 拍按完且本趟全部墙头静态横栏均已安全越过后，在末段直道解锁 1.38x 冲刺提速。 */
+  private isWallTailSprintActive(): boolean {
+    const run = this.wallRun;
+    if (
+      !this.onWall ||
+      !run ||
+      run.cursor < 4 ||
+      !this.wallBoost ||
+      this.transitionActive ||
+      this.stunned ||
+      this.electrocuted ||
+      run.ropeCrossing ||
+      run.waitingForKey ||
+      run.guidePauseKind !== 'none'
+    ) {
+      return false;
+    }
+    return !this.wallObstacles.some((o) => o.active && !o.hit && this.catZ > o.z - 0.35);
+  }
+
+  /** 统一计算蛇形绕杆 S 波振幅：栏杆高度内保持 100% ±0.38m 振幅穿柱，跃过高空时微敛弧度。 */
+  private getSnakeWeaveAmp(morph: number, lightning: number): number {
+    const m = clamp(morph, 0, 1);
+    const lt = clamp(lightning, 0, 1);
+    const baseAmp = THREE.MathUtils.smoothstep(m, 0.08, 0.58) * (0.38 + lt * 0.02);
+    const jumpH = this.onWall && !this.transitionActive ? this.currentWallJumpHeight(this.wallRun) : 0;
+    const clearOfBars = THREE.MathUtils.smoothstep(jumpH, 0.75, 1.45);
+    return baseAmp * (1 - clearOfBars * 0.42);
+  }
+
   /** 上墙口令阶段：从上墙到第一箭的判定窗口结束（Ready → GO）。只有这段时间追兵保持距离、猫保持慢速。 */
   private isWallPrep(): boolean {
     const run = this.wallRun;
@@ -3751,11 +4359,12 @@ export class CatGoingOutGame {
 
   private updateWallSpeed(_dt: number, groundTarget: number, _maxWallCap: number): void {
     const time = this.wallRun?.time ?? 1;
-    this.wallBoostTimer = Math.max(0, 0.69 - (time - this.lastWallTapTime));
+    this.wallBoostTimer = Math.max(0, this.currentWallBoostHoldSec() - (time - this.lastWallTapTime));
     this.wallBoost = this.wallCombo > 0 && this.wallBoostTimer > 0;
     if (!this.wallBoost) this.wallTapRate = 0;
-    // 上墙全程采用该趟预计算的确定性巡航速度，与 run.time 严格成比例，确保静态障碍与箭头拍点零误差对齐
-    this.speed = this.wallRun ? this.wallRun.wallCruiseSpeed : groundTarget;
+    // 前 4 拍严格按预计算确定性巡航速度对齐静态横栏；越过全部障碍进入最后加速冲刺段后提速至 1.38x
+    const sprintMul = this.isWallTailSprintActive() ? 1.38 : 1;
+    this.speed = this.wallRun ? this.wallRun.wallCruiseSpeed * sprintMul : groundTarget;
   }
 
   /** 撞到墙头横栏时弹落路面并短暂眩晕 */
@@ -3896,7 +4505,7 @@ export class CatGoingOutGame {
       this.floatScore.show(lost === 'gold' ? '−2' : lost === 'bread' ? L('−面包', '−BREAD') : '−1', this.catX, 1.5, this.catZ);
       this.hudDirty = true;
     }
-    this.audio.playBumpPasserby();
+    this.audio.playBumpPasserby(this.panFromWorldX(patrol.x));
     this.callbacks.onDamageFeedback?.(dir, Boolean(stun));
     if (stun) {
       this.audio.playStun();
@@ -3916,6 +4525,22 @@ export class CatGoingOutGame {
     this.emitHud();
   }
 
+  /** 按威胁源相对主角的横向偏移映射立体声左右声像 */
+  private panFromWorldX(worldX: number): number {
+    return clamp((worldX - this.catX) / 5.2, -0.78, 0.78);
+  }
+
+  private distanceFromCat(worldX: number, worldZ: number): number {
+    return Math.hypot(worldX - this.catX, worldZ - this.catZ);
+  }
+
+  private resolveAudioCueSide(sourceX: number, sourceZ: number): AudioVisualCueSide {
+    if (sourceZ > this.catZ + 3.2 && Math.abs(sourceX - this.catX) < 3.0) {
+      return 'rear';
+    }
+    return sourceX < this.catX ? 'left' : 'right';
+  }
+
   /** 仅掉鱼或金鱼计 1 次丢鱼，面包挡刀或嘴空受击不计 */
   private recordDroppedItem(item: MouthItem | null): void {
     if (item === 'fish' || item === 'gold') {
@@ -3924,10 +4549,11 @@ export class CatGoingOutGame {
   }
 
   /** 一次接触只处理最后取得的一件货物；不退出墙上模式，也不叠加眩晕。 */
-  private takeChaserHit(byBoss = false): MouthItem | null {
+  private takeChaserHit(byBoss = false, sourceX = this.catX): MouthItem | null {
+    const hitPan = this.panFromWorldX(sourceX);
     const item = this.loot.pop();
     if (!item) {
-      this.audio.playVendorHit(false);
+      this.audio.playVendorHit(false, hitPan);
       this.triggerCaught(
         byBoss
           ? L('嘴里没有鱼或面包，被鱼市总管一把逮住了！', 'Caught empty-mouthed by the Market Boss!')
@@ -3945,7 +4571,7 @@ export class CatGoingOutGame {
       this.hitStop = Math.max(this.hitStop, 0.038);
     }
     if (item === 'bread') {
-      this.audio.playVendorHit(true);
+      this.audio.playVendorHit(true, hitPan);
       this.spawnBurst(this.catX, this.catY + 0.8, this.catZ, 'crumb', 6);
       this.emitToast(
         byBoss
@@ -3956,7 +4582,7 @@ export class CatGoingOutGame {
       return 'bread';
     }
     this.floatScore.show(item === 'gold' ? '−2' : '−1', this.catX, this.catY + 1.5, this.catZ);
-    this.audio.playVendorHit(false);
+    this.audio.playVendorHit(false, hitPan);
     this.emitToast(
       byBoss
         ? item === 'gold'
@@ -4026,7 +4652,7 @@ export class CatGoingOutGame {
         level: this.currentLevelConfig.level,
         mode: this.gameMode,
         score: this.levelFishEaten,
-        durationMs: Math.round(this.elapsedMs),
+        duration_ms: Math.round(this.elapsedMs),
         step: kind,
       });
     }
@@ -4089,6 +4715,16 @@ export class CatGoingOutGame {
     }
 
     this.syncControlsForState();
+    for (const pot of this.catnipPots) {
+      pot.active = false;
+      pot.rig.root.visible = false;
+    }
+    for (const net of this.netHazards) {
+      net.active = false;
+      net.rig.root.visible = false;
+      net.rig.flyingNet.visible = false;
+      for (const dot of net.rig.arcDots) dot.visible = false;
+    }
     this.spawnBurst(this.catX, this.catY + 1.15, this.catZ, 'star', 20, { jitter: 0.75 });
     this.emitHud();
   }
@@ -4370,6 +5006,7 @@ export class CatGoingOutGame {
       bossMaxHp: this.bossMaxHp,
       bossHits: this.bossHits,
       bossIntroActive: this.bossIntroActive,
+      endlessBossQuakeActive: this.endlessBossQuakeActive,
       endlessEventStage: this.getActiveMechanics().endlessStage,
     });
   }
@@ -4478,6 +5115,20 @@ export class CatGoingOutGame {
     if (this.hopTableBufferTimer > 0) {
       this.hopTableBufferTimer = Math.max(0, this.hopTableBufferTimer - realDt);
     }
+    if (this.climbWallBufferTimer > 0) {
+      this.climbWallBufferTimer = Math.max(0, this.climbWallBufferTimer - realDt);
+    }
+    if (
+      this.phase === 'playing' &&
+      !this.levelClearPending &&
+      !this.bossIntroActive &&
+      this.startCountdownTimer <= 0.35 &&
+      !this.onWall &&
+      this.input.wasPressed('jumpWall')
+    ) {
+      this.climbWallBufferTimer = 0.20;
+      this.audio.unlock();
+    }
     if (
       this.phase === 'playing' &&
       !this.levelClearPending &&
@@ -4532,7 +5183,8 @@ export class CatGoingOutGame {
           this.finaleCatDoor.glowHalo.scale.setScalar(1 + proximity * 0.34 + pulse * 0.2);
           this.finaleCatDoor.floorGlowMat.opacity = clamp(0.42 + proximity * 0.36, 0, 0.88);
           // 洞口与地面光晕用原有发光材质；借用场景补光照亮靠近洞口的猫，灯数不变。
-          this.fillLight.intensity = this.baseFillIntensity + 0.75 * proximity * proximity;
+          this.finaleFillBoost = 0.75 * proximity * proximity;
+          this.syncDynamicFillLight();
 
           if (Math.random() < realDt * 6 && proximity > 0.15) {
             this.spawnBurst(
@@ -4596,7 +5248,10 @@ export class CatGoingOutGame {
         if (this.bossActive && this.bossRig) {
           this.bossRig.root.position.set(this.bossX, 0, this.bossZ);
           this.bossRig.root.rotation.set(0, Math.PI, 0);
-          this.animateVendor(this.bossRig, this.idleTime * 5.2, 'chase', { strikeIntensity: 0.75 });
+          this.animateVendor(this.bossRig, this.idleTime * 5.2, 'chase', {
+            swatPhase: this.bossSwatPhase,
+            strikeIntensity: 0.75,
+          });
         }
       } else {
         if (this.startCountdownTimer > 0) {
@@ -4669,6 +5324,15 @@ export class CatGoingOutGame {
       this.animateCatIdle(dt);
       this.animateStallsIdle(dt);
       if (this.phase === 'gameover') {
+        if (this.bossActive && this.bossRig && this.bossSwatStrike > 0 && this.bossSwatStrike < 1) {
+          this.bossSwatStrike = Math.min(1, this.bossSwatStrike + realDt / 0.34);
+          this.animateVendor(this.bossRig, this.bossPhase, 'chase', {
+            alertPop: 1,
+            swatPhase: this.bossSwatPhase,
+            strikeIntensity: 1.25,
+            swatStrike: this.bossSwatStrike,
+          });
+        }
         for (const c of this.chasers) {
           if (c.swatStrike > 0 && c.swatStrike < 1) {
             c.swatStrike = Math.min(1, c.swatStrike + realDt / 0.34);
@@ -4738,18 +5402,21 @@ export class CatGoingOutGame {
 
   private updateClouds(dt: number): void {
     const freezeMotion = this.reducedMotion || this.reduceFlashing;
+    const showClouds = (this.phase === 'title' && !this.shopShowcase && !this.inspectMode) || this.coverShowcase;
     let frontCloudZ = Infinity;
     for (const c of this.clouds) {
       if (c.z < frontCloudZ) frontCloudZ = c.z;
     }
     for (const c of this.clouds) {
+      if (c.mesh.visible !== showClouds) c.mesh.visible = showClouds;
+      if (!showClouds) continue;
       if (!freezeMotion) {
         c.driftPhase += dt * 0.45;
       }
       c.mesh.position.x = c.baseX + Math.sin(c.driftPhase) * 0.9;
       c.mesh.position.y = c.y + Math.cos(c.driftPhase * 0.8) * 0.25;
       if (c.z - this.cameraAnchorZ > 24) {
-        frontCloudZ -= 28;
+        frontCloudZ -= 24;
         c.z = frontCloudZ;
       }
       c.mesh.position.z = c.z;
@@ -4873,27 +5540,21 @@ export class CatGoingOutGame {
     }
     this.goldenRushTriggered = true;
     this.goldenRushTimer = 14;
-    let upgraded = 0;
-    for (const s of this.stalls) {
-      if (
-        upgraded < 2 &&
-        s.kind === 'fish' &&
-        s.intact &&
-        !s.isGoldenFish &&
-        this.catZ - s.z > 8
-      ) {
-        s.isGoldenFish = true;
-        s.stallRig.setGoldenFish(true);
-        s.stallRig.stolenFish.scale.setScalar(1.88);
-        const sign = s.side === 'left' ? -1 : 1;
-        s.stallRig.stolenFish.position.set(s.stallRig.basinOriginX - sign * 0.42, 1.48, 0.53);
-        s.stallRig.stolenFish.rotation.y = sign * 1.2;
-        upgraded++;
-      }
+    const candidates = this.stalls
+      .filter((s) => s.kind === 'fish' && s.intact && !s.isGoldenFish && this.catZ - s.z > 8)
+      .sort((a, b) => (this.catZ - a.z) - (this.catZ - b.z));
+    for (let i = 0; i < candidates.length && i < 2; i++) {
+      const s = candidates[i];
+      s.isGoldenFish = true;
+      s.stallRig.setGoldenFish(true);
+      s.stallRig.stolenFish.scale.setScalar(1.88);
+      const sign = s.side === 'left' ? -1 : 1;
+      s.stallRig.stolenFish.position.set(s.stallRig.basinOriginX - sign * 0.42, 1.48, 0.53);
+      s.stallRig.stolenFish.rotation.y = sign * 1.2;
     }
     this.audio.playBigHaul();
     this.emitToast(
-      L('✨ 集市黄金鱼潮！前方刷出双倍大金鱼摊！', '✨ Golden Fish Rush! Double-value golden fish stalls ahead!'),
+      L('集市黄金鱼潮！前方刷出双倍大金鱼摊！', 'Golden Fish Rush! Double-value golden fish stalls ahead!'),
       'score',
     );
   }
@@ -5282,7 +5943,9 @@ export class CatGoingOutGame {
           this.snakeTargetOffset,
           Math.min(1, dt * snakeFollow),
         );
-        const desiredX = baseWallX + this.snakeOffset;
+        // 四足踩拍保留左右道 ±0.45m 错位；一旦变身闪电蛇形绕杆即刻归中锁准栏杆轴线左右穿梭
+        const centerLock = THREE.MathUtils.smoothstep(this.snakeMorph, 0.05, 0.45);
+        const desiredX = baseWallX + this.snakeOffset * (1 - centerLock);
         const vx = (desiredX - this.catX) / Math.max(dt, 0.008);
         this.catX = desiredX;
         const height = this.currentWallJumpHeight(this.wallRun);
@@ -5331,7 +5994,7 @@ export class CatGoingOutGame {
           const dx = blockingPatrol.x - this.catX;
           const dir: DamageDirection = Math.abs(dx) > 0.65 ? (dx < 0 ? 'left' : 'right') : 'top';
           this.callbacks.onDamageFeedback?.(dir, false);
-          this.audio.playBumpPasserby();
+          this.audio.playBumpPasserby(this.panFromWorldX(blockingPatrol.x));
           this.spawnBurst(this.catX, 0.7, this.catZ - 0.3, 'star', 5);
           if (this.passerbyToastCooldown <= 0) {
             this.passerbyToastCooldown = 2.2;
@@ -5346,9 +6009,12 @@ export class CatGoingOutGame {
 
     // 4. 沿 -Z 推进猫咪位置与镜头滚动基准
     if (this.onWall && this.wallRun && !this.transitionActive && !this.electrocuted) {
-      // 确定性墙头时钟位移：与预计算的静态障碍物 offsetZ 共享同一时钟，无论掉帧、教学慢放或等键冻结都严丝合缝
+      // 前 4 拍确定性对齐静态横栏；越过全部障碍进入最后加速阶段后平稳叠加 0.38x 冲刺距离冲向下墙
       const run = this.wallRun;
-      const targetZ = run.wallStartZ - run.wallCruiseSpeed * Math.max(0, run.time);
+      if (this.isWallTailSprintActive()) {
+        run.extraSprintZ += run.wallCruiseSpeed * 0.38 * dt;
+      }
+      const targetZ = run.wallStartZ - run.wallCruiseSpeed * Math.max(0, run.time) - run.extraSprintZ;
       const wallDz = Math.max(0, this.catZ - targetZ);
       this.catZ = targetZ;
       this.distance += wallDz;
@@ -5382,22 +6048,26 @@ export class CatGoingOutGame {
 
     // 5. 更新猫咪蛇形变形、变白闪电光效与奔跑动画（地面猫薄荷享受与墙头终极加速一致闪电特效）
     const catnipGroundFrenzy = !this.onWall && this.catnipState.frenzyTimer > 0 && !this.stunned;
+    const wallFinalAccel = this.isWallFinalAccelActive();
     const targetLightning = catnipGroundFrenzy
       ? 1
-      : this.onWall && this.wallBoost && !this.stunned
-        ? clamp(
-            Math.max(
-              (this.speed - (groundTarget + 2.2)) / Math.max(7, maxWallCap - (groundTarget + 2.2)),
-              clamp((this.wallTapRate - 2.0) / 5.5, 0, 1) * 0.94,
-            ),
-            0,
-            1,
-          )
-        : 0;
+      : wallFinalAccel
+        ? 1
+        : this.onWall && this.wallBoost && !this.stunned
+          ? clamp(
+              Math.max(
+                (this.speed - (groundTarget + 2.2)) / Math.max(7, maxWallCap - (groundTarget + 2.2)),
+                clamp((this.wallTapRate - 2.0) / 5.5, 0, 1) * 0.94,
+                this.wallCombo >= 2 ? 0.56 : 0.34,
+              ),
+              0,
+              1,
+            )
+          : 0;
     this.lightningLevel = THREE.MathUtils.lerp(
       this.lightningLevel,
       targetLightning,
-      Math.min(1, dt * (targetLightning > this.lightningLevel ? 8.5 : 12.5)),
+      Math.min(1, dt * (targetLightning > this.lightningLevel ? (wallFinalAccel ? 12 : 8.5) : 12.5)),
     );
     if (targetLightning === 0 && this.lightningLevel < 0.02) {
       this.lightningLevel = 0;
@@ -5828,7 +6498,13 @@ export class CatGoingOutGame {
     this.spawnBurst(stall.vendorX, 2.35, stall.vendorZ, 'steam', 4, { jitter: 0.25 });
     if (this.outrageAlertSfxCooldown <= 0) {
       this.outrageAlertSfxCooldown = 0.35;
-      this.audio.playVendorAlert();
+      this.audio.playVendorAlert(
+        this.panFromWorldX(stall.vendorX),
+        this.distanceFromCat(stall.vendorX, stall.vendorZ),
+      );
+      if (!this.currentLevelConfig.isTutorial) {
+        this.callbacks.onAudioVisualCue?.('whistle', this.resolveAudioCueSide(stall.vendorX, stall.vendorZ));
+      }
     }
     this.refreshChaserHate();
     this.hudDirty = true;
@@ -5854,8 +6530,8 @@ export class CatGoingOutGame {
         this.stealLimitToastCooldown = Math.max(this.stealLimitToastCooldown, 2.5);
         this.emitToast(
           L(
-            '上桌达上限引起 10m 民愤！附近商贩全都在冲过来，快上墙躲避！',
-            'Outrage triggered (10m)! Nearby vendors are charging — climb the wall!',
+            '嘴里叼满引起 10m 民愤！附近商贩全都在冲过来，快上墙躲避！',
+            'Mouth full — 10m outrage! Nearby vendors are charging, climb the wall!',
           ),
           'danger',
         );
@@ -6069,7 +6745,19 @@ export class CatGoingOutGame {
     } else if (spin) {
       rig.bodyGroup.rotation.z = 0.36 + Math.sin(c.modeTime * 14) * 0.15;
       rig.bodyGroup.position.y += 0.12;
+      if (rig.bones) {
+        rig.bones.spine.rotation.x = -0.26;
+        rig.bones.head.rotation.x = -0.20;
+        rig.bones.leftArm.rotation.z = -0.45;
+      }
       view.attachment!.rotation.x = c.modeTime * 15;
+    } else if (c.mode === 'leaf') {
+      rig.bodyGroup.rotation.x = -0.18;
+      if (rig.bones) {
+        rig.bones.spine.rotation.x = -0.26;
+        rig.bones.head.rotation.x = -0.20;
+        rig.bones.leftArm.rotation.z = -0.45;
+      }
     }
     if (settled && !eating) return;
     c.steam -= dt;
@@ -6201,7 +6889,12 @@ export class CatGoingOutGame {
           if (!c.windupWarned) {
             c.windupWarned = true;
             c.windupPulse = 0.28;
-            this.audio.playBroomWindup();
+            this.audio.playBroomWindup(this.panFromWorldX(c.x), this.distanceFromCat(c.x, c.z));
+            if (!this.onWall) {
+              const warnDir: DamageDirection =
+                c.x < this.catX - 0.85 ? 'left' : c.x > this.catX + 0.85 ? 'right' : 'bottom';
+              this.callbacks.onDamageFeedback?.(warnDir, false);
+            }
             if (!this.isVendorOffScreen(c)) {
               this.spawnBurst(c.x, 2.35, c.z, 'steam', 3, { speedScale: 0.8 });
             }
@@ -6222,7 +6915,7 @@ export class CatGoingOutGame {
           const hitDx = c.x - this.catX;
           const hitDz = c.z - this.catZ;
           const hitDir: DamageDirection = Math.abs(hitDx) > 0.65 ? (hitDx < 0 ? 'left' : 'right') : (hitDz < 0 ? 'top' : 'bottom');
-          const item = this.takeChaserHit();
+          const item = this.takeChaserHit(false, c.x);
           this.callbacks.onDamageFeedback?.(hitDir, !item);
           if (!item) {
             c.swatStrike = 0.001;
@@ -6294,6 +6987,7 @@ export class CatGoingOutGame {
       this.tableLeapStage === 'none';
     const isCatnipFrenzy = this.catnipState.frenzyTimer > 0;
     let nextNearHopStall: StallEntity | null = null;
+    this.expiredStallsBuf.length = 0;
     for (const stall of this.stalls) {
       stall.animPhase += dt * 2.6;
       this.updateStallSpill(stall, dt);
@@ -6317,15 +7011,32 @@ export class CatGoingOutGame {
         }
       }
 
-      if (stall.vendorState === 'idle') this.animateStallOwners(stall);
+      if (stall.vendorState === 'idle' && stall.vendorRig.bodyGroup.visible) this.animateStallOwners(stall);
       if (stall.z - this.cameraAnchorZ > 28) {
+        this.expiredStallsBuf.push(stall);
+      }
+    }
+    if (this.expiredStallsBuf.length > 0) {
+      if (this.expiredStallsBuf.length > 1) {
+        this.expiredStallsBuf.sort((a, b) => b.z - a.z);
+      }
+      const stallSpec = this.buildStallPlanSpec(cfg);
+      for (const expiredStall of this.expiredStallsBuf) {
         frontStallZ -= cfg.stallSpacing;
-        this.placeStall(stall, frontStallZ, true);
+        const nextPlan = this.stallPlanQueue.consume(stallSpec);
+        this.applyStallPlan(expiredStall, nextPlan);
+        this.placeStall(expiredStall, frontStallZ, true);
+        this.stallReplenishedCount += 1;
       }
     }
     if (nextNearHopStall !== this.nearHopStall) {
       this.nearHopStall = nextNearHopStall;
       this.syncControlsForState();
+    }
+    if (nextNearHopStall && !isCatnipFrenzy && !this.stealLimitReached && nextNearHopStall.kind === 'fish' && nextNearHopStall.intact) {
+      const ring = nextNearHopStall.stallRig.baitRing;
+      ring.visible = true;
+      ring.scale.setScalar(1.08 + 0.08 * Math.sin(this.mechGlowPulse * 12));
     }
     if (nextNearHopStall && this.hopTableBufferTimer > 0) {
       this.hopTableBufferTimer = 0;
@@ -6385,7 +7096,7 @@ export class CatGoingOutGame {
         p.rig.root.rotation.set(u * 6.5, p.frenzyFlyDir * u * 5.2, p.frenzyFlyDir * u * 7.8);
         if (u >= 1) {
           p.frenzyFlyTimer = 0;
-          frontPatrolZ -= patrolStep;
+          frontPatrolZ = Math.min(frontPatrolZ - patrolStep, this.cameraAnchorZ - 76);
           p.z = frontPatrolZ;
           p.baseX = ((Math.abs(Math.floor(p.z)) % 3) - 1) * 1.1;
           p.x = p.baseX;
@@ -6434,7 +7145,7 @@ export class CatGoingOutGame {
       }
 
       if (p.z - this.cameraAnchorZ > 24) {
-        frontPatrolZ -= patrolStep;
+        frontPatrolZ = Math.min(frontPatrolZ - patrolStep, this.cameraAnchorZ - 76);
         p.z = frontPatrolZ;
         p.baseX = ((Math.abs(Math.floor(p.z)) % 3) - 1) * 1.1;
         p.x = p.baseX;
@@ -6484,11 +7195,19 @@ export class CatGoingOutGame {
       : null;
 
     if (bones) {
-      // ── 7 骨真实 GPU 硬件蒙皮动画：双腿迈步、左臂摆动、右臂连扫把大幅蓄力劈击打猫、扭肩转头 ──
+      // ── 13 骨真实 GPU 硬件蒙皮动画：大腿迈步、膝关节自然向后屈伸、左臂摆动、右臂连扫把大幅蓄力劈击打猫、扭肩转头 ──
       const legAmp = chasing ? 0.54 : walking ? 0.34 : 0;
       const stride = Math.sin(phase);
       bones.leftLeg.rotation.x = -stride * legAmp;
       bones.rightLeg.rotation.x = stride * legAmp;
+      if (chasing || walking) {
+        const kneeAmp = chasing ? 0.66 : 0.36;
+        bones.leftShin.rotation.x = Math.max(0, Math.sin(phase + 0.65)) * kneeAmp;
+        bones.rightShin.rotation.x = Math.max(0, -Math.sin(phase + 0.65)) * kneeAmp;
+      } else {
+        bones.leftShin.rotation.x = 0;
+        bones.rightShin.rotation.x = 0;
+      }
 
       // 双臂：巡街挑担阿姨一手屈肘扶住肩前扁担、另一手自然下垂随步前后摆；持扫把摊贩左臂甩动、右臂连扫把蓄力下劈打猫
       if (rig.carry) {
@@ -6509,7 +7228,11 @@ export class CatGoingOutGame {
         } else if (walking) {
           bones.leftArm.rotation.set(-0.18 + stride * 0.24, 0, -0.12);
         } else {
-          bones.leftArm.rotation.set(-0.10 + Math.sin(phase * 0.7) * 0.06, 0, -0.07);
+          bones.leftArm.rotation.set(
+            -0.14 + Math.sin(phase * 0.75) * 0.11,
+            0,
+            -0.09 - Math.cos(phase * 0.5) * 0.04,
+          );
         }
 
         if (extra.reachUp) {
@@ -6544,7 +7267,7 @@ export class CatGoingOutGame {
           ? stride * 0.15
           : walking
             ? stride * 0.09
-            : Math.sin(phase * 0.42) * 0.045;
+            : Math.sin(phase * 0.42) * 0.09;
       bones.spine.rotation.z = chasing ? Math.cos(phase) * 0.065 : walking ? Math.cos(phase) * 0.035 : 0;
 
       // 头部独立张望 / 怒视 / 封面抬头瞪墙上白猫
@@ -6561,8 +7284,8 @@ export class CatGoingOutGame {
         bones.head.rotation.y = Math.sin(phase * 0.48) * 0.10;
         bones.head.rotation.z = 0;
       } else {
-        bones.head.rotation.x = Math.sin(phase * 0.65) * 0.035;
-        bones.head.rotation.y = Math.sin(phase * 0.4) * 0.20;
+        bones.head.rotation.x = Math.sin(phase * 0.68) * 0.05;
+        bones.head.rotation.y = Math.sin(phase * 0.42 + 0.5) * 0.22;
         bones.head.rotation.z = Math.sin(phase * 0.4) * 0.04;
       }
     } else if (!glb) {
@@ -6659,8 +7382,8 @@ export class CatGoingOutGame {
     const m = clamp(morph, 0, 1);
     const lt = clamp(lightning, 0, 1);
 
-    // 绕杆 S 波振幅：上墙后达到 0.38m，猫头顺势微收流线化，连猫耳也不碰铁柱
-    const weaveAmp = THREE.MathUtils.smoothstep(m, 0.1, 0.7) * (0.38 + lt * 0.02);
+    // 绕杆 S 波振幅：统一由 getSnakeWeaveAmp 计算，在栏杆高度内保持 ±0.38m 穿柱不碰铁柱
+    const weaveAmp = this.getSnakeWeaveAmp(m, lt);
     const { pose } = this.cat;
 
     // 1. 地面一体化躯干（或脊柱体节）在变形为蛇形时平滑缩进连续蛇身并彻底隐藏（绝不露珠子感）
@@ -6829,10 +7552,15 @@ export class CatGoingOutGame {
     this.updateBlink(dt);
     const chompNod = this.updateChomp(dt);
 
-    // 普通踩拍保留四足。连击蓄到白色闪电档后再平滑变身。
-    const charged = this.wallCombo >= 4 && (this.lightningTier === 2 || this.snakeMorph > 0.02);
-    const targetMorph = this.onWall && !this.transitionActive && !this.stunned && charged ? 0.92 : 0;
-    this.snakeMorph = THREE.MathUtils.damp(this.snakeMorph, targetMorph, 8, dt);
+    // 前两拍保留四足踩拍，进入高连击 / 尾段冲刺后迅速展开连续闪电蛇身绕杆穿梭
+    const charged = this.isWallFinalAccelActive();
+    const targetMorph = charged ? 1.0 : 0;
+    this.snakeMorph = THREE.MathUtils.damp(
+      this.snakeMorph,
+      targetMorph,
+      targetMorph > this.snakeMorph ? 18 : 14,
+      dt,
+    );
     if (this.snakeMorph > 0.01) {
       this.snakeWavePhase += dt * (8.5 + this.speed * 0.55 + this.wallTapRate * 1.45);
     }
@@ -6859,8 +7587,8 @@ export class CatGoingOutGame {
     this.cat.headGroup.rotation.x = chompNod - this.bodyPitch * 0.35;
     this.cat.headGroup.rotation.z = this.stunned ? Math.sin(this.idleTime * 18) * 0.35 : -this.catRoll * 0.5;
     const headZ = THREE.MathUtils.lerp(this.cat.pose.headRestZ, -0.92, snakeTuck);
-    const headWeaveAmp = THREE.MathUtils.smoothstep(snakeTuck, 0.1, 0.7) * (0.38 + this.lightningLevel * 0.02);
-    const snakeHeadYaw = Math.atan(snakeWeaveDxDz(this.catZ + headZ, headWeaveAmp)) * 0.72;
+    const headWeaveAmp = this.getSnakeWeaveAmp(snakeTuck, this.lightningLevel);
+    const snakeHeadYaw = Math.atan(snakeWeaveDxDz(this.catZ + headZ, headWeaveAmp)) * 0.62;
     this.cat.headGroup.rotation.y = THREE.MathUtils.lerp(this.catYaw * 0.35, snakeHeadYaw, snakeTuck);
 
     // 嘴里叼着鱼：弹性弹出后持续微晃；吃鱼时保留到三口吃完
@@ -6906,9 +7634,10 @@ export class CatGoingOutGame {
 
     this.poseRunningPaws();
 
-    // 柔焦接触阴影圆盘紧贴当前支撑面
+    // 柔焦接触阴影圆盘与定位微光圈紧贴当前支撑面
     const supportY = this.onWall && !this.transitionActive ? WORLD_METRICS.WALL_TOP_Y : 0;
     const heightAbove = Math.max(0, this.catY - supportY);
+    this.catFootHalo.position.y = supportY - this.catY + 0.014;
     this.cat.shadowDisc.position.y = supportY - this.catY + 0.025;
     this.cat.shadowDisc.scale.set(
       clamp(1 - heightAbove * 0.24, 0.42, 1) * THREE.MathUtils.lerp(1, 0.78, snakeTuck),
@@ -6952,7 +7681,7 @@ export class CatGoingOutGame {
         reducedMotion: true,
         headYaw:
           this.inspectMode === 'wall'
-            ? Math.atan(snakeWeaveDxDz(this.catZ - 0.92, 0.38 + this.lightningLevel * 0.02)) * 0.72
+            ? Math.atan(snakeWeaveDxDz(this.catZ - 0.92, this.getSnakeWeaveAmp(1, this.lightningLevel))) * 0.62
             : 0,
         headPitch: 0,
         headRoll: 0,
@@ -6961,7 +7690,7 @@ export class CatGoingOutGame {
         snakeMorph: this.inspectMode === 'wall' ? 1 : 0,
         lightningLevel: this.lightningLevel,
         catZ: this.catZ,
-        weaveAmp: this.inspectMode === 'wall' ? 0.38 + this.lightningLevel * 0.02 : 0,
+        weaveAmp: this.inspectMode === 'wall' ? this.getSnakeWeaveAmp(1, this.lightningLevel) : 0,
       });
       if (this.inspectMode === 'wall') {
         this.applyCatMorphAndLightning(1, this.lightningLevel);
@@ -7084,7 +7813,7 @@ export class CatGoingOutGame {
       snakeMorph: this.snakeMorph,
       lightningLevel: this.lightningLevel,
       catZ: this.catZ,
-      weaveAmp: THREE.MathUtils.smoothstep(this.snakeMorph, 0.1, 0.7) * 0.38,
+      weaveAmp: this.getSnakeWeaveAmp(this.snakeMorph, this.lightningLevel),
       idleKneadL,
       idleKneadR,
       idleBodyRoll,
@@ -7193,8 +7922,12 @@ export class CatGoingOutGame {
   }
 
   private animateStallOwners(stall: StallEntity): void {
-    this.animateVendor(stall.vendorRig, stall.animPhase, 'idle');
-    if (stall.partner) this.animateVendor(stall.partner.vendorRig, stall.animPhase + 1.7, 'idle');
+    if (stall.vendorRig.bodyGroup.visible) {
+      this.animateVendor(stall.vendorRig, stall.animPhase, 'idle');
+    }
+    if (stall.partner && stall.partner.vendorRig.bodyGroup.visible) {
+      this.animateVendor(stall.partner.vendorRig, stall.animPhase + 1.7, 'idle');
+    }
   }
 
   private animateStallsIdle(dt: number): void {
@@ -7207,7 +7940,7 @@ export class CatGoingOutGame {
     }
     for (const p of this.patrols) {
       p.patrolPhase += dt * 1.2;
-      this.animateVendor(p.rig, p.patrolPhase * 2, 'walk');
+      if (p.rig.bodyGroup.visible) this.animateVendor(p.rig, p.patrolPhase * 2, 'walk');
     }
   }
 
@@ -7235,6 +7968,7 @@ export class CatGoingOutGame {
     // 1. 左侧鱼摊在 z = -11.4：木鱼盆腾空倾覆 + 双蓝鱼飞出，红白棚位于哈基米后方绝不遮挡
     const fishStall = this.stalls[0];
     if (fishStall) {
+      this.applyStallPlan(fishStall, { seq: 0, kind: 'fish', side: 'left', variant: 0 });
       this.placeStall(fishStall, -11.4);
       fishStall.intact = false;
       fishStall.stallRig.stolenFish.visible = false;
@@ -7262,6 +7996,7 @@ export class CatGoingOutGame {
     // 2. 右侧水果摊、远方街道上的蔬菜/面包摊与草帽挑担路人共同入画
     const fruitStall = this.stalls[1];
     if (fruitStall) {
+      this.applyStallPlan(fruitStall, { seq: 1, kind: 'fruit', side: 'right', variant: 0 });
       this.placeStall(fruitStall, -14.8);
       this.animateVendor(fruitStall.vendorRig, 0.45, 'idle');
     }
@@ -7331,7 +8066,7 @@ export class CatGoingOutGame {
         this.cameraTarget.set(0, 0.64, 0.05);
         this.camera.fov = 36;
       } else {
-        this.cameraBasePos.set(-2.9, 3.65, -15.4);
+        this.cameraBasePos.set(-2.9, WORLD_METRICS.WALL_TOP_Y + 1.5, -15.4);
         this.cameraTarget.set(-WORLD_METRICS.WALL_CENTER_X, WORLD_METRICS.WALL_TOP_Y + 0.35, -11.6);
         this.camera.fov = 40;
       }
@@ -7396,7 +8131,7 @@ export class CatGoingOutGame {
         const sway = this.reducedMotion || this.freezeTitleCameraSway ? 0 : Math.sin(this.idleTime * 0.45) * 0.46;
         const bob = this.reducedMotion || this.freezeTitleCameraSway ? 0 : Math.cos(this.idleTime * 0.65) * 0.1;
         this.desiredCamPos.set(
-          THREE.MathUtils.lerp(2.2, 1.55, portraitFactor) + sway * (1 - portraitFactor * 0.35),
+          THREE.MathUtils.lerp(2.2, 1.22, portraitFactor) + sway * (1 - portraitFactor * 0.72),
           THREE.MathUtils.lerp(4.45, 4.85, portraitFactor) + bob,
           THREE.MathUtils.lerp(7.35, 7.75, portraitFactor),
         );
@@ -7427,11 +8162,11 @@ export class CatGoingOutGame {
     } else if (this.bossIntroActive) {
       // 第 10 关开场镜头：前 1.75s 在猫前方回看正后方总管单腿跺脚特写，1.75~2.85s 镜头向右螺旋上升至标准游戏俯视角
       const closePosX = -portraitFactor * 0.35;
-      const closePosY = 2.02 + portraitFactor * 0.38;
-      const closePosZ = this.catZ + 3.15;
-      const closeTargetY = 1.65;
+      const closePosY = 2.12 + portraitFactor * 0.38;
+      const closePosZ = this.catZ + 2.45;
+      const closeTargetY = 1.88;
       const closeTargetZ = this.catZ + 8.6;
-      const closeFov = THREE.MathUtils.lerp(46, 58, portraitFactor);
+      const closeFov = THREE.MathUtils.lerp(50, 60, portraitFactor);
 
       const streetPosX = this.catX * (0.34 - portraitFactor * 0.08);
       const streetPosY = 16.2 + portraitFactor * 4.2;
@@ -7469,7 +8204,8 @@ export class CatGoingOutGame {
         : this.wallBoost
           ? (onWall ? 0.45 + this.lightningLevel * 0.75 : 1.1 + this.lightningLevel * 1.1)
           : 0;
-      const wallLift = onWall ? (ropeCrossing ? -1.1 : -2.1) + portraitFactor * 0.35 : 0;
+      const wallExtraY = WORLD_METRICS.WALL_TOP_Y - 2.15;
+      const wallLift = onWall ? (ropeCrossing ? -1.1 : -2.1) + wallExtraY + portraitFactor * 0.35 : 0;
       const wallPullZ = onWall ? -1.7 + portraitFactor * 0.35 : 0;
       const posTrackX = onWall ? (ropeCrossing ? 0.36 : 0.58) - portraitFactor * 0.1 : 0.34 - portraitFactor * 0.08;
       const targetTrackX = onWall ? (ropeCrossing ? 0.38 : 0.62) - portraitFactor * 0.08 : 0.26 - portraitFactor * 0.06;
@@ -7480,7 +8216,7 @@ export class CatGoingOutGame {
       );
       this.desiredCamTarget.set(
         this.catX * targetTrackX,
-        1.1 + (onWall ? 1.15 : 0),
+        onWall ? WORLD_METRICS.WALL_TOP_Y + 0.1 : 1.1,
         this.cameraAnchorZ - (onWall ? 3.9 : 3.8) - portraitFactor * 1.4,
       );
       // 被抓：镜头朝翻车的猫咪推近
@@ -7540,24 +8276,124 @@ export class CatGoingOutGame {
 
     if (Math.abs(this.camera.fov - desiredFov) > 0.05) {
       const fovRate = this.finaleCutsceneActive ? 3.2 : this.titleIntroTimer > 0 ? 4.8 : 6;
+      const fovAlpha = dt >= 1 ? 1 : -Math.expm1(-dt * fovRate);
       this.camera.fov = THREE.MathUtils.lerp(
         this.camera.fov,
         desiredFov,
-        dt >= 1 ? 1 : Math.min(1, dt * fovRate),
+        fovAlpha,
       );
       this.camera.updateProjectionMatrix();
     }
+    const fogFar = this.scene.fog instanceof THREE.Fog ? this.scene.fog.far : 132;
+    const horizonDist = Math.max(108, fogFar + 8);
+    const horizonScale = horizonDist / 94;
+    this.horizonBackdrop.group.scale.set(horizonScale, Math.min(1.55, horizonScale * 0.94), 1);
     if (this.bossIntroActive && this.cameraTarget.z > this.cameraBasePos.z) {
-      this.horizonBackdrop.group.position.set(0, 0, this.cameraAnchorZ + 124);
+      this.horizonBackdrop.group.position.set(0, 0, this.cameraAnchorZ + horizonDist);
       this.horizonBackdrop.group.rotation.y = Math.PI;
     } else {
-      this.horizonBackdrop.group.position.set(0, 0, this.cameraAnchorZ - 116);
+      this.horizonBackdrop.group.position.set(0, 0, this.cameraAnchorZ - horizonDist);
       this.horizonBackdrop.group.rotation.y = 0;
+    }
+    this.syncDynamicFillLight();
+  }
+
+  private attachCatAccessories(): void {
+    this.cat.root.add(this.catLightningArcs.root);
+    this.cat.root.add(this.catFootHalo);
+  }
+
+  /**
+   * 复用场景常驻第三盏平行补光与主角微光定位圈（恒定三灯不触发着色器重编）：
+   * - Lv10 Boss 开场特写期间反打暖金面光（配合背后冷月主光勾勒轮廓光），消除逆光黑脸；
+   * - 标题页紫夜/夕照预览沿街轴轻提亮左下角待机橘猫，同时避免侧向洗亮前景白墙；
+   * - 游玩态启用脚下柔光定位环，增强默认橘猫在昼夜赛道中的前景分离度。
+   */
+  private syncDynamicFillLight(): void {
+    const baseZ = this.cameraAnchorZ - 2;
+    this.fillTargetPos.set(0, 0, baseZ);
+    this.fillSourcePos.set(12, 13, baseZ + 16);
+    const baseIntensity =
+      this.baseFillIntensity * (1 - 0.30 * this.titleNightDimFactor) +
+      (this.finaleCutsceneActive ? this.finaleFillBoost : 0);
+
+    if (this.bossIntroActive) {
+      const introW = 1 - smooth01((this.bossIntroTime - 1.65) / 1.05);
+      if (introW > 0.001) {
+        this.fillTargetGoal.set(this.bossX, 1.55, this.bossZ);
+        this.fillSourceGoal.set(this.bossX - 4.0, 4.8, this.bossZ - 10.5);
+        this.fillTargetPos.lerp(this.fillTargetGoal, introW);
+        this.fillSourcePos.lerp(this.fillSourceGoal, introW);
+        this.fillLight.color.copy(this.baseFillColor).lerp(this.introKeyColor, introW);
+        this.fillLight.intensity = THREE.MathUtils.lerp(baseIntensity, 1.85, introW);
+      } else {
+        this.fillLight.color.copy(this.baseFillColor);
+        this.fillLight.intensity = baseIntensity;
+      }
+    } else if (
+      this.phase === 'title' &&
+      !this.shopShowcase &&
+      !this.coverShowcase &&
+      !this.inspectMode &&
+      this.lastNightFactor > 0.05
+    ) {
+      const w = this.lastNightFactor;
+      const cx = this.cat.root.position.x;
+      const cz = this.cat.root.position.z;
+      this.fillTargetGoal.set(cx, 0.72, cz);
+      this.fillSourceGoal.set(cx + 1.8, 5.4, cz + 9.8);
+      this.fillTargetPos.lerp(this.fillTargetGoal, w * 0.88);
+      this.fillSourcePos.lerp(this.fillSourceGoal, w * 0.88);
+      this.fillLight.color.copy(this.baseFillColor).lerp(this.titleDuskCatColor, w * 0.65);
+      this.fillLight.intensity = THREE.MathUtils.lerp(baseIntensity, Math.max(baseIntensity, 0.82), w);
+    } else {
+      this.fillLight.color.copy(this.baseFillColor);
+      this.fillLight.intensity = baseIntensity;
+    }
+
+    this.fillTarget.position.copy(this.fillTargetPos);
+    this.fillLight.position.copy(this.fillSourcePos);
+    this.fillTarget.updateMatrixWorld();
+
+    // 同步夜间街灯近距暖光强度（白昼严密归零，零光源增删重编译）
+    const rimStrength =
+      this.lastNightFactor > 0.05
+        ? (this.bossIntroActive ? 0.32 : 0.65) * this.lastNightFactor
+        : 0;
+    NIGHT_RIM_UNIFORM.value = rimStrength;
+
+    const showHalo =
+      this.phase === 'playing' &&
+      !this.coverShowcase &&
+      !this.inspectMode &&
+      !this.bossIntroActive &&
+      !this.finaleCutsceneActive;
+    if (this.catFootHalo.visible !== showHalo) {
+      this.catFootHalo.visible = showHalo;
+    }
+    if (showHalo) {
+      this.catFootHaloMat.opacity = THREE.MathUtils.lerp(
+        this.onWall ? 0.34 : 0.58,
+        this.onWall ? 0.50 : 0.78,
+        this.lastNightFactor,
+      );
+      if (!this.onWall && !this.transitionActive) {
+        this.catFootHalo.position.y = -this.catY + 0.014;
+      }
     }
   }
 
   private updateQuantizedSunShadow(): void {
-    const center = this.shadowCenter.set(0, 0, this.cameraAnchorZ - 6);
+    this.syncDynamicFillLight();
+    const portraitFactor = clamp((1.15 - Math.max(0.4, this.camera.aspect)) / 0.65, 0, 1);
+    const isHorizonView =
+      this.phase === 'title' ||
+      this.coverShowcase ||
+      this.finaleCutsceneActive ||
+      this.titleIntroTimer > 0.01;
+    // 将 96m 阴影视锥盒中心前移至镜头前上方，使投影覆盖屏幕最底端至屏幕最顶边之外（并拉远平行光源 2.5x 防高屋顶被 near 裁影）
+    const forwardLead = isHorizonView ? 28 : THREE.MathUtils.lerp(20, 28, portraitFactor);
+    const center = this.shadowCenter.set(0, 0, this.cameraAnchorZ - forwardLead);
     const texelSize = this.shadowSpan / this.shadowMapSize;
     const x = center.dot(this.lightRight);
     const y = center.dot(this.lightUp);
@@ -7572,27 +8408,30 @@ export class CatGoingOutGame {
       .addScaledVector(this.lightForward, z0);
 
     this.sunTarget.position.copy(snapped);
-    this.sunLight.position.copy(snapped).add(this.sunBaseOffset);
+    this.sunLight.position.copy(snapped).addScaledVector(this.sunBaseOffset, 2.5);
     this.sunTarget.updateMatrixWorld();
     this.syncVendorShadowDetail();
   }
 
   /**
-   * 按与相机距离动态管理高面数 GLB 商贩的远雾剔除与实时太阳阴影投射（castShadow）：
-   * - 相机前方 88m 以外已完全融入远方暖阳雾气，临时隐藏非追击高模网格以大幅削减 GPU 顶点开销；
-   * - 所有仍在追击或画面内显现的追兵强制保持可见，近景前 8 名投射太阳长影，其余保留脚下接触影。
+   * 统一管理全视距街段、摊位与角色的远雾剔除与实时太阳阴影投射（castShadow）：
+   * - 将可见性与阴影激活阈值统一推至屏幕顶边视锥之外（与 96m 阴影视锥盒对齐），消除任何画面内阴影截断或元素后刷；
+   * - 取消对近景商贩/追兵的实时阴影人数限额，确保同框角色与路人进入画面瞬间即携带完整太阳斜影。
    */
   private syncVendorShadowDetail(): void {
     const camZ = this.camera.position.z;
+    const portraitFactor = clamp((1.15 - Math.max(0.4, this.camera.aspect)) / 0.65, 0, 1);
     const isHorizonView =
       this.phase === 'title' ||
       this.coverShowcase ||
       this.finaleCutsceneActive ||
       this.titleIntroTimer > 0.01;
-    const maxVendorDz = isHorizonView ? 56 : 48;
+    const maxStallDz = isHorizonView ? 88 : THREE.MathUtils.lerp(74, 98, portraitFactor);
+    const maxVendorDz = maxStallDz;
+    const maxShadowDz = isHorizonView ? 84 : THREE.MathUtils.lerp(66, 90, portraitFactor);
     const applyDetail = (rig: VendorRig, forceActive: boolean, allowShadow = true): void => {
       const dz = camZ - rig.root.position.z;
-      const inDrawRange = forceActive || (dz >= -8 && dz <= maxVendorDz);
+      const inDrawRange = forceActive || (dz >= -10 && dz <= maxVendorDz);
       if (rig.bodyGroup.visible !== inDrawRange) {
         rig.bodyGroup.visible = inDrawRange;
       }
@@ -7600,7 +8439,7 @@ export class CatGoingOutGame {
         rig.contactShadow.visible = inDrawRange;
       }
       const shouldCast =
-        allowShadow && rig.root.visible && inDrawRange && (forceActive || (dz >= -5 && dz <= 34));
+        allowShadow && rig.root.visible && inDrawRange && (forceActive || (dz >= -10 && dz <= maxShadowDz));
       if (rig.bodyGroup.userData.shadowEnabled !== shouldCast) {
         rig.bodyGroup.userData.shadowEnabled = shouldCast;
         if (rig.shadowMeshes && rig.shadowMeshes.length > 0) {
@@ -7620,29 +8459,35 @@ export class CatGoingOutGame {
     for (let i = 0; i < this.stalls.length; i++) {
       const s = this.stalls[i];
       const stallDz = camZ - s.z;
-      const stallVis = this.coverShowcase || (stallDz >= -14 && stallDz <= (isHorizonView ? 58 : 52));
+      const stallVis =
+        this.coverShowcase || (stallDz >= -10 && stallDz <= maxStallDz);
       if (s.stallRig.root.visible !== stallVis) {
         s.stallRig.root.visible = stallVis;
       }
       if (stallVis) {
         const shouldCastStall =
-          this.coverShowcase || (stallDz >= -8 && stallDz <= (isHorizonView ? 34 : 38));
+          this.coverShowcase || (stallDz >= -10 && stallDz <= maxShadowDz);
         if (s.stallRig.root.userData.shadowEnabled !== shouldCastStall) {
           s.stallRig.root.userData.shadowEnabled = shouldCastStall;
-          s.stallRig.root.traverse((node) => {
-            const mesh = node as THREE.Mesh;
-            if (
-              mesh.isMesh &&
-              mesh !== s.stallRig.baitRing &&
-              mesh.material !== this.mats.contactShadow &&
-              !mesh.name.startsWith('stall-sign-') &&
-              !mesh.userData?.noCastShadow
-            ) {
-              mesh.castShadow = shouldCastStall;
-            }
-          });
+          const cachedCasters = s.stallRig.root.userData.shadowCasters as THREE.Mesh[] | undefined;
+          if (cachedCasters) {
+            for (const mesh of cachedCasters) mesh.castShadow = shouldCastStall;
+          } else {
+            s.stallRig.root.traverse((node) => {
+              const mesh = node as THREE.Mesh;
+              if (
+                mesh.isMesh &&
+                mesh !== s.stallRig.baitRing &&
+                mesh.material !== this.mats.contactShadow &&
+                !mesh.name.startsWith('stall-sign-') &&
+                !mesh.userData?.noCastShadow
+              ) {
+                mesh.castShadow = shouldCastStall;
+              }
+            });
+          }
         }
-        const showProps = this.coverShowcase || !s.intact || s.spillActive || stallDz <= 44;
+        const showProps = true;
         if (s.stallRig.root.userData.propsVisible !== showProps) {
           s.stallRig.root.userData.propsVisible = showProps;
           for (const sp of s.stallRig.spilledFish) {
@@ -7651,42 +8496,47 @@ export class CatGoingOutGame {
         }
       }
       const borrowed = this.chaserAtStall.has(s);
-      applyDetail(s.vendorRig, borrowed || s.vendorState !== 'idle' || this.coverShowcase, !borrowed);
+      const canStallCast =
+        this.coverShowcase || (!borrowed && stallDz >= -10 && stallDz <= maxShadowDz);
+      applyDetail(s.vendorRig, borrowed || s.vendorState !== 'idle' || this.coverShowcase, canStallCast);
       if (s.partner) {
         const partnerBorrowed = this.chaserAtStall.has(s.partner);
-        applyDetail(s.partner.vendorRig, partnerBorrowed || this.coverShowcase, !partnerBorrowed);
+        const canPartnerCast =
+          this.coverShowcase || (!partnerBorrowed && stallDz >= -10 && stallDz <= maxShadowDz);
+        applyDetail(s.partner.vendorRig, partnerBorrowed || this.coverShowcase, canPartnerCast);
       }
     }
     for (let i = 0; i < this.patrols.length; i++) {
       const p = this.patrols[i];
-      applyDetail(p.rig, this.coverShowcase);
+      const dz = camZ - p.z;
+      applyDetail(p.rig, this.coverShowcase, this.coverShowcase || (dz >= -10 && dz <= maxShadowDz));
     }
     if ((this.bossActive || this.bossIntroActive) && this.bossRig) {
       applyDetail(this.bossRig, true, true);
     }
-    let activeShadowCount = 0;
     for (let i = 0; i < this.chasers.length; i++) {
       const c = this.chasers[i];
       if (!c.view || !c.view.rig.root.visible) continue;
       const dz = camZ - c.view.rig.root.position.z;
-      const nearCam = dz >= -5 && dz <= 34 && activeShadowCount < 8;
-      if (nearCam) activeShadowCount++;
-      applyDetail(c.view.rig, true, nearCam);
+      applyDetail(c.view.rig, true, dz >= -10 && dz <= maxShadowDz);
     }
     const segLen = WORLD_METRICS.SEGMENT_LENGTH;
-    const maxSegDz = 48 + segLen * 0.65;
-    const fogMaxSegDz = 108 + segLen * 0.5;
+    const maxSegDz = THREE.MathUtils.lerp(92, 116, portraitFactor) + segLen * 0.55;
+    const fogMaxSegDz = 116 + segLen * 0.55;
     const limitDz = isHorizonView ? fogMaxSegDz : maxSegDz;
+    const minBehindDz = isHorizonView ? -segLen * 1.15 : -segLen * 0.68;
     for (let i = 0; i < this.segments.length; i++) {
       const seg = this.segments[i];
       const segDz = camZ - seg.z;
-      const segVis = this.coverShowcase || this.bossIntroActive || (segDz >= -segLen * 1.15 && segDz <= limitDz);
+      const segVis = this.coverShowcase || this.bossIntroActive || (segDz >= minBehindDz && segDz <= limitDz);
       if (seg.group.visible !== segVis) {
         seg.group.visible = segVis;
       }
       if (segVis) {
         const segCast =
-          this.coverShowcase || this.bossIntroActive || (segDz >= -segLen && segDz <= (isHorizonView ? 45 : 54));
+          this.coverShowcase ||
+          this.bossIntroActive ||
+          (segDz >= -segLen && segDz <= (isHorizonView ? 96 : THREE.MathUtils.lerp(76, 102, portraitFactor)));
         if (seg.group.userData.shadowEnabled !== segCast) {
           seg.group.userData.shadowEnabled = segCast;
           const casters = seg.group.userData.shadowCasters as THREE.Object3D[] | undefined;
@@ -7694,12 +8544,32 @@ export class CatGoingOutGame {
             for (const m of casters) m.castShadow = segCast;
           }
         }
-        const showMurals = this.coverShowcase || !isHorizonView || segDz <= 90;
+        const showFences = true;
+        if (seg.group.userData.fencesVisible !== showFences) {
+          seg.group.userData.fencesVisible = showFences;
+          const fences = seg.group.userData.fenceInsts as THREE.Object3D[] | undefined;
+          if (fences) {
+            for (const f of fences) f.visible = showFences;
+          }
+        }
+        // 全场景 9 段仅 36 张无阴影墙画，只要街段可见则全程保持可见，彻底消除画面内“空墙后刷出画”
+        const showMurals = true;
         if (seg.group.userData.muralsVisible !== showMurals) {
           seg.group.userData.muralsVisible = showMurals;
           const decals = seg.group.userData.muralDecals as THREE.Object3D[] | undefined;
           if (decals) {
             for (const m of decals) m.visible = showMurals;
+          }
+        }
+        const bunting = seg.group.userData.buntingGroup as THREE.Object3D | undefined;
+        if (bunting) {
+          const hideForTitle = this.phase === 'title' && !this.shopShowcase && segDz < 27 && segDz > -18;
+          const hideForFar =
+            !this.coverShowcase &&
+            segDz > (isHorizonView ? 96 : THREE.MathUtils.lerp(82, 108, portraitFactor));
+          const showBunting = !(hideForTitle || hideForFar);
+          if (bunting.visible !== showBunting) {
+            bunting.visible = showBunting;
           }
         }
       }
@@ -7831,6 +8701,25 @@ export class CatGoingOutGame {
         ropeCrossCount: this.ropeCrossCount,
         hasClotheslineThisWall: Boolean(this.wallRun?.hasClothesline),
         wallQueueSize: this.wallPlanQueue.size,
+        stallQueueSize: this.stallPlanQueue.size,
+        activeStallCount: this.stalls.length,
+        stallReplenishedCount: this.stallReplenishedCount,
+        upcomingStallKinds: [...this.stalls]
+          .filter((s) => s.z <= this.catZ + 3)
+          .sort((a, b) => b.z - a.z)
+          .slice(0, 10)
+          .map((s) => s.kind),
+        upcomingStalls: [...this.stalls]
+          .filter((s) => s.z <= this.catZ + 3)
+          .sort((a, b) => b.z - a.z)
+          .slice(0, 10)
+          .map((s) => ({
+            kind: s.kind,
+            side: s.side,
+            z: Number(s.z.toFixed(2)),
+            intact: s.intact,
+            isGoldenFish: s.isGoldenFish,
+          })),
         wallCruiseSpeed: Number((this.wallRun?.wallCruiseSpeed ?? this.computePlannedWallCruiseSpeed()).toFixed(3)),
         wallObstacles: this.wallObstacles
           .filter((o) => o.active)
@@ -7855,7 +8744,19 @@ export class CatGoingOutGame {
         bossStaggers: this.bossStaggers,
         bossSplashPlayed: this.bossSplashPlayed,
         bossIntroActive: this.bossIntroActive,
+        bossDistToCat: this.bossActive
+          ? Number(Math.hypot(this.bossX - this.catX, this.bossZ - this.catZ).toFixed(3))
+          : undefined,
+        bossRightArmX:
+          this.bossActive && this.bossRig?.bones
+            ? Number(this.bossRig.bones.rightArm.rotation.x.toFixed(4))
+            : undefined,
+        bossX: this.bossActive ? Number(this.bossX.toFixed(3)) : undefined,
+        bossZ: this.bossActive ? Number(this.bossZ.toFixed(3)) : undefined,
         quakeY: Number(this.quakeState.y.toFixed(4)),
+        quakePitch: Number(this.quakeState.pitch.toFixed(4)),
+        endlessBossQuakeActive: this.endlessBossQuakeActive,
+        endlessBossQuakeStomps: this.endlessBossQuakeStomps,
         endlessEventStage: this.getActiveMechanics().endlessStage,
       },
       guide: { ...this.guideState },
@@ -7913,11 +8814,20 @@ export class CatGoingOutGame {
     this.bossStaggers = 0;
     this.bossSplashPlayed = false;
     this.bossWindowWasOpen = false;
+    this.endlessBossQuakeActive = false;
+    this.endlessBossQuakeTimer = 0;
+    this.endlessBossQuakeStomps = 0;
+    this.bossSwatPhase = 0;
+    this.bossSwatStrike = 0;
+    this.bossNearWarned = false;
+    this.bossPursuitRamp = 0;
     this.lastEndlessStage = 0;
     this.mechGlowPulse = 0;
 
     if (this.bossRig) {
       this.bossRig.root.visible = false;
+      this.bossRig.alertMark.visible = false;
+      this.bossRig.angryBrows.visible = false;
       this.bossRig.root.rotation.set(0, 0, 0);
       this.resetBossIntroBonePose(this.bossRig);
     }
@@ -7926,6 +8836,7 @@ export class CatGoingOutGame {
     if (this.bossShockwaveRig) {
       this.bossShockwaveRig.torus.visible = false;
       this.bossShockwaveRig.innerRing.visible = false;
+      this.bossShockwaveRig.waveWall.visible = false;
       this.bossShockwaveRig.chargeAura.visible = false;
       this.bossShockwaveRig.wallWarnLeft.visible = false;
       this.bossShockwaveRig.wallWarnRight.visible = false;
@@ -8003,7 +8914,7 @@ export class CatGoingOutGame {
     if (canTakeFish) {
       this.loot.push(stall.isGoldenFish ? 'gold' : 'fish');
       this.fishStolen++;
-      this.audio.playFishSteal();
+      this.audio.playFishSteal(this.panFromWorldX(x));
       this.spawnBurst(x, 1.45, stall.z, 'fish', stall.isGoldenFish ? 14 : 9);
       this.floatScore.show(
         stall.isGoldenFish ? L('掀翻顺鱼 +2', 'SMASH +2!') : L('掀翻顺鱼 +1', 'SMASH +1!'),
@@ -8102,13 +9013,14 @@ export class CatGoingOutGame {
     const st = mech.endlessStage;
     if (this.isEndlessMode() && st > this.lastEndlessStage && st !== 0) {
       this.lastEndlessStage = st;
-      const notices: Record<1 | 2 | 3 | 4, string> = {
-        1: L('事件解锁：街头刷出「猫薄荷盆」狂奔加速！', 'Event Unlocked: Catnip Frenzy Pots!'),
-        2: L('事件解锁：墙头开启「跨街晾衣绳」甩开追兵！', 'Event Unlocked: Cross-Street Clotheslines!'),
-        3: L('事件解锁：鱼贩会「提前红圈撒网」，快用果蔬反制打断！', 'Event Unlocked: Vendor Nets! Counter with Fruit/Veggie!'),
-        4: L('警报！「鱼市总管」周期突袭开始！撑过可获额外 +3 鱼！', 'ALERT: Market Boss Raids active! Survive for +3 fish!'),
-      };
-      this.emitToast(notices[st], st >= 3 ? 'danger' : 'boost');
+      if (st !== 2) {
+        const notices: Record<1 | 3 | 4, string> = {
+          1: L('事件解锁：街头刷出「猫薄荷盆」狂奔加速！', 'Event Unlocked: Catnip Frenzy Pots!'),
+          3: L('事件解锁：墙头开启「跨街晾衣绳」甩开追兵！', 'Event Unlocked: Cross-Street Clotheslines!'),
+          4: L('事件解锁：鱼贩会「提前红圈撒网」，快用果蔬反制打断！', 'Event Unlocked: Vendor Nets! Counter with Fruit/Veggie!'),
+        };
+        this.emitToast(notices[st as 1 | 3 | 4], st === 4 ? 'danger' : 'boost');
+      }
       this.hudDirty = true;
     }
 
@@ -8133,7 +9045,7 @@ export class CatGoingOutGame {
     if (!mech.catnip) return;
 
     if (this.catnipPots.every((p) => !p.active)) {
-      this.layoutCatnipPots(this.catZ - 26);
+      this.layoutCatnipPots(this.catZ - STAGE_MECHANIC_TUNING.CATNIP_VISION_HORIZON_M);
     }
 
     let frontZ = Infinity;
@@ -8291,12 +9203,15 @@ export class CatGoingOutGame {
       chaser.windupPulse = 0.28;
     }
     this.audio.playNetTelegraph();
+    if (!this.currentLevelConfig.isTutorial) {
+      this.callbacks.onAudioVisualCue?.('net', this.resolveAudioCueSide(net.startX, net.startZ));
+    }
     this.hudDirty = true;
     return true;
   }
 
   private updateNetHazards(dt: number, mech: ActiveStageMechanics): void {
-    if (mech.vendorNet && !this.onWall && !this.stunned && !this.bossActive) {
+    if (mech.vendorNet && !this.onWall && !this.stunned && (!this.bossActive || (this.isEndlessMode() && this.bossState !== 'windup'))) {
       this.netGlobalCooldown -= dt;
       if (this.netGlobalCooldown <= 0) {
         const caster = this.chasers.find(
@@ -8468,6 +9383,8 @@ export class CatGoingOutGame {
       rig.bones.rightForearm.rotation.set(0, 0, 0);
       rig.bones.leftLeg.rotation.set(0, 0, 0);
       rig.bones.rightLeg.rotation.set(0, 0, 0);
+      rig.bones.leftShin.rotation.set(0, 0, 0);
+      rig.bones.rightShin.rotation.set(0, 0, 0);
       if (rig.boneRest) {
         rig.bones.pelvis.position.copy(rig.boneRest.pelvisPos);
         rig.bones.leftLeg.position.copy(rig.boneRest.leftLegPos);
@@ -8538,8 +9455,8 @@ export class CatGoingOutGame {
       this.bossRig.root.position.set(0, 0, bossIntroZ);
       this.bossRig.root.rotation.set(0, Math.PI, 0);
 
-      if (t >= 1.75) {
-        // 1.75s ~ 2.85s 镜头右转上升期间，总管留在原地进入蓄势挥扫把起跑姿态，绝不消失
+      if (t >= 1.94) {
+        // 镜头右转上升完成转向后，总管完全切入蓄势挥扫把起跑姿态
         this.resetBossIntroBonePose(this.bossRig);
         this.bossRig.alertMark.visible = true;
         this.bossRig.alertMark.scale.setScalar(1.08 + 0.14 * Math.sin(t * 14));
@@ -8573,36 +9490,121 @@ export class CatGoingOutGame {
         if (bones && rest) {
           const activeLeg = side > 0 ? bones.rightLeg : bones.leftLeg;
           const supportLeg = side > 0 ? bones.leftLeg : bones.rightLeg;
+          const activeShin = side > 0 ? bones.rightShin : bones.leftShin;
+          const supportShin = side > 0 ? bones.leftShin : bones.rightShin;
           const restActive = side > 0 ? rest.rightLegPos : rest.leftLegPos;
           const restSupport = side > 0 ? rest.leftLegPos : rest.rightLegPos;
 
-          activeLeg.rotation.set(-0.92 * lift + 0.08 * Math.max(0, impact), 0, side * 0.10 * lift);
-          activeLeg.position.set(restActive.x, restActive.y + 0.17 * lift, restActive.z + 0.07 * lift);
-          supportLeg.position.copy(restSupport);
-          supportLeg.rotation.set(0.04 * lift, 0, -side * 0.05 * lift);
+          const sActRx = -0.68 * lift + 0.08 * Math.max(0, impact);
+          const sActRz = side * 0.10 * lift;
+          const sActPy = restActive.y + 0.09 * lift;
+          const sActPz = restActive.z + 0.05 * lift;
+          const sActShinRx = 0.46 * lift;
+          const sSupRx = 0.04 * lift;
+          const sSupRz = -side * 0.05 * lift;
+          const sPelPx = rest.pelvisPos.x - side * 0.055 * lift;
+          const sPelPy = rest.pelvisPos.y - 0.07 * Math.max(0, impact);
+          const sPelRy = -side * 0.08 * lift;
+          const sPelRz = side * 0.085 * lift;
+          const sSpRx = -0.10 * lift + 0.20 * Math.max(0, impact);
+          const sSpRy = side * 0.06 * lift;
+          const sSpRz = Math.sin(t * 20) * 0.02;
+          const sLaRx = -0.55 - 0.55 * lift + 0.35 * Math.max(0, impact);
+          const sLaRz = -0.26 - 0.12 * lift;
+          const sLeRx = -0.22 * lift;
+          const sLfRx = -0.44 * lift;
+          const sRaRx = -1.42 - 0.55 * lift + 0.45 * Math.max(0, impact);
+          const sHeadRx = -0.06 * lift + 0.08 * Math.max(0, impact);
+          const sHeadRy = Math.sin(t * 28) * 0.04;
+          const sHeadRz = Math.sin(t * 36) * 0.07 * Math.abs(impact);
 
-          bones.pelvis.position.set(
-            rest.pelvisPos.x - side * 0.055 * lift,
-            rest.pelvisPos.y - 0.07 * Math.max(0, impact),
-            rest.pelvisPos.z,
-          );
-          bones.pelvis.rotation.set(0, -side * 0.08 * lift, side * 0.085 * lift);
-
-          bones.spine.rotation.set(-0.10 * lift + 0.20 * Math.max(0, impact), side * 0.06 * lift, Math.sin(t * 20) * 0.02);
-          bones.leftArm.rotation.set(-0.55 - 0.55 * lift + 0.35 * Math.max(0, impact), 0, -0.26 - 0.12 * lift);
-          bones.leftElbow.rotation.set(-0.22 * lift, 0, 0);
-          bones.leftForearm.rotation.set(-0.44 * lift, 0, 0);
-
-          bones.rightArm.rotation.set(-1.42 - 0.55 * lift + 0.45 * Math.max(0, impact), 0.12, 0.22);
-          bones.rightElbow.rotation.set(0, 0, 0);
-          bones.rightForearm.rotation.set(0, 0, 0);
-
-          bones.head.rotation.set(
-            -0.06 * lift + 0.08 * Math.max(0, impact),
-            Math.sin(t * 28) * 0.04,
-            Math.sin(t * 36) * 0.07 * Math.abs(impact),
-          );
-          this.bossRig.bodyGroup.rotation.set(0, 0, 0);
+          if (t < 1.66) {
+            activeLeg.rotation.set(sActRx, 0, sActRz);
+            activeLeg.position.set(restActive.x, sActPy, sActPz);
+            activeShin.rotation.set(sActShinRx, 0, 0);
+            supportLeg.position.copy(restSupport);
+            supportLeg.rotation.set(sSupRx, 0, sSupRz);
+            supportShin.rotation.set(0, 0, 0);
+            bones.pelvis.position.set(sPelPx, sPelPy, rest.pelvisPos.z);
+            bones.pelvis.rotation.set(0, sPelRy, sPelRz);
+            bones.spine.rotation.set(sSpRx, sSpRy, sSpRz);
+            bones.leftArm.rotation.set(sLaRx, 0, sLaRz);
+            bones.leftElbow.rotation.set(sLeRx, 0, 0);
+            bones.leftForearm.rotation.set(sLfRx, 0, 0);
+            bones.rightArm.rotation.set(sRaRx, 0.12, 0.22);
+            bones.rightElbow.rotation.set(0, 0, 0);
+            bones.rightForearm.rotation.set(0, 0, 0);
+            bones.head.rotation.set(sHeadRx, sHeadRy, sHeadRz);
+            this.bossRig.bodyGroup.rotation.set(0, 0, 0);
+          } else {
+            // 1.66s ~ 1.94s 经 0.28s 平滑融合从跺脚余波自然过渡到挥扫把起跑姿态，杜绝硬切跳变
+            const stompW = 1 - smooth01((t - 1.66) / 0.28);
+            this.resetBossIntroBonePose(this.bossRig);
+            if (t >= 1.75) {
+              this.bossRig.alertMark.visible = true;
+              this.bossRig.alertMark.scale.setScalar(1.08 + 0.14 * Math.sin(t * 14));
+            }
+            this.animateVendor(this.bossRig, t * 5.5, 'chase', { strikeIntensity: 0.75 });
+            activeLeg.rotation.set(
+              THREE.MathUtils.lerp(activeLeg.rotation.x, sActRx, stompW),
+              activeLeg.rotation.y * (1 - stompW),
+              THREE.MathUtils.lerp(activeLeg.rotation.z, sActRz, stompW),
+            );
+            activeLeg.position.set(
+              THREE.MathUtils.lerp(activeLeg.position.x, restActive.x, stompW),
+              THREE.MathUtils.lerp(activeLeg.position.y, sActPy, stompW),
+              THREE.MathUtils.lerp(activeLeg.position.z, sActPz, stompW),
+            );
+            activeShin.rotation.set(
+              THREE.MathUtils.lerp(activeShin.rotation.x, sActShinRx, stompW),
+              activeShin.rotation.y * (1 - stompW),
+              activeShin.rotation.z * (1 - stompW),
+            );
+            supportLeg.rotation.set(
+              THREE.MathUtils.lerp(supportLeg.rotation.x, sSupRx, stompW),
+              supportLeg.rotation.y * (1 - stompW),
+              THREE.MathUtils.lerp(supportLeg.rotation.z, sSupRz, stompW),
+            );
+            supportShin.rotation.set(
+              supportShin.rotation.x * (1 - stompW),
+              supportShin.rotation.y * (1 - stompW),
+              supportShin.rotation.z * (1 - stompW),
+            );
+            bones.pelvis.position.set(
+              THREE.MathUtils.lerp(bones.pelvis.position.x, sPelPx, stompW),
+              THREE.MathUtils.lerp(bones.pelvis.position.y, sPelPy, stompW),
+              THREE.MathUtils.lerp(bones.pelvis.position.z, rest.pelvisPos.z, stompW),
+            );
+            bones.pelvis.rotation.set(
+              bones.pelvis.rotation.x * (1 - stompW),
+              THREE.MathUtils.lerp(bones.pelvis.rotation.y, sPelRy, stompW),
+              THREE.MathUtils.lerp(bones.pelvis.rotation.z, sPelRz, stompW),
+            );
+            bones.spine.rotation.set(
+              THREE.MathUtils.lerp(bones.spine.rotation.x, sSpRx, stompW),
+              THREE.MathUtils.lerp(bones.spine.rotation.y, sSpRy, stompW),
+              THREE.MathUtils.lerp(bones.spine.rotation.z, sSpRz, stompW),
+            );
+            bones.leftArm.rotation.set(
+              THREE.MathUtils.lerp(bones.leftArm.rotation.x, sLaRx, stompW),
+              bones.leftArm.rotation.y * (1 - stompW),
+              THREE.MathUtils.lerp(bones.leftArm.rotation.z, sLaRz, stompW),
+            );
+            bones.leftElbow.rotation.x = THREE.MathUtils.lerp(bones.leftElbow.rotation.x, sLeRx, stompW);
+            bones.leftForearm.rotation.x = THREE.MathUtils.lerp(bones.leftForearm.rotation.x, sLfRx, stompW);
+            bones.rightArm.rotation.set(
+              THREE.MathUtils.lerp(bones.rightArm.rotation.x, sRaRx, stompW),
+              THREE.MathUtils.lerp(bones.rightArm.rotation.y, 0.12, stompW),
+              THREE.MathUtils.lerp(bones.rightArm.rotation.z, 0.22, stompW),
+            );
+            bones.rightElbow.rotation.x *= 1 - stompW;
+            bones.rightForearm.rotation.x *= 1 - stompW;
+            bones.head.rotation.set(
+              THREE.MathUtils.lerp(bones.head.rotation.x, sHeadRx, stompW),
+              THREE.MathUtils.lerp(bones.head.rotation.y, sHeadRy, stompW),
+              THREE.MathUtils.lerp(bones.head.rotation.z, sHeadRz, stompW),
+            );
+          }
         } else {
           const activeLeg = side > 0 ? this.bossRig.rightLeg : this.bossRig.leftLeg;
           const supportLeg = side > 0 ? this.bossRig.leftLeg : this.bossRig.rightLeg;
@@ -8637,6 +9639,10 @@ export class CatGoingOutGame {
     this.bossHp = maxHp;
     this.bossHits = 0;
     this.bossSmokeTimer = 0;
+    this.bossSwatPhase = 0;
+    this.bossSwatStrike = 0;
+    this.bossNearWarned = false;
+    this.bossPursuitRamp = 0;
     this.bossX = 0;
     this.bossZ = startZ;
     this.bossYaw = Math.PI;
@@ -8658,21 +9664,66 @@ export class CatGoingOutGame {
     );
   }
 
-  private spawnStageBoss(): void {
+  /** 无限模式 40s 总管登场前的三连重踏物理震动（力度递增、节奏清晰分离、带地震余波） */
+  private triggerEndlessBossQuakeStomp(step: 1 | 2 | 3): void {
+    // 收敛上一记余波速度后再注能，确保三记晃动彼此清晰分明而不互相抵消
+    this.quakeState.y *= 0.22;
+    this.quakeState.vy = 0;
+    this.quakeState.pitch *= 0.22;
+    this.quakeState.vpitch = 0;
+
+    if (step === 1) {
+      impulseSpringQuake(this.quakeState, -16.5, -1.3);
+      this.shake.add(0.28);
+      this.audio.playBossStomp();
+      this.audio.playBossHorn();
+      this.callbacks.onDamageFeedback?.('bottom', false);
+      this.emitToast(
+        L('大地剧震！鱼市总管从后方杀来了！', 'GROUND QUAKE! The Market Boss is charging in from behind!'),
+        'danger',
+      );
+    } else if (step === 2) {
+      impulseSpringQuake(this.quakeState, -20.5, -1.65);
+      this.shake.add(0.36);
+      this.audio.playBossStomp();
+      this.callbacks.onDamageFeedback?.('bottom', false);
+      this.spawnBurst(clamp(this.catX * 0.4, -2.2, 2.2), 0.14, this.catZ + 7.8, 'dust', 14, {
+        ring: true,
+        speedScale: 1.15,
+      });
+    } else {
+      impulseSpringQuake(this.quakeState, -24.5, -2.02);
+      this.shake.add(0.46);
+      this.audio.playBossStomp();
+      this.callbacks.onDamageFeedback?.('bottom', false);
+      this.spawnBurst(clamp(this.catX * 0.45, -2.0, 2.0), 0.14, this.catZ + 7.4, 'dust', 18, {
+        ring: true,
+        speedScale: 1.3,
+      });
+    }
+    this.hudDirty = true;
+  }
+
+  private spawnStageBoss(opts?: { fromBottomEdge?: boolean }): void {
     const isBossLevel = Boolean(this.currentLevelConfig.isBossLevel);
+    const fromBottomEdge = Boolean(opts?.fromBottomEdge);
     const maxHp = this.currentLevelConfig.bossMaxHp ?? STAGE_MECHANIC_TUNING.BOSS_MAX_HP;
     this.bossActive = true;
     this.bossState = 'pursuit';
     this.bossAttack = 'none';
     this.bossStateTimer = 0;
-    this.bossAttackCooldown = 1.8;
-    this.bossSpawnGrace = 1.35;
+    this.bossAttackCooldown = fromBottomEdge ? 2.4 : 1.8;
+    this.bossSpawnGrace = fromBottomEdge ? 1.6 : 1.35;
     this.bossMaxHp = maxHp;
     this.bossHp = maxHp;
     this.bossHits = 0;
     this.bossSmokeTimer = 0;
-    this.bossX = this.catX >= 0 ? -1.45 : 1.45;
-    this.bossZ = this.catZ + 5.6;
+    this.bossSwatPhase = 0;
+    this.bossSwatStrike = 0;
+    this.bossNearWarned = false;
+    this.bossPursuitRamp = fromBottomEdge ? 0.65 : 0;
+    this.bossX = fromBottomEdge ? clamp(this.catX * 0.45, -1.8, 1.8) : (this.catX >= 0 ? -1.45 : 1.45);
+    this.bossZ = this.catZ + (fromBottomEdge ? 7.5 : 6.8);
     this.bossYaw = Math.PI;
     this.resetBossIntroBonePose(this.bossRig);
     this.bossRig.root.position.set(this.bossX, 0, this.bossZ);
@@ -8682,15 +9733,25 @@ export class CatGoingOutGame {
     this.bossRig.angryBrows.visible = true;
     this.bossRig.alertMark.visible = true;
     this.bossRig.root.visible = true;
-    this.audio.playBossHorn();
-    this.shake.add(0.28);
+    if (fromBottomEdge) {
+      this.audio.playBroomWindup(
+        this.panFromWorldX(this.bossX),
+        this.distanceFromCat(this.bossX, this.bossZ),
+      );
+      this.shake.add(0.22);
+    } else {
+      this.audio.playBossHorn();
+      this.shake.add(0.28);
+    }
     this.emitToast(
       isBossLevel
         ? L(
             `鱼市总管亲自追杀！他会放冲锋、封路巨网与跺地冲击波，偷鱼上墙扣空 ${maxHp} 血！`,
             `Market Boss incoming! Watch his Charge, Mega Net & Shockwave — bank fish to drain ${maxHp} HP!`,
           )
-        : L('警告！鱼市总管亲自出马追捕！躲避冲锋、巨网与震地波并反击他！', 'BOSS ALERT: Market Boss incoming! Dodge Charge, Net & Shockwave!'),
+        : fromBottomEdge
+          ? L('鱼市总管杀到！注意后方扫把与三大绝招，上墙或踩果蔬反制！', 'The Market Boss is here! Climb walls or hit produce to push him back!')
+          : L('警告！鱼市总管亲自出马追捕！躲避冲锋、巨网与震地波并反击他！', 'BOSS ALERT: Market Boss incoming! Dodge Charge, Net & Shockwave!'),
       'danger',
     );
     this.hudDirty = true;
@@ -8742,17 +9803,37 @@ export class CatGoingOutGame {
     this.bossWaveRadius += this.bossWaveSpeed * dt;
     const waveR = this.bossWaveRadius;
 
+    const waveProgress = clamp(waveR / Math.max(0.1, this.bossWaveMaxRadius), 0, 1);
+
     this.bossShockwaveRig.torus.visible = true;
-    this.bossShockwaveRig.torus.position.set(this.bossWaveOriginX, 0.18, this.bossWaveOriginZ);
-    this.bossShockwaveRig.torus.scale.set(waveR, waveR, 1);
+    this.bossShockwaveRig.torus.position.set(this.bossWaveOriginX, 0.22, this.bossWaveOriginZ);
+    this.bossShockwaveRig.torus.scale.set(waveR, waveR, 2.1);
 
     this.bossShockwaveRig.innerRing.visible = true;
     this.bossShockwaveRig.innerRing.position.set(this.bossWaveOriginX, 0.06, this.bossWaveOriginZ);
     this.bossShockwaveRig.innerRing.scale.set(waveR, waveR, 1);
 
-    const fade = clamp(1 - waveR / this.bossWaveMaxRadius, 0.1, 1);
+    this.bossShockwaveRig.waveWall.visible = true;
+    const wallScaleY = Math.max(0.35, 1.18 - waveProgress * 0.62);
+    this.bossShockwaveRig.waveWall.position.set(this.bossWaveOriginX, 0.39 * wallScaleY, this.bossWaveOriginZ);
+    this.bossShockwaveRig.waveWall.scale.set(waveR, wallScaleY, waveR);
+
+    if (Math.floor(waveR / 2.6) > Math.floor(prevR / 2.6)) {
+      for (let i = 0; i < 4; i++) {
+        const ang = (i / 4) * Math.PI * 2 + waveR * 0.25;
+        const px = this.bossWaveOriginX + Math.cos(ang) * waveR;
+        const pz = this.bossWaveOriginZ + Math.sin(ang) * waveR;
+        this.spawnBurst(px, 0.16, pz, i % 2 === 0 ? 'dust' : 'crumb', 1, {
+          speedScale: 0.72,
+          sizeScale: 1.05,
+        });
+      }
+    }
+
+    const fade = clamp(1 - waveProgress, 0.1, 1);
     this.mechMats.bossWaveCore.opacity = 0.92 * fade;
-    this.mechMats.bossWaveGlow.opacity = 0.72 * fade;
+    this.mechMats.bossWaveGlow.opacity = 0.85 * fade;
+    this.mechMats.bossWaveWall.opacity = 0.9 * fade;
 
     if (!this.bossWaveHit && !this.levelClearPending && this.phase === 'playing') {
       const dist = Math.hypot(this.catX - this.bossWaveOriginX, this.catZ - this.bossWaveOriginZ);
@@ -8800,6 +9881,7 @@ export class CatGoingOutGame {
       this.bossWaveActive = false;
       this.bossShockwaveRig.torus.visible = false;
       this.bossShockwaveRig.innerRing.visible = false;
+      this.bossShockwaveRig.waveWall.visible = false;
     }
   }
 
@@ -8807,25 +9889,32 @@ export class CatGoingOutGame {
     if (this.isEndlessMode()) {
       if (mech.bossAvailable && !this.bossWindowWasOpen) {
         this.bossWindowWasOpen = true;
-        if (!this.bossActive) this.spawnStageBoss();
-      } else if (!mech.bossAvailable && this.bossWindowWasOpen) {
-        this.bossWindowWasOpen = false;
-        if (this.bossActive) {
-          this.bossActive = false;
-          this.bossState = 'inactive';
-          this.bossAttack = 'none';
-          this.bossRig.root.visible = false;
-          this.pendingBonusFish += STAGE_MECHANIC_TUNING.ENDLESS_BOSS_REWARD_FISH;
-          this.runBonusFishTotal += STAGE_MECHANIC_TUNING.ENDLESS_BOSS_REWARD_FISH;
-          this.audio.playBigHaul();
-          this.floatScore.show(
-            L(`突袭破防 +${STAGE_MECHANIC_TUNING.ENDLESS_BOSS_REWARD_FISH}`, `RAID CLEAR +${STAGE_MECHANIC_TUNING.ENDLESS_BOSS_REWARD_FISH}`),
-            this.catX,
-            this.catY + 1.8,
-            this.catZ,
-          );
-          this.emitToast(L('成功撑过鱼市总管突袭！额外赏金 +3 条鱼！', 'Survived the Boss Raid! +3 bonus fish!'), 'score');
-          this.hudDirty = true;
+        this.endlessBossQuakeActive = true;
+        this.endlessBossQuakeTimer = 0;
+        this.endlessBossQuakeStomps = 1;
+        this.triggerEndlessBossQuakeStomp(1);
+      }
+      if (this.endlessBossQuakeActive) {
+        this.endlessBossQuakeTimer += dt;
+        if (
+          this.endlessBossQuakeStomps === 1 &&
+          this.endlessBossQuakeTimer >= STAGE_MECHANIC_TUNING.ENDLESS_BOSS_QUAKE_INTERVAL_SEC
+        ) {
+          this.endlessBossQuakeStomps = 2;
+          this.triggerEndlessBossQuakeStomp(2);
+        }
+        if (
+          this.endlessBossQuakeStomps === 2 &&
+          this.endlessBossQuakeTimer >= STAGE_MECHANIC_TUNING.ENDLESS_BOSS_QUAKE_INTERVAL_SEC * 2
+        ) {
+          this.endlessBossQuakeStomps = 3;
+          this.triggerEndlessBossQuakeStomp(3);
+        }
+        if (this.endlessBossQuakeTimer >= STAGE_MECHANIC_TUNING.ENDLESS_BOSS_SPAWN_DELAY_SEC) {
+          this.endlessBossQuakeActive = false;
+          if (!this.bossActive) {
+            this.spawnStageBoss({ fromBottomEdge: true });
+          }
         }
       }
     } else if (!this.bossActive && mech.bossAvailable) {
@@ -8863,10 +9952,16 @@ export class CatGoingOutGame {
       this.resetBossIntroBonePose(this.bossRig);
       this.bossRig.root.position.set(this.bossX, 0, this.bossZ);
       this.bossRig.alertMark.visible = false;
-      this.bossRig.bodyGroup.rotation.set(0, 0, Math.sin(this.idleTime * 20) * 0.25);
+      this.bossRig.bodyGroup.rotation.set(-0.22, 0, Math.sin(this.idleTime * 20) * 0.25);
+      if (this.bossRig.bones) {
+        this.bossRig.bones.spine.rotation.x = -0.24;
+        this.bossRig.bones.head.rotation.x = -0.18;
+      }
       if (this.bossStateTimer <= 0) {
         this.bossState = 'pursuit';
         this.bossAttackCooldown = Math.min(this.bossAttackCooldown, 1.6);
+        this.bossPursuitRamp = 0.35;
+        this.bossNearWarned = false;
         this.bossRig.bodyGroup.rotation.set(0, 0, 0);
         this.bossRig.alertMark.visible = true;
         this.hudDirty = true;
@@ -8895,7 +9990,13 @@ export class CatGoingOutGame {
       return;
     }
 
-    // 贴身入镜跟拍 + 强力橡皮筋（确保总管经常露全身紧追在屏幕下半部）
+    this.bossPursuitRamp = Math.min(1, this.bossPursuitRamp + dt / 0.6);
+    if (this.bossSwatStrike > 0) {
+      this.bossSwatStrike += dt / 0.34;
+      if (this.bossSwatStrike >= 1) this.bossSwatStrike = 0;
+    }
+
+    // 贴身强力追击 + 平滑提速：地面真正迫近猫背狠劈扫把，上墙则贴墙紧随压迫
     const cfg = this.currentLevelConfig;
     const { distanceSpeedBonus } = this.getDynamicSpeedProfile();
     const isChargeWindup = this.bossState === 'windup' && this.bossAttack === 'charge';
@@ -8917,7 +10018,9 @@ export class CatGoingOutGame {
       rubberBand +
       (this.stunned ? 2.6 : 0);
 
-    if (this.bossState === 'windup') {
+    if (this.bossState === 'pursuit') {
+      bossSpeed = THREE.MathUtils.lerp(this.speed * 0.85, bossSpeed, this.bossPursuitRamp);
+    } else if (this.bossState === 'windup') {
       bossSpeed = isChargeWindup
         ? Math.max(10, this.speed * 0.92 + rubberBand)
         : isSlamWindup
@@ -8932,18 +10035,24 @@ export class CatGoingOutGame {
       ? this.wallSide === 'left'
         ? -4.65
         : 4.65
-      : isChargeWindup || isChargeStrike
-        ? this.bossChargeLaneX
-        : isSlamWindup
-          ? clamp(this.catX, -3.5, 3.5)
-          : clamp(this.catX * 0.82 + flankSide * 0.78, -3.9, 3.9);
+      : this.transitionActive && !this.stunned
+        ? clamp(this.catX, -3.9, 3.9)
+        : isChargeWindup || isChargeStrike
+          ? this.bossChargeLaneX
+          : isSlamWindup
+            ? clamp(this.catX, -3.5, 3.5)
+            : gapZ > 3.4
+              ? clamp(this.catX * 0.9 + flankSide * 0.32, -3.9, 3.9)
+              : clamp(this.catX, -4.1, 4.1);
     const targetZ = this.onWall
       ? this.catZ + 2.2
-      : isChargeStrike
-        ? this.catZ - 1.8
-        : isChargeWindup || isSlamWindup
-          ? this.catZ + 4.4
-          : this.catZ + (this.stunned ? 0 : 3.85);
+      : this.transitionActive && !this.stunned
+        ? Math.max(this.catZ + 2.8, Math.min(this.bossZ, this.catZ + 3.6))
+        : isChargeStrike
+          ? this.catZ - 1.8
+          : isChargeWindup || isSlamWindup
+            ? Math.min(this.bossZ, this.catZ + 4.4)
+            : this.catZ;
 
     const prevBossZ = this.bossZ;
     const dx = targetX - this.bossX;
@@ -8963,9 +10072,32 @@ export class CatGoingOutGame {
     this.bossRig.root.position.set(this.bossX, 0, this.bossZ);
     this.bossRig.root.rotation.set(0, this.bossYaw, 0);
 
-    // 地面近身扫把抓捕判定：空嘴即被总管逮住结束，有鱼/面包则抢走一件护身并继续穷追
+    // 地面近身连续挥舞扫把节奏 + 蓄力破风警示 + 扫把抓捕判定
     const wallImmune = this.isWallImmune();
     const distToCat = Math.hypot(this.bossX - this.catX, this.bossZ - this.catZ);
+    const nearBoost = !wallImmune ? clamp((5.8 - distToCat) / 3.4, 0, 1) : 0;
+    this.bossSwatPhase += dt * (1.48 + nearBoost * 1.28);
+
+    if (
+      !wallImmune &&
+      this.catY < 0.85 &&
+      distToCat <= STAGE_MECHANIC_TUNING.BOSS_CATCH_RADIUS + 2.35 &&
+      distToCat > STAGE_MECHANIC_TUNING.BOSS_CATCH_RADIUS
+    ) {
+      if (!this.bossNearWarned) {
+        this.bossNearWarned = true;
+        this.audio.playBroomWindup(this.panFromWorldX(this.bossX), this.distanceFromCat(this.bossX, this.bossZ));
+        if (!this.onWall) {
+          const warnDir: DamageDirection =
+            this.bossX < this.catX - 0.85 ? 'left' : this.bossX > this.catX + 0.85 ? 'right' : 'bottom';
+          this.callbacks.onDamageFeedback?.(warnDir, false);
+        }
+        this.spawnBurst(this.bossX, 2.55, this.bossZ, 'steam', 3, { speedScale: 0.8 });
+      }
+    } else if (distToCat > STAGE_MECHANIC_TUNING.BOSS_CATCH_RADIUS + 3.8 || wallImmune) {
+      this.bossNearWarned = false;
+    }
+
     const hitDuringCharge =
       isChargeStrike &&
       !wallImmune &&
@@ -8985,19 +10117,21 @@ export class CatGoingOutGame {
       const hitDz = this.bossZ - this.catZ;
       const hitDir: DamageDirection =
         Math.abs(hitDx) > 0.65 ? (hitDx < 0 ? 'left' : 'right') : hitDz < 0 ? 'top' : 'bottom';
-      const item = this.takeChaserHit(true);
+      const item = this.takeChaserHit(true, this.bossX);
       this.callbacks.onDamageFeedback?.(hitDir, !item);
+      this.bossSwatStrike = 0.001;
       this.animateVendor(this.bossRig, this.bossPhase, 'chase', {
         alertPop: 1,
-        swatPhase: this.bossPhase * 0.5,
-        strikeIntensity: 1.45,
-        swatStrike: 1,
+        swatPhase: this.bossSwatPhase,
+        strikeIntensity: 1.25,
+        swatStrike: this.bossSwatStrike,
       });
       if (!item) return;
       this.chaserHitGrace = 0.65;
       this.chaserHitFlashTimer = 0.65;
       this.repelNearbyChasersOnHit(null);
-      this.bossZ = Math.max(this.bossZ, this.catZ + 4.4);
+      this.bossZ = Math.max(this.bossZ, this.catZ + 5.0);
+      this.bossPursuitRamp = 0.45;
       if (isChargeStrike) {
         this.bossState = 'pursuit';
         this.bossAttack = 'none';
@@ -9015,14 +10149,17 @@ export class CatGoingOutGame {
       this.bossShockwaveRig.chargeAura.visible = false;
       this.bossShockwaveRig.wallWarnLeft.visible = false;
       this.bossShockwaveRig.wallWarnRight.visible = false;
-      const nearCharge = !wallImmune && distToCat <= STAGE_MECHANIC_TUNING.BOSS_CATCH_RADIUS + 2.35;
       this.animateVendor(this.bossRig, this.bossPhase, 'chase', {
         alertPop: 1,
-        swatPhase: this.bossPhase * (nearCharge ? 0.52 : 0.35),
-        strikeIntensity: nearCharge ? 1.15 : 0.8,
-        swatStrike: nearCharge ? 0.35 : 0,
+        swatPhase: this.bossSwatPhase,
+        strikeIntensity: 0.82 + nearBoost * 0.43,
+        swatStrike: this.bossSwatStrike,
       });
-      this.bossAttackCooldown -= dt;
+      if (!wallImmune && !this.onWall && distToCat <= STAGE_MECHANIC_TUNING.BOSS_CATCH_RADIUS + 1.85) {
+        this.bossAttackCooldown = Math.max(this.bossAttackCooldown, 0.45);
+      } else {
+        this.bossAttackCooldown -= dt;
+      }
       if (this.bossAttackCooldown <= 0) {
         const kind: BossAttackKind = resolveBossAttackKind(this.bossCycleIndex++, this.onWall);
         this.bossAttack = kind;
@@ -9032,7 +10169,10 @@ export class CatGoingOutGame {
           this.bossChargeLaneX = clamp(this.catX, -2.5, 2.5);
           this.bossChargeLaneRig.root.position.set(this.bossChargeLaneX, 0, this.catZ);
           this.bossChargeLaneRig.root.visible = true;
-          this.audio.playBroomWindup();
+          this.audio.playBroomWindup(
+            this.panFromWorldX(this.bossX),
+            this.distanceFromCat(this.bossX, this.bossZ),
+          );
           this.spawnBurst(this.bossX, 2.5, this.bossZ, 'steam', 6, { speedScale: 0.9 });
         } else if (kind === 'net') {
           const castOk = this.tryCastVendorNet(
@@ -9068,9 +10208,9 @@ export class CatGoingOutGame {
         }
         this.animateVendor(this.bossRig, this.bossPhase, 'chase', {
           alertPop: 1,
-          swatPhase: this.bossPhase * 0.42,
-          strikeIntensity: 1.35,
-          swatStrike: 0.35,
+          swatPhase: this.bossSwatPhase,
+          strikeIntensity: 1.2,
+          swatStrike: this.bossSwatStrike,
         });
       } else if (this.bossAttack === 'wall_slam') {
         const u = clamp(
@@ -9103,9 +10243,9 @@ export class CatGoingOutGame {
       } else {
         this.animateVendor(this.bossRig, this.bossPhase, 'chase', {
           alertPop: 1,
-          swatPhase: this.bossPhase * 0.42,
-          strikeIntensity: 1.3,
-          swatStrike: 0.35,
+          swatPhase: this.bossSwatPhase,
+          strikeIntensity: 1.2,
+          swatStrike: this.bossSwatStrike,
         });
       }
 
@@ -9139,12 +10279,14 @@ export class CatGoingOutGame {
       }
     } else if (this.bossState === 'strike') {
       this.bossStateTimer -= dt;
-      const swing = this.bossAttack === 'charge' ? 0.55 + 0.45 * Math.sin(this.bossPhase * 1.4) : 0.75;
+      if (this.bossAttack === 'charge') {
+        this.bossSwatPhase += dt * 1.35;
+      }
       this.animateVendor(this.bossRig, this.bossPhase * (this.bossAttack === 'charge' ? 1.25 : 1), 'chase', {
         alertPop: 1,
-        swatPhase: this.bossPhase * 0.55,
-        strikeIntensity: 1.45,
-        swatStrike: swing,
+        swatPhase: this.bossSwatPhase,
+        strikeIntensity: 1.25,
+        swatStrike: this.bossSwatStrike,
       });
       if (this.bossAttack === 'charge') {
         this.bossChargeLaneRig.root.position.set(this.bossChargeLaneX, 0, this.catZ);
@@ -9215,9 +10357,66 @@ export class CatGoingOutGame {
     this.bossPhase += dt * 4;
   }
 
+  /** 预编译隐藏战斗特效、总管与机关着色器，避免游玩首次触发时爆发同步编译长尾刺 */
+  async warmAllCombatShaders(renderer: THREE.WebGLRenderer): Promise<void> {
+    if (this.disposed) return;
+    this.floatScore.prewarm(['+1', '+2', 'SENT FLYING!', '掀翻摊位!', 'PERFECT!', '合拍!', 'BOSS -1!', 'STAGGER!']);
+    const roots: Array<THREE.Object3D | undefined> = [
+      this.bossRig?.root,
+      this.bossChargeLaneRig?.root,
+      this.bossShockwaveRig?.root,
+      this.bossShockwaveRig?.torus,
+      this.bossShockwaveRig?.innerRing,
+      this.bossShockwaveRig?.waveWall,
+      this.bossShockwaveRig?.chargeAura,
+      this.bossShockwaveRig?.wallWarnLeft,
+      this.bossShockwaveRig?.wallWarnRight,
+      this.catLightningArcs.root,
+      this.wallElectricArcs.root,
+      this.outrageRing.root,
+      this.netHazards[0]?.rig.root,
+      this.catnipPots[0]?.rig.root,
+      this.clotheslines[0]?.rig.root,
+      this.wallObstacles[0]?.mesh,
+      this.finaleCatDoor?.root,
+      this.fx.mesh,
+      this.fx.softMesh,
+      this.floatScore.sprite,
+      this.catFootHalo,
+      this.segments[0]?.group.userData.nightGlowMesh as THREE.Object3D | undefined,
+    ];
+    const savedVis = new Map<THREE.Object3D, boolean>();
+    const savedCull = new Map<THREE.Object3D, boolean>();
+    for (const root of roots) {
+      if (!root) continue;
+      let cur: THREE.Object3D | null = root;
+      while (cur && cur !== this.scene) {
+        if (!savedVis.has(cur)) savedVis.set(cur, cur.visible);
+        cur.visible = true;
+        cur = cur.parent;
+      }
+      root.traverse((obj) => {
+        if (!savedVis.has(obj)) savedVis.set(obj, obj.visible);
+        if (!savedCull.has(obj)) savedCull.set(obj, obj.frustumCulled);
+        obj.visible = true;
+        obj.frustumCulled = false;
+      });
+    }
+    let compilePromise: Promise<unknown>;
+    try {
+      // compileAsync 第一步会同步收集全材质并启动后台并行编译；同步还原 visible 避免渲染循环截获显形穿帮帧。
+      compilePromise = renderer.compileAsync(this.scene, this.camera).catch(() => {});
+    } finally {
+      for (const [obj, vis] of savedVis) obj.visible = vis;
+      for (const [obj, culled] of savedCull) obj.frustumCulled = culled;
+    }
+    await compilePromise;
+  }
+
   dispose(): void {
     this.stopWallRhythm();
     this.disposed = true;
+    NIGHT_RIM_UNIFORM.value = 0;
     this.resetChasers();
     this.audio.dispose();
     this.cat.disposeCoat();
@@ -9230,6 +10429,8 @@ export class CatGoingOutGame {
     this.wallElectricArcs.dispose();
     this.catLightningArcs.dispose();
     this.outrageRing.dispose();
+    this.catFootHaloMat.dispose();
+    this.catFootHaloTex.dispose();
     this.mechMats.dispose();
     this.clearStallModels();
     this.geo.dispose();

@@ -173,6 +173,7 @@ export class CatShopOverlay {
       <div class="shop-topbar" data-role="shop-topbar">
         <div class="shop-heading" data-role="shop-heading"><button type="button" class="shop-back-btn" data-qa="shop-close" aria-label="返回"><img class="shop-button-icon" data-src="${backIcon}" alt="">返回</button><h1 class="shop-title" data-role="shop-title">猫舍</h1></div>
         <div class="shop-wallet-pills" data-role="shop-wallet-pills" aria-label="我的鲜鱼">
+          <span class="wallet-pill shop-rank-pill" data-role="shop-hoarder-rank"></span>
           <span class="wallet-pill wallet-balance" data-role="shop-balance-wrap">${hudIconHtml('fish', 'chip-ico')} 可用 <b data-role="shop-balance">0</b> 条</span>
         </div>
       </div>
@@ -532,6 +533,19 @@ export class CatShopOverlay {
   }
 
   private renderState(): void {
+    const rankEl = this.root.querySelector<HTMLSpanElement>('[data-role="shop-hoarder-rank"]');
+    if (rankEl) {
+      const totalEarned = Math.max(0, this.progress.totalFishEarned | 0);
+      const tierText =
+        totalEarned >= 250
+          ? L('鱼市传说', 'Market Legend')
+          : totalEarned >= 100
+            ? L('飞檐大盗 · 冲 250', 'Roof Phantom · next 250')
+            : totalEarned >= 30
+              ? L('街巷鱼盗 · 冲 100', 'Alley Raider · next 100')
+              : L('见习馋猫 · 冲 30', 'Rookie Paw · next 30');
+      rankEl.innerHTML = `${hudIconHtml('trophy', 'chip-ico')}<span>${tierText}</span>`;
+    }
     const balWrap = this.root.querySelector<HTMLSpanElement>('[data-role="shop-balance-wrap"]');
     if (balWrap) {
       balWrap.innerHTML = L(
@@ -568,7 +582,7 @@ export class CatShopOverlay {
         badge.textContent = L('已拥有', 'Owned');
         badge.className = 'shop-cat-badge badge-owned';
       } else if (cat.unlockByAllAchievements) {
-        badge.textContent = `🏆 ${this.unlockedAchCount}/${this.totalAchCount}`;
+        badge.innerHTML = `${hudIconHtml('trophy', 'chip-ico')}<span>${this.unlockedAchCount}/${this.totalAchCount}</span>`;
         badge.className = 'shop-cat-badge badge-locked';
       } else if (affordable) {
         badge.innerHTML = L(`${hudIconHtml('fish', 'chip-ico')} ${cat.price} 可换`, `${hudIconHtml('fish', 'chip-ico')} ${cat.price} Ready`);

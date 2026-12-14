@@ -1,7 +1,7 @@
 .wall-rhythm {
   position: absolute; z-index: 4; left: 50%; bottom: calc(8% + 60px); transform: translateX(-50%);
   width: min(720px, 80%); pointer-events: none; user-select: none;
-  font-family: var(--ui-font-family, system-ui, sans-serif); color: #fff3cb;
+  font-family: var(--ui-font-art); color: #fff3cb;
 }
 .wall-rhythm-mobile { bottom: calc(8% + 60px); }
 #ui-stage[data-orientation="portrait"] .wall-rhythm-mobile { bottom: 624px; width: min(720px, 88%); }

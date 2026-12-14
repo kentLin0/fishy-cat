@@ -1,5 +1,5 @@
 import { L } from '../i18n';
-import type { ControlLogicalRect, GameInput } from '../input/input-layer';
+import type { ControlLogicalRect, GameInput, GuideBadgeAction } from '../input/input-layer';
 import type { InputPlatform } from '../input/input-platform';
 import type { GuidePromptState } from '../types';
 import {
@@ -64,7 +64,9 @@ export class GuideOverlay {
 
   private readonly pcDeck: HTMLDivElement;
   private readonly pcKeyA: HTMLDivElement;
+  private readonly pcKeyAMain: HTMLSpanElement;
   private readonly pcKeyD: HTMLDivElement;
+  private readonly pcKeyDMain: HTMLSpanElement;
   private readonly pcKeySpace: HTMLDivElement;
   private readonly pcHand: HTMLDivElement;
 
@@ -109,15 +111,15 @@ export class GuideOverlay {
       <!-- PC 端：游戏画面下方立体按键高亮提示盘 + 伸指小手直接点击目标键帽 -->
       <div class="guide-pc-deck hidden" data-role="guide-pc-deck" aria-hidden="true">
         <div class="guide-pc-keycap" data-key="left">
-          <span class="keycap-main">A / ←</span>
+          <span class="keycap-main" data-role="key-left-main"></span>
           <span class="keycap-sub" data-role="key-left-sub">${guideChevronSvg('left', '#a45227', 'keycap-chev')}</span>
         </div>
         <div class="guide-pc-keycap keycap-space hidden" data-key="space">
-          <span class="keycap-main" data-role="key-space-main">Space</span>
+          <span class="keycap-main" data-role="key-space-main"></span>
           <span class="keycap-sub" data-role="key-space-sub">${hudIconHtml('fish', 'keycap-ico')}</span>
         </div>
         <div class="guide-pc-keycap" data-key="right">
-          <span class="keycap-main">D / →</span>
+          <span class="keycap-main" data-role="key-right-main"></span>
           <span class="keycap-sub" data-role="key-right-sub">${guideChevronSvg('right', '#a45227', 'keycap-chev')}</span>
         </div>
         <div class="guide-pc-hand hidden" data-role="guide-pc-hand">
@@ -137,9 +139,32 @@ export class GuideOverlay {
 
     this.pcDeck = this.root.querySelector<HTMLDivElement>('[data-role="guide-pc-deck"]')!;
     this.pcKeyA = this.root.querySelector<HTMLDivElement>('[data-key="left"]')!;
+    this.pcKeyAMain = this.root.querySelector<HTMLSpanElement>('[data-role="key-left-main"]')!;
     this.pcKeyD = this.root.querySelector<HTMLDivElement>('[data-key="right"]')!;
+    this.pcKeyDMain = this.root.querySelector<HTMLSpanElement>('[data-role="key-right-main"]')!;
     this.pcKeySpace = this.root.querySelector<HTMLDivElement>('[data-key="space"]')!;
     this.pcHand = this.root.querySelector<HTMLDivElement>('[data-role="guide-pc-hand"]')!;
+    this.syncDynamicKeyLabels();
+  }
+
+  private getBadge(action: GuideBadgeAction): string {
+    return this.input.getGuideActionBadge(action);
+  }
+
+  private getKeySig(): string {
+    return [
+      this.input.getActiveDevice(),
+      this.getBadge('moveLeft'),
+      this.getBadge('moveRight'),
+      this.getBadge('hopTable'),
+      this.getBadge('jumpWall'),
+      this.getBadge('dropWall'),
+    ].join(',');
+  }
+
+  private syncDynamicKeyLabels(): void {
+    this.pcKeyAMain.textContent = this.getBadge('moveLeft');
+    this.pcKeyDMain.textContent = this.getBadge('moveRight');
   }
 
   setBannerTop(topLogicPx: number): void {
@@ -179,9 +204,11 @@ export class GuideOverlay {
       this.dotsHost.innerHTML = dotsHtml;
     }
 
-    const stepKey = `${state.step}|${state.steerDir ?? ''}|${state.wallKey ?? ''}|${state.wallSpecial ?? ''}|${state.waitingForInput ? '1' : '0'}|${state.highlightTarget ?? ''}`;
+    const keySig = this.getKeySig();
+    const stepKey = `${state.step}|${state.steerDir ?? ''}|${state.wallKey ?? ''}|${state.wallSpecial ?? ''}|${state.waitingForInput ? '1' : '0'}|${state.highlightTarget ?? ''}|${keySig}`;
     if (stepKey !== this.lastStepKey) {
       this.lastStepKey = stepKey;
+      this.syncDynamicKeyLabels();
       this.bannerText.innerHTML = this.renderIconCue(state);
       this.banner.setAttribute('aria-label', state.message);
       if (this.banner.classList.contains('is-pop')) {
@@ -202,11 +229,12 @@ export class GuideOverlay {
     }
   }
 
-  /** 语言切换后刷新无障碍标签 */
+  /** 语言或键位/输入设备切换后刷新无障碍标签与立体键帽 */
   applyLocale(): void {
+    this.syncDynamicKeyLabels();
     const spaceMain = this.pcKeySpace.querySelector<HTMLSpanElement>('[data-role="key-space-main"]');
     const spaceSub = this.pcKeySpace.querySelector<HTMLSpanElement>('[data-role="key-space-sub"]');
-    if (spaceMain) spaceMain.textContent = 'Space';
+    if (spaceMain) spaceMain.textContent = this.getBadge('hopTable');
     if (spaceSub) spaceSub.innerHTML = hudIconHtml('fish', 'keycap-ico');
     if (this.lastState.active) {
       this.lastStepKey = '';
@@ -234,39 +262,40 @@ export class GuideOverlay {
       const badgeLabel = mobile
         ? glyph
         : k === 'left'
-          ? '← / A'
+          ? this.getBadge('wallLeft')
           : k === 'right'
-            ? '→ / D'
+            ? this.getBadge('wallRight')
             : k === 'up'
-              ? '↑ / W'
-              : '↓ / S';
+              ? this.getBadge('wallUp')
+              : this.getBadge('dropWall');
+      const hintKey = mobile ? glyph : badgeLabel;
       const badgeCls = `gc-wall-badge is-${k}${state.waitingForInput ? ' is-waiting' : ''}`;
       let actionText = '';
       let subHintText = '';
       if (state.wallSpecial === 'cross') {
         actionText = state.waitingForInput
-          ? L(`⏸ 停顿 · 按住 ${glyph} 不放滑绳`, `⏸ Paused · Hold ${glyph} to slide`)
-          : L(`慢动作 · 准备长按 ${glyph}`, `Slow-mo · Ready to hold ${glyph}`);
+          ? L(`⏸ 停顿 · 按住 ${hintKey} 不放滑绳`, `⏸ Paused · Hold ${hintKey} to slide`)
+          : L(`慢动作 · 准备长按 ${hintKey}`, `Slow-mo · Ready to hold ${hintKey}`);
         subHintText = state.waitingForInput
           ? L('一直按住直到长条滑完再松手', 'Hold until the bar reaches the end')
           : '';
       } else if (state.wallSpecial === 'rope_up') {
         actionText = state.waitingForInput
-          ? L(`⏸ 停顿 · 松手点 ${glyph} 越床单`, `⏸ Paused · Release & tap ${glyph}`)
-          : L(`慢动作 · 准备点 ${glyph} 跳床单`, `Slow-mo · Ready to tap ${glyph}`);
+          ? L(`⏸ 停顿 · 松手点 ${hintKey} 越床单`, `⏸ Paused · Release & tap ${hintKey}`)
+          : L(`慢动作 · 准备点 ${hintKey} 跳床单`, `Slow-mo · Ready to tap ${hintKey}`);
         subHintText = state.waitingForInput
-          ? L('松开方向键，点 1 下 ↑ 飞越大床单', 'Release arrow and tap ↑ over the sheet')
+          ? L(`松开方向键，点 1 下 ${hintKey} 飞越大床单`, `Release direction and tap ${hintKey} over the sheet`)
           : '';
       } else {
         actionText = state.waitingForInput
           ? k === 'up'
-            ? L(`⏸ 已暂停 · 按 ${glyph} 跳过横栏`, `⏸ Paused · Tap ${glyph} to jump`)
+            ? L(`⏸ 已暂停 · 按 ${hintKey} 跳过横栏`, `⏸ Paused · Tap ${hintKey} to jump`)
             : k === 'down'
-              ? L(`⏸ 已暂停 · 按 ${glyph} 下墙送鱼过关`, `⏸ Paused · Tap ${glyph} to bank & win`)
+              ? L(`⏸ 已暂停 · 按 ${hintKey} 下墙送鱼过关`, `⏸ Paused · Tap ${hintKey} to bank & win`)
               : k === 'left'
-                ? L(`⏸ 已暂停 · 按 ${glyph} 左移`, `⏸ Paused · Tap ${glyph}`)
-                : L(`⏸ 已暂停 · 按 ${glyph} 右移`, `⏸ Paused · Tap ${glyph}`)
-          : L(`慢动作 · 准备按 ${glyph}`, `Slow-mo · Get ready for ${glyph}`);
+                ? L(`⏸ 已暂停 · 按 ${hintKey} 左移`, `⏸ Paused · Tap ${hintKey}`)
+                : L(`⏸ 已暂停 · 按 ${hintKey} 右移`, `⏸ Paused · Tap ${hintKey}`)
+          : L(`慢动作 · 准备按 ${hintKey}`, `Slow-mo · Get ready for ${hintKey}`);
         subHintText = state.waitingForInput && mobile
           ? L('点击发光箭头或下方方向键均可', 'Tap the glowing arrow or arrow keys below')
           : '';
@@ -275,9 +304,11 @@ export class GuideOverlay {
       return `<div class="gc-wall-cue"><span class="${badgeCls}">${badgeLabel}</span><span class="gc-wall-text"><strong>${actionText}</strong>${subHint}</span></div>`;
     }
     if (state.step === 'chain_choice') {
-      const wallBadge = this.platform === 'mobile' ? L('跳墙', 'Wall') : 'W / ↑';
-      const actionText = L('按 W 或 ↑ 跳上围墙送鱼！', 'Press W or ↑ to climb the wall & bank!');
-      const nextArrow = state.steerDir === 'left' ? '←' : state.steerDir === 'right' ? '→' : '';
+      const wallBadge = this.platform === 'mobile' ? L('跳墙', 'Wall') : this.getBadge('jumpWall');
+      const actionText = this.platform === 'mobile'
+        ? L('点击「跳墙」跳上围墙送鱼！', 'Tap Wall to climb & bank!')
+        : L(`按 ${wallBadge} 跳上围墙送鱼！`, `Press ${wallBadge} to climb the wall & bank!`);
+      const nextArrow = state.steerDir === 'left' ? this.getBadge('moveLeft') : state.steerDir === 'right' ? this.getBadge('moveRight') : '';
       const subHint = nextArrow
         ? `<small class="gc-wall-sub">${L(`也可顺路按 ${nextArrow} 去下摊再偷一条`, `Or steer ${nextArrow} to snatch another fish`)}</small>`
         : '';
@@ -285,8 +316,8 @@ export class GuideOverlay {
     }
     if (state.step === 'steer_to_fish') {
       if (state.highlightTarget === 'hopTable') {
-        const hopBadge = this.platform === 'mobile' ? L('上桌', 'Hop') : 'Space';
-        return `<div class="gc-wall-cue"><span class="gc-wall-badge is-up is-waiting">${hopBadge}</span><span class="gc-wall-text"><strong>${L('⏸ 已靠近鱼摊 · 按键上桌偷鱼', '⏸ At stall · Tap to hop & steal')}</strong></span></div>`;
+        const hopBadge = this.platform === 'mobile' ? L('上桌', 'Hop') : this.getBadge('hopTable');
+        return `<div class="gc-wall-cue"><span class="gc-wall-badge is-up is-waiting">${hopBadge}</span><span class="gc-wall-text"><strong>${L(`⏸ 已靠近鱼摊 · 按 ${hopBadge} 上桌偷鱼`, `⏸ At stall · Tap ${hopBadge} to hop & steal`)}</strong></span></div>`;
       }
       return state.steerDir === 'right'
         ? `${hudIconHtml('cat', 'gc-ico-cat')}${renderDoubleKeyPill('right')}${hudIconHtml('fish', 'gc-ico-fish')}`
@@ -336,7 +367,8 @@ export class GuideOverlay {
     const rightSub = this.pcKeyD.querySelector<HTMLSpanElement>('[data-role="key-right-sub"]')!;
     const spaceMain = this.pcKeySpace.querySelector<HTMLSpanElement>('[data-role="key-space-main"]');
     const spaceSub = this.pcKeySpace.querySelector<HTMLSpanElement>('[data-role="key-space-sub"]');
-    if (spaceMain) spaceMain.textContent = 'Space / W / ↑';
+    this.syncDynamicKeyLabels();
+    if (spaceMain) spaceMain.textContent = `${this.getBadge('hopTable')} / ${this.getBadge('jumpWall')}`;
     if (spaceSub) spaceSub.innerHTML = `${hudArrowHtml('up', 'keycap-arrow')}${hudIconHtml('wall', 'keycap-ico')}`;
 
     let activeKeyEl: HTMLDivElement | null = null;
@@ -346,7 +378,7 @@ export class GuideOverlay {
       this.pcKeyD.classList.add('hidden');
       this.pcKeySpace.classList.remove('hidden', 'is-key-muted');
       this.pcKeySpace.classList.add('is-key-hot');
-      if (spaceMain) spaceMain.textContent = L('Space 空格', 'Space');
+      if (spaceMain) spaceMain.textContent = this.getBadge('hopTable');
       if (spaceSub) spaceSub.innerHTML = hudIconHtml('fish', 'keycap-ico');
       activeKeyEl = this.pcKeySpace;
     } else if (state.highlightTarget === 'jumpWall') {
@@ -354,7 +386,7 @@ export class GuideOverlay {
       this.pcKeyD.classList.add('hidden');
       this.pcKeySpace.classList.remove('hidden', 'is-key-muted');
       this.pcKeySpace.classList.add('is-key-hot');
-      if (spaceMain) spaceMain.textContent = 'W / ↑';
+      if (spaceMain) spaceMain.textContent = this.getBadge('jumpWall');
       if (spaceSub) spaceSub.innerHTML = `${hudArrowHtml('up', 'keycap-arrow')}${hudIconHtml('wall', 'keycap-ico')}`;
       activeKeyEl = this.pcKeySpace;
     } else {

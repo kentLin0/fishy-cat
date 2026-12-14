@@ -1,4 +1,4 @@
-# 哈基米偷鱼吃（Fishy Cat）
+# 爱吃鱼的猫（Fishy Cat）
 
 3D 街巷偷鱼跑酷游戏（Three.js + TypeScript + Vite）。
 
@@ -8,7 +8,7 @@
 
 ```text
 fishy-cat/
-├── index.html                  # 共享入口 HTML（含内联小橘猫追鱼 Loading）
+├── index.html                  # 共享入口 HTML（含内联爱吃鱼的猫 Loading）
 ├── configs/game.json           # 共享游戏基础数值配置
 ├── src/                        # 唯一游戏业务源码与全部资产（双端共用）
 │   ├── platform-bridge/        # 平台抽象边界（默认导出 OpenGame / Web 适配器）

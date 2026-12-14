@@ -123,95 +123,233 @@ export interface HorizonBackdropHandle {
   dispose(): void;
 }
 
+function createHorizonFadeTexture(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+  grad.addColorStop(0.28, 'rgba(255, 255, 255, 0.34)');
+  grad.addColorStop(0.62, 'rgba(255, 255, 255, 0.68)');
+  grad.addColorStop(0.84, 'rgba(255, 255, 255, 0.42)');
+  grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 64, 256);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** 生成纵向上实下虚的透明渐变 Alpha 贴图，令远山与港口剪影底座自然溶入地面雾层、彻底杜绝水平硬切线 */
+function createSilhouetteBaseFadeAlphaMap(): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 16;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  // Plane/Shape UV 在底部为低 V（CanvasTexture 默认 flipY = true），y <= 1.2 即 v <= 0.40（Canvas stop >= 0.60）彻底归零柔和渐隐
+  const grad = ctx.createLinearGradient(0, 0, 0, 128);
+  grad.addColorStop(0, '#ffffff');
+  grad.addColorStop(0.36, '#ffffff');
+  grad.addColorStop(0.50, '#777777');
+  grad.addColorStop(0.60, '#000000');
+  grad.addColorStop(1, '#000000');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 16, 128);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 /**
- * 街道远端柔和分层剪影（远山、屋脊与暖云光晕）：
- * 使用 fog: false 消融远裁切感，仅占 3 个 Draw Calls 且随相机锚点同步移动。
+ * 街道远端柔和分层海港鱼市剪影（双湾远山、鱼市双柱木牌楼拱门、海港灯塔与垂直羽化雾纱）：
+ * 消除紫夜水平硬切线与梯形锯齿块，并在街巷尽头提供优雅柔和的海港地标剪影。
  */
 export function createHorizonBackdrop(geo: GeometryTracker): HorizonBackdropHandle {
   const group = new THREE.Group();
 
   const farHillsShape = new THREE.Shape();
-  farHillsShape.moveTo(-125, -4);
-  farHillsShape.lineTo(-125, 11);
-  farHillsShape.quadraticCurveTo(-86, 23, -44, 13);
-  farHillsShape.quadraticCurveTo(-6, 4, 34, 18);
-  farHillsShape.quadraticCurveTo(78, 25, 125, 12);
-  farHillsShape.lineTo(125, -4);
+  farHillsShape.moveTo(-165, -10);
+  farHillsShape.lineTo(-165, 11);
+  farHillsShape.quadraticCurveTo(-112, 23, -58, 12.5);
+  farHillsShape.quadraticCurveTo(-10, 5.5, 42, 18.5);
+  farHillsShape.quadraticCurveTo(98, 25, 165, 11.5);
+  farHillsShape.lineTo(165, -10);
   farHillsShape.closePath();
 
+  // 使用缓坡连绵的海港城镇曲线搭配中央木牌楼与右侧灯塔，避免尖锐三角折线多边形块感
   const townSilhouetteShape = new THREE.Shape();
-  townSilhouetteShape.moveTo(-110, -4);
-  const profile: Array<[number, number]> = [
-    [-110, 5.5], [-96, 5.5], [-89, 10.5], [-82, 5.5],
-    [-68, 5.5], [-68, 8.2], [-61, 11.4], [-54, 8.2], [-54, 5.5],
-    [-40, 5.5], [-33, 9.2], [-26, 5.5],
-    [-12, 5.5], [-7, 7.6], [-2, 5.5],
-    [12, 5.5], [19, 10.8], [26, 5.5],
-    [41, 5.5], [47, 8.8], [53, 5.5],
-    [69, 5.5], [76, 11.2], [83, 5.5],
-    [98, 5.5], [110, 6.2], [110, -4],
-  ];
-  for (const [px, py] of profile) {
-    townSilhouetteShape.lineTo(px, py);
-  }
+  townSilhouetteShape.moveTo(-156, -10);
+  townSilhouetteShape.lineTo(-156, 5.8);
+  townSilhouetteShape.quadraticCurveTo(-132, 8.6, -110, 6.2);
+  townSilhouetteShape.quadraticCurveTo(-84, 9.8, -62, 6.4);
+  townSilhouetteShape.quadraticCurveTo(-38, 9.2, -12.5, 6.0);
+
+  // 柔和圆润的绘本港湾拱门飞檐与圆顶灯塔轮廓，杜绝竖屏窄视场出现折线梯形硬块
+  townSilhouetteShape.quadraticCurveTo(-11.2, 6.2, -10.0, 8.6);
+  townSilhouetteShape.quadraticCurveTo(-9.4, 11.2, -6.2, 11.4);
+  townSilhouetteShape.quadraticCurveTo(-4.8, 11.2, -4.5, 9.2);
+  townSilhouetteShape.quadraticCurveTo(0, 10.6, 4.5, 9.2);
+  townSilhouetteShape.quadraticCurveTo(4.8, 11.2, 6.2, 11.4);
+  townSilhouetteShape.quadraticCurveTo(9.4, 11.2, 10.0, 8.6);
+  townSilhouetteShape.quadraticCurveTo(11.6, 6.0, 21.8, 6.4);
+  townSilhouetteShape.quadraticCurveTo(22.9, 10.8, 23.2, 14.8);
+  townSilhouetteShape.quadraticCurveTo(25.0, 17.8, 26.8, 14.8);
+  townSilhouetteShape.quadraticCurveTo(27.2, 10.6, 28.2, 6.5);
+  townSilhouetteShape.quadraticCurveTo(56, 9.4, 82, 6.4);
+  townSilhouetteShape.quadraticCurveTo(118, 10.2, 156, 6.2);
+  townSilhouetteShape.lineTo(156, -10);
   townSilhouetteShape.closePath();
 
-  const hillsGeo = geo.track(new THREE.ShapeGeometry(farHillsShape));
-  const townGeo = geo.track(new THREE.ShapeGeometry(townSilhouetteShape));
-  const hazeGeo = geo.track(new THREE.PlaneGeometry(260, 26));
+  const normalizeShapeUv = (geom: THREE.ShapeGeometry, minY: number, maxY: number): void => {
+    const pos = geom.attributes.position;
+    const uv = geom.attributes.uv;
+    if (!pos || !uv) return;
+    const spanY = Math.max(0.01, maxY - minY);
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i);
+      const u = (pos.getX(i) + 165) / 330;
+      const v = THREE.MathUtils.clamp((y - minY) / spanY, 0, 1);
+      uv.setXY(i, u, v);
+    }
+    uv.needsUpdate = true;
+  };
+
+  const hillsGeo = geo.track(new THREE.ShapeGeometry(farHillsShape, 18));
+  normalizeShapeUv(hillsGeo, -10, 24);
+  const townGeo = geo.track(new THREE.ShapeGeometry(townSilhouetteShape, 18));
+  normalizeShapeUv(townGeo, -10, 18);
+  const hazeGeo = geo.track(new THREE.PlaneGeometry(340, 38));
+  const lampGeo = geo.track(new THREE.SphereGeometry(0.95, 12, 10));
+  const hazeAlphaTex = createHorizonFadeTexture();
+  const baseFadeAlpha = createSilhouetteBaseFadeAlphaMap();
 
   const hillsMat = new THREE.MeshBasicMaterial({
-    color: '#d4ccb8',
+    color: '#9db4ac',
+    alphaMap: baseFadeAlpha ?? undefined,
     transparent: true,
-    opacity: 0.42,
+    opacity: 0.68,
     fog: false,
     depthWrite: false,
   });
   const townMat = new THREE.MeshBasicMaterial({
-    color: '#c9bba3',
+    color: '#9e8b76',
+    alphaMap: baseFadeAlpha ?? undefined,
     transparent: true,
-    opacity: 0.48,
+    opacity: 0.78,
     fog: false,
     depthWrite: false,
   });
   const hazeMat = new THREE.MeshBasicMaterial({
     color: '#fff7e5',
+    map: hazeAlphaTex ?? undefined,
     transparent: true,
-    opacity: 0.36,
+    opacity: 0.15,
+    fog: false,
+    depthWrite: false,
+  });
+  const lampMat = new THREE.MeshBasicMaterial({
+    color: '#ffe48a',
+    transparent: true,
+    opacity: 0.92,
     fog: false,
     depthWrite: false,
   });
 
+  // 超低面数远景无缝地面延续裙边（仅 3 个水平面，开启 fog 自然消融到雾远端，彻底杜绝游玩俯视角与横/竖屏远景断头崖）
+  const skirtGrassGeo = geo.track(new THREE.PlaneGeometry(340, 160));
+  skirtGrassGeo.rotateX(-Math.PI / 2);
+  const skirtWalkGeo = geo.track(new THREE.PlaneGeometry(14.2, 160));
+  skirtWalkGeo.rotateX(-Math.PI / 2);
+  const skirtRoadGeo = geo.track(new THREE.PlaneGeometry(6.4, 160));
+  skirtRoadGeo.rotateX(-Math.PI / 2);
+
+  const skirtGrassBase = new THREE.Color('#9ec468');
+  const skirtWalkBase = new THREE.Color('#e6dcc8');
+  const skirtRoadBase = new THREE.Color('#edd7a8');
+  const skirtGrassMat = new THREE.MeshBasicMaterial({ color: skirtGrassBase, fog: true });
+  const skirtWalkMat = new THREE.MeshBasicMaterial({ color: skirtWalkBase, fog: true });
+  const skirtRoadMat = new THREE.MeshBasicMaterial({ color: skirtRoadBase, fog: true });
+
+  const skirtGrass = new THREE.Mesh(skirtGrassGeo, skirtGrassMat);
+  skirtGrass.position.set(0, -0.09, 76);
+  const skirtWalk = new THREE.Mesh(skirtWalkGeo, skirtWalkMat);
+  skirtWalk.position.set(0, -0.06, 76);
+  const skirtRoad = new THREE.Mesh(skirtRoadGeo, skirtRoadMat);
+  skirtRoad.position.set(0, -0.04, 76);
+
   const hillsMesh = new THREE.Mesh(hillsGeo, hillsMat);
-  hillsMesh.position.set(0, -1, -8);
+  hillsMesh.position.set(0, -1.2, -8);
 
   const townMesh = new THREE.Mesh(townGeo, townMat);
-  townMesh.position.set(0, -1, 0);
+  townMesh.position.set(0, -1.2, 0);
 
   const hazeMesh = new THREE.Mesh(hazeGeo, hazeMat);
-  hazeMesh.position.set(0, 7.5, -14);
+  hazeMesh.position.set(0, 12.5, -14);
 
-  group.add(hazeMesh, hillsMesh, townMesh);
-  group.position.set(0, 0, -116);
+  const lighthouseLamp = new THREE.Mesh(lampGeo, lampMat);
+  lighthouseLamp.position.set(25.0, 14.2, 0.3);
+
+  group.add(skirtGrass, skirtWalk, skirtRoad, hazeMesh, hillsMesh, townMesh, lighthouseLamp);
+  group.position.set(0, 0, -138);
 
   const baseSky = new THREE.Color('#f7eed8');
-  const hillsTarget = new THREE.Color('#b6c2a8');
-  const townTarget = new THREE.Color('#b4a088');
-  const warmGlow = new THREE.Color('#fff9ea');
+  const hillsTarget = new THREE.Color('#86a49d');
+  const townTarget = new THREE.Color('#877461');
+  const nightDeep = new THREE.Color('#191632');
+  const dayGlow = new THREE.Color('#fff9ea');
+  const duskGroundTint = new THREE.Color('#2b274c');
 
   return {
     group,
     applyTint(skyColor: string | THREE.Color) {
       if (typeof skyColor === 'string') baseSky.set(skyColor);
       else baseSky.copy(skyColor);
-      hillsMat.color.copy(baseSky).lerp(hillsTarget, 0.38);
-      townMat.color.copy(baseSky).lerp(townTarget, 0.44);
-      hazeMat.color.copy(baseSky).lerp(warmGlow, 0.45);
+      const luma = baseSky.r * 0.299 + baseSky.g * 0.587 + baseSky.b * 0.114;
+      const nightW = THREE.MathUtils.clamp((0.55 - luma) / 0.38, 0, 1);
+      skirtGrassMat.color.copy(skirtGrassBase).lerp(duskGroundTint, nightW * 0.72);
+      skirtWalkMat.color.copy(skirtWalkBase).lerp(duskGroundTint, nightW * 0.68);
+      skirtRoadMat.color.copy(skirtRoadBase).lerp(duskGroundTint, nightW * 0.64);
+      if (luma < 0.35) {
+        // 暮夜场景保持同色相深靛蓝，柔和融入深海夜空并保留灯塔暖灯星点
+        hillsMat.color.copy(baseSky).lerp(nightDeep, 0.25);
+        hillsMat.opacity = 0.42;
+        townMat.color.copy(baseSky).lerp(nightDeep, 0.34);
+        townMat.opacity = 0.52;
+        hazeMat.color.copy(baseSky);
+        hazeMat.opacity = 0.68;
+        lampMat.color.set('#ffe27a');
+        lampMat.opacity = 0.96;
+      } else {
+        // 白昼保留清淡柔和的远山青黛与海港牌楼剪影，自然消融在地平线轻雾中
+        hillsMat.color.copy(baseSky).lerp(hillsTarget, 0.48);
+        hillsMat.opacity = 0.70;
+        townMat.color.copy(baseSky).lerp(townTarget, 0.52);
+        townMat.opacity = 0.82;
+        hazeMat.color.copy(baseSky).lerp(dayGlow, 0.12);
+        hazeMat.opacity = 0.15;
+        lampMat.color.set(luma < 0.62 ? '#ffd166' : '#fff5cf');
+        lampMat.opacity = luma < 0.62 ? 0.88 : 0.42;
+      }
     },
     dispose() {
       hillsMat.dispose();
       townMat.dispose();
       hazeMat.dispose();
+      lampMat.dispose();
+      skirtGrassMat.dispose();
+      skirtWalkMat.dispose();
+      skirtRoadMat.dispose();
+      hazeAlphaTex?.dispose();
+      baseFadeAlpha?.dispose();
     },
   };
 }

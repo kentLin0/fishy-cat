@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadGltfWithRetry } from './glb-loader-retry';
 import yuziModelUrl from './assets/models/cat-orange-new.glb?url';
 import siameseModelUrl from './assets/models/cat-siamese.glb?url';
 import britishModelUrl from './assets/models/cat-british.glb?url';
@@ -51,8 +52,7 @@ export function preloadCatGlb(id: GlbCatId, maxAnisotropy = 4): Promise<boolean>
   if (prototypes.has(id)) return Promise.resolve(true);
   const pending = loadPromises.get(id);
   if (pending) return pending;
-  const promise = new GLTFLoader()
-    .loadAsync(modelUrls[id])
+  const promise = loadGltfWithRetry(new GLTFLoader(), modelUrls[id])
     .then(async (gltf: GLTF) => {
       if (typeof window !== 'undefined') {
         await new Promise<void>((r) => window.setTimeout(r, 0));

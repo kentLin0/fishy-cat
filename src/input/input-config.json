@@ -34,9 +34,9 @@
       "mobile": {
         "type": "button",
         "label": "上桌",
-        "x": -408,
-        "y": -186,
-        "radius": 108
+        "x": -372,
+        "y": -166,
+        "radius": 94
       }
     },
     "jumpWall": {
@@ -47,9 +47,9 @@
       "mobile": {
         "type": "button",
         "label": "跳墙",
-        "x": -164,
-        "y": -374,
-        "radius": 104
+        "x": -146,
+        "y": -334,
+        "radius": 91
       }
     },
     "dropWall": {

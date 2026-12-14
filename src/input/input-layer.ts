@@ -79,6 +79,16 @@ export interface ControlLogicalRect {
   height: number;
 }
 
+export type GuideBadgeAction =
+  | 'moveLeft'
+  | 'moveRight'
+  | 'hopTable'
+  | 'jumpWall'
+  | 'wallLeft'
+  | 'wallRight'
+  | 'wallUp'
+  | 'dropWall';
+
 export interface GameInput {
   readonly platform: InputPlatform;
   sample(): void;
@@ -97,6 +107,7 @@ export interface GameInput {
   feedLookDelta(dx: number, dy: number, look?: string): void;
   setActionButtonVisible(action: string, visible: boolean): void;
   setActionLabel(action: string, label: string): void;
+  setActionBadge(action: string, iconHtml: string | null): void;
   setActionHighlighted(action: string, highlighted: boolean): void;
   setActionGuideHighlight(action: string, highlighted: boolean): void;
   setActionGuideDimmed(action: string, dimmed: boolean): void;
@@ -111,6 +122,7 @@ export interface GameInput {
   getActiveDevice(): ActiveInputDevice;
   onActiveDeviceChange(listener: (device: ActiveInputDevice) => void): () => void;
   getWallDropPromptKey(): string;
+  getGuideActionBadge(action: GuideBadgeAction): string;
   resetInputs(): void;
   updateLayout(): void;
   dispose(): void;
@@ -133,6 +145,7 @@ interface MobileButtonHandle {
   mobile: InputActionConfig['mobile'];
   setVisible(visible: boolean): void;
   setLabel(label: string): void;
+  setBadge(iconHtml: string | null): void;
   setHighlighted(highlighted: boolean): void;
   setGuideHighlighted(highlighted: boolean): void;
   setGuideDimmed(dimmed: boolean): void;
@@ -639,10 +652,17 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
       }
       const button = document.createElement('button');
       button.type = 'button';
+      button.tabIndex = -1;
       button.className = 'touch-btn';
       button.dataset.action = action;
       button.dataset.qa = `touch-${action}`;
-      button.textContent = mobile.label;
+      const iconSpan = document.createElement('span');
+      iconSpan.className = 'touch-btn-ico hidden';
+      iconSpan.setAttribute('aria-hidden', 'true');
+      const labelSpan = document.createElement('span');
+      labelSpan.className = 'touch-btn-lbl';
+      labelSpan.textContent = mobile.label;
+      button.append(iconSpan, labelSpan);
       applyEdgeAnchors(button, mobile);
       root.appendChild(button);
 
@@ -707,7 +727,18 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
           clearPointers();
         },
         setLabel(label) {
-          button.textContent = label;
+          labelSpan.textContent = label;
+        },
+        setBadge(iconHtml) {
+          if (iconHtml) {
+            if (iconSpan.innerHTML !== iconHtml) iconSpan.innerHTML = iconHtml;
+            iconSpan.classList.remove('hidden');
+            button.classList.add('has-badge');
+          } else {
+            iconSpan.innerHTML = '';
+            iconSpan.classList.add('hidden');
+            button.classList.remove('has-badge');
+          }
         },
         setHighlighted(highlighted) {
           button.classList.toggle('is-highlighted', highlighted);
@@ -941,6 +972,10 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
       if (isUnknownAction('setActionLabel', action)) return;
       mobileButtons.get(action)?.setLabel(label);
     },
+    setActionBadge(action, iconHtml) {
+      if (isUnknownAction('setActionBadge', action)) return;
+      mobileButtons.get(action)?.setBadge(iconHtml);
+    },
     setActionHighlighted(action, highlighted) {
       if (isUnknownAction('setActionHighlighted', action)) return;
       mobileButtons.get(action)?.setHighlighted(highlighted);
@@ -1005,6 +1040,46 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
       if (activeDevice === 'playstation') return '↓ / ✕';
       if (activeDevice === 'xbox') return '↓ / A';
       return `↓ / ${formatKeyCodeLabel(activeBindings.dropWall)}`;
+    },
+    getGuideActionBadge(action) {
+      if (activeDevice === 'xbox') {
+        switch (action) {
+          case 'moveLeft': return 'L-Stick ◀';
+          case 'moveRight': return 'L-Stick ▶';
+          case 'hopTable': return 'X';
+          case 'jumpWall': return 'A / Y';
+          case 'wallLeft': return '◀ / X';
+          case 'wallRight': return '▶ / B';
+          case 'wallUp': return '▲ / Y';
+          case 'dropWall': return '▼ / A';
+        }
+      }
+      if (activeDevice === 'playstation') {
+        switch (action) {
+          case 'moveLeft': return 'L-Stick ◀';
+          case 'moveRight': return 'L-Stick ▶';
+          case 'hopTable': return '□';
+          case 'jumpWall': return '✕ / △';
+          case 'wallLeft': return '◀ / □';
+          case 'wallRight': return '▶ / ○';
+          case 'wallUp': return '▲ / △';
+          case 'dropWall': return '▼ / ✕';
+        }
+      }
+      const joinPrimaryAndAlt = (primaryCode: string, altGlyph: string): string => {
+        const label = formatKeyCodeLabel(primaryCode);
+        return label === altGlyph ? label : `${label} / ${altGlyph}`;
+      };
+      switch (action) {
+        case 'moveLeft': return joinPrimaryAndAlt(activeBindings.moveLeft, '←');
+        case 'moveRight': return joinPrimaryAndAlt(activeBindings.moveRight, '→');
+        case 'hopTable': return formatKeyCodeLabel(activeBindings.hopTable);
+        case 'jumpWall': return joinPrimaryAndAlt(activeBindings.jumpWall, '↑');
+        case 'wallLeft': return `← / ${formatKeyCodeLabel(activeBindings.moveLeft)}`;
+        case 'wallRight': return `→ / ${formatKeyCodeLabel(activeBindings.moveRight)}`;
+        case 'wallUp': return `↑ / ${formatKeyCodeLabel(activeBindings.jumpWall)}`;
+        case 'dropWall': return `↓ / ${formatKeyCodeLabel(activeBindings.dropWall)}`;
+      }
     },
     updateLayout() {
       updateMobileButtonLayout();

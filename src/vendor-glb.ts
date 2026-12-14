@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadGltfWithRetry } from './glb-loader-retry';
 import vendorFishUrl from './assets/models/vendor-fish.glb?url';
 import vendorFruitUrl from './assets/models/vendor-fruit.glb?url';
 import vendorVeggieUrl from './assets/models/vendor-veggie.glb?url';
@@ -147,17 +148,17 @@ const VENDOR_SPECS: Record<VendorGlbId, VendorSpec> = {
     rig: {
       targetHeight: 2.08,
       shoulderX: 0.54,
-      shoulderY: 1.32,
+      shoulderY: 1.34,
       shoulderZ: 0.0,
       armSplitBotX: 0.52,
       armSplitTopX: 0.45,
-      armFeather: 0.025,
+      armFeather: 0.056,
       neckY0: 0.69,
       neckY1: 0.75,
       legX: 0.28,
       legPivotY: 0.56,
-      legFadeY0: 0.19,
-      legFadeY1: 0.30,
+      legFadeY0: 0.15,
+      legFadeY1: 0.24,
       rightHandWorld: [0.74, 0.78, 0.07],
     },
     carryY: 1.34,
@@ -408,8 +409,7 @@ function loadVendorOne(id: VendorGlbId, maxAnisotropy: number): Promise<boolean>
   if (existing) return existing;
 
   const spec = VENDOR_SPECS[id];
-  const p = getLoader()
-    .loadAsync(spec.url)
+  const p = loadGltfWithRetry(getLoader(), spec.url)
     .then((gltf) =>
       enqueueVendorBake(() => {
         if (!vendorCache.has(id)) {
@@ -430,8 +430,7 @@ export function preloadBroomGlb(maxAnisotropy = 4): Promise<boolean> {
   if (broomCache) return Promise.resolve(true);
   if (broomPromise) return broomPromise;
 
-  broomPromise = getLoader()
-    .loadAsync(weaponBroomUrl)
+  broomPromise = loadGltfWithRetry(getLoader(), weaponBroomUrl)
     .then((gltf) => {
       broomCache = buildNormalizedBroomPrototype(gltf, maxAnisotropy);
       return true;
@@ -567,10 +566,14 @@ export function createGlbVendorRig(
   angryBrows.visible = false;
   bodyGroup.add(leftLeg, rightLeg, leftArm, rightArm, angryBrows);
 
-  // 右手 3D 木柄鱼纹扫把直接绑定在 rightArm 骨骼自动精测的真实手掌心坐标，全程牢牢握在手里绝不脱手
+  // 右手 3D 木柄鱼纹扫把直接绑定在 rightForearm 小臂骨骼下的手掌心位置，确保大幅举臂和屈肘时木柄与掌心同步、绝不脱手
   if (!patrol) {
     const broomMount = new THREE.Group();
-    broomMount.position.copy(rigged.rightHandLocal);
+    broomMount.position.copy(rigged.rightHandLocal).sub(rigged.rightElbowLocal);
+    if (id === 'boss') {
+      // 总管举臂朝向镜头时虎口掌心偏向模型 -X 内侧，将握点向虎口腔体微收避免切穿外侧弯曲四指
+      broomMount.position.add(new THREE.Vector3(-0.038, -0.010, 0.010));
+    }
     // 手臂休止垂下朝 -Y；令扫把绕 +X 前倾 1.48 rad，待机竖立微斜不穿摊位，追击大幅前劈充满张力
     broomMount.rotation.set(1.48, 0.08, -0.08);
 
@@ -591,7 +594,7 @@ export function createGlbVendorRig(
       headBroom.position.set(0, 0.98, 0);
       broomMount.add(handle, headBroom);
     }
-    rigged.bones.rightArm.add(broomMount);
+    rigged.bones.rightForearm.add(broomMount);
   }
 
   // 巡街红围裙阿姨（参考传统挑担姿态）：扁担横搁在双肩之上、紧贴脖子根部，
@@ -662,15 +665,21 @@ export function createGlbVendorRig(
     rigged.bones.spine.add(carry);
   }
 
-  // 头顶醒目红色「!」惊觉感叹号
+  // 头顶醒目立体「!」惊觉感叹号（精巧比例 + 偏移侧上方避免挡头 + 360° 共心 BackSide 奶油白描边）
   const alertMark = new THREE.Group();
-  alertMark.position.set(0, spec.alertY, 0);
+  alertMark.position.set(0.28, spec.alertY + 0.06, 0);
+  alertMark.rotation.z = -0.14;
+  alertMark.scale.setScalar(0.68);
   alertMark.visible = false;
-  const bar = new THREE.Mesh(geo.track(new THREE.BoxGeometry(0.18, 0.50, 0.18)), mats.alertRed);
-  bar.position.set(0, 0.24, 0);
-  const dot = new THREE.Mesh(geo.track(new THREE.SphereGeometry(0.11, 10, 10)), mats.alertRed);
-  dot.position.set(0, -0.14, 0);
-  alertMark.add(bar, dot);
+  const bar = new THREE.Mesh(geo.track(new THREE.CylinderGeometry(0.115, 0.06, 0.44, 12)), mats.alertRed);
+  bar.position.set(0, 0.36, 0);
+  const dot = new THREE.Mesh(geo.track(new THREE.SphereGeometry(0.092, 12, 12)), mats.alertRed);
+  dot.position.set(0, -0.05, 0);
+  const barRim = new THREE.Mesh(geo.track(new THREE.CylinderGeometry(0.145, 0.09, 0.5, 12)), mats.alertOutline);
+  barRim.position.set(0, 0.36, 0);
+  const dotRim = new THREE.Mesh(geo.track(new THREE.SphereGeometry(0.122, 12, 12)), mats.alertOutline);
+  dotRim.position.set(0, -0.05, 0);
+  alertMark.add(barRim, dotRim, bar, dot);
   enableShadows(alertMark, false, false);
   root.add(alertMark);
 

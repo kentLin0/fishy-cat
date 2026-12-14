@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 
+/** 全局夜间街灯近距暖光强度（由游戏时钟与过场特写动态驱动，共享同一 Uniform 与着色器缓存） */
+export const NIGHT_RIM_UNIFORM = { value: 0 };
+
 function clamp01(v: number): number {
   return v <= 0 ? 0 : v >= 1 ? 1 : v;
 }
@@ -98,6 +101,40 @@ export function bakeSceneToNormalizedParts(
       if (mat.roughnessMap) mat.roughnessMap.anisotropy = aniso;
       mat.roughness = Math.max(mat.roughness, roughnessFloor);
       mat.metalness = Math.min(mat.metalness, metalnessCap);
+      if (!mat.userData?.hasCustomShader && !mat.userData?.nightRimAttached) {
+        mat.userData.nightRimAttached = true;
+        mat.onBeforeCompile = (shader) => {
+          shader.uniforms.uNightRim = NIGHT_RIM_UNIFORM;
+          shader.vertexShader = shader.vertexShader
+            .replace('#include <common>', '#include <common>\nvarying vec3 vFishyWorldPos;')
+            .replace(
+              '#include <project_vertex>',
+              [
+                'vec4 fishyWp = vec4(transformed, 1.0);',
+                '#ifdef USE_INSTANCING',
+                '  fishyWp = instanceMatrix * fishyWp;',
+                '#endif',
+                'vFishyWorldPos = (modelMatrix * fishyWp).xyz;',
+                '#include <project_vertex>',
+              ].join('\n'),
+            );
+          shader.fragmentShader = shader.fragmentShader
+            .replace('#include <common>', '#include <common>\nuniform float uNightRim;\nvarying vec3 vFishyWorldPos;')
+            .replace(
+              '#include <opaque_fragment>',
+              [
+                'if (uNightRim > 0.001) {',
+                '  float nearLampZ = floor((vFishyWorldPos.z - 6.8) / 14.4 + 0.5) * 14.4 + 6.8;',
+                '  vec3 nearLampPos = vec3((vFishyWorldPos.x >= 0.0 ? 1.0 : -1.0) * 5.42, 3.51, nearLampZ);',
+                '  float lampAtt = pow(clamp(1.0 - length(nearLampPos - vFishyWorldPos) / 6.2, 0.0, 1.0), 2.0);',
+                '  outgoingLight += vec3(1.0, 0.78, 0.48) * (lampAtt * 0.24 * clamp(uNightRim, 0.0, 1.0));',
+                '}',
+                '#include <opaque_fragment>',
+              ].join('\n'),
+            );
+        };
+        mat.customProgramCacheKey = () => 'fishy-night-lamp-v3';
+      }
       mat.needsUpdate = true;
     }
 
@@ -233,6 +270,9 @@ export interface HumanoidBoneSet {
   /** 肘弯体积保持过渡骨（与小臂并列挂在大臂下，大角度屈肘时取半角并微外推防 LBS 塌陷） */
   leftElbow: THREE.Bone;
   rightElbow: THREE.Bone;
+  /** 膝关节小腿骨骼（挂在大腿下，用于奔跑与巡街自然屈膝步态） */
+  leftShin: THREE.Bone;
+  rightShin: THREE.Bone;
 }
 
 export interface HumanoidAutoRigPrototype {
@@ -256,6 +296,7 @@ export interface HumanoidAutoRigInstance {
   meshes: THREE.SkinnedMesh[];
   skeleton: THREE.Skeleton;
   rightHandLocal: THREE.Vector3;
+  rightElbowLocal: THREE.Vector3;
 }
 
 interface ArmSegmentSide {
@@ -418,7 +459,7 @@ export function createHumanoidAutoRigPrototype(
   const spineY = H * 0.48;
   const neckY = H * ((config.neckY0 + config.neckY1) * 0.5);
 
-  const tmpW = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+  const tmpW = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
   // 肘部高度取肩关节与手掌正中点（auntie 约 1.07m），上下 ±6.2cm 经肘过渡骨平滑折弯，不扯动大臂花袖中段
   const handRestY = config.rightHandWorld[1];
   const elbowY = handRestY + 0.5 * (config.shoulderY - handRestY);
@@ -470,8 +511,8 @@ export function createHumanoidAutoRigPrototype(
         const id = wid[i];
         inArmComp = id >= 0 && side.mark[id] === 1;
         const wSeg = inArmComp ? 1 : 0;
-        // 连通块内恒为 1（整条手臂连袖子内侧刚性跟随）；块外在截止高度附近渐变回空间权重（袖口碎片随臂而动）
-        const blend = inArmComp ? 0 : smoothstep(side.cut - 0.04, side.cut, ny);
+        // 连通块内恒为 1（整条手臂连袖子内侧刚性跟随）；块外在截止高度附近适度放宽平滑回空间权重，柔化举臂肩腋折痕
+        const blend = inArmComp ? 0 : smoothstep(side.cut - 0.075, side.cut + 0.02, ny);
         wArm = wSeg + (wSpatialArm - wSeg) * blend;
       }
       const wLeftArm = x < 0 ? wArm : 0;
@@ -517,17 +558,20 @@ export function createHumanoidAutoRigPrototype(
       const wElbowBend = 2 * elbowU * (1 - elbowU);
       const wForeArm = (1 - elbowU) * (1 - elbowU);
 
+      const kneeSplit = smoothstep(0.13, 0.22, ny);
       tmpW[0] = wPelvis;
       tmpW[1] = wSpine;
       tmpW[2] = headVal;
       tmpW[3] = lArmVal * wUpperArm;
       tmpW[4] = rArmVal * wUpperArm;
-      tmpW[5] = lLegVal;
-      tmpW[6] = rLegVal;
+      tmpW[5] = lLegVal * kneeSplit;
+      tmpW[6] = rLegVal * kneeSplit;
       tmpW[7] = lArmVal * wForeArm;
       tmpW[8] = rArmVal * wForeArm;
       tmpW[9] = lArmVal * wElbowBend;
       tmpW[10] = rArmVal * wElbowBend;
+      tmpW[11] = lLegVal * (1 - kneeSplit);
+      tmpW[12] = rLegVal * (1 - kneeSplit);
       writeTop4SkinWeights(skinIndices, skinWeights, i, tmpW);
     }
 
@@ -629,6 +673,17 @@ export function instantiateHumanoidAutoRig(
   rightLeg.position.set(config.legX, config.legPivotY - hipY, 0);
   pelvis.add(rightLeg);
 
+  const kneeOffsetY = -(config.legPivotY - proto.height * 0.175);
+  const leftShin = new THREE.Bone();
+  leftShin.name = 'LeftShin';
+  leftShin.position.set(0, kneeOffsetY, 0);
+  leftLeg.add(leftShin);
+
+  const rightShin = new THREE.Bone();
+  rightShin.name = 'RightShin';
+  rightShin.position.set(0, kneeOffsetY, 0);
+  rightLeg.add(rightShin);
+
   const elbow = proto.rightElbowLocal;
   const leftForearm = new THREE.Bone();
   leftForearm.name = 'LeftForearm';
@@ -666,6 +721,8 @@ export function instantiateHumanoidAutoRig(
     rightForearm,
     leftElbow,
     rightElbow,
+    leftShin,
+    rightShin,
   ];
   const skeleton = new THREE.Skeleton(boneArray);
   skeleton.calculateInverses();
@@ -703,10 +760,13 @@ export function instantiateHumanoidAutoRig(
       rightForearm,
       leftElbow,
       rightElbow,
+      leftShin,
+      rightShin,
     },
     meshes,
     skeleton,
     rightHandLocal: proto.rightHandLocal.clone(),
+    rightElbowLocal: proto.rightElbowLocal.clone(),
   };
 }
 

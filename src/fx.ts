@@ -40,6 +40,30 @@ const SPEC_BY_INDEX = KIND_LIST.map((k) => KIND_SPECS[k]);
 const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
 const rand = (range: readonly [number, number]): number => lerp(range[0], range[1], Math.random());
 
+function createSoftPuffTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const c = typeof document !== 'undefined' ? document.createElement('canvas') : null;
+  if (!c) {
+    const tex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 180]), 1, 1);
+    tex.needsUpdate = true;
+    return tex as unknown as THREE.CanvasTexture;
+  }
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d')!;
+  const grad = ctx.createRadialGradient(size * 0.5, size * 0.5, 2, size * 0.5, size * 0.5, size * 0.48);
+  grad.addColorStop(0, 'rgba(255, 255, 255, 0.96)');
+  grad.addColorStop(0.45, 'rgba(255, 255, 255, 0.68)');
+  grad.addColorStop(0.8, 'rgba(255, 255, 255, 0.2)');
+  grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export interface BurstOptions {
   /** 只在水平面四周扩散（落地烟尘环） */
   ring?: boolean;
@@ -55,9 +79,14 @@ export interface BurstOptions {
 
 export class ParticlePool {
   readonly mesh: THREE.InstancedMesh;
+  readonly softMesh: THREE.InstancedMesh;
   private readonly geometry: THREE.BufferGeometry;
   private readonly material: THREE.MeshBasicMaterial;
+  private readonly softGeometry: THREE.BufferGeometry;
+  private readonly softTexture: THREE.CanvasTexture;
+  private readonly softMaterial: THREE.MeshBasicMaterial;
   private readonly capacity: number;
+  private readonly softCapacity = 140;
   private readonly px: Float32Array;
   private readonly py: Float32Array;
   private readonly pz: Float32Array;
@@ -72,6 +101,10 @@ export class ParticlePool {
   private readonly particleColor = new THREE.Color();
   private count = 0;
   private readonly matrix = new THREE.Matrix4();
+  private readonly softMat4 = new THREE.Matrix4();
+  private readonly softScale = new THREE.Vector3();
+  private readonly softQuat = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.78, 0, 0));
+  private readonly softPos = new THREE.Vector3();
 
   constructor(capacity = 260) {
     this.capacity = capacity;
@@ -87,6 +120,27 @@ export class ParticlePool {
     this.mesh.castShadow = false;
     this.mesh.receiveShadow = false;
     this.mesh.renderOrder = 2;
+
+    // 柔边蓬松云团材质（专供 dust/steam 粒子使用，彻底告别多边形硬白球）
+    this.softGeometry = new THREE.PlaneGeometry(2.1, 2.1);
+    this.softTexture = createSoftPuffTexture();
+    this.softMaterial = new THREE.MeshBasicMaterial({
+      color: '#ffffff',
+      map: this.softTexture,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+    });
+    this.softMesh = new THREE.InstancedMesh(this.softGeometry, this.softMaterial, this.softCapacity);
+    this.softMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.softMesh.setColorAt(0, KIND_SPECS.dust.color);
+    this.softMesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
+    this.softMesh.count = 0;
+    this.softMesh.frustumCulled = false;
+    this.softMesh.castShadow = false;
+    this.softMesh.receiveShadow = false;
+    this.softMesh.renderOrder = 3;
+
     this.px = new Float32Array(capacity);
     this.py = new Float32Array(capacity);
     this.pz = new Float32Array(capacity);
@@ -150,34 +204,57 @@ export class ParticlePool {
       this.pz[i] += this.vz[i] * dt;
     }
 
+    let hardIdx = 0;
+    let softIdx = 0;
     for (let i = 0; i < this.count; i++) {
       const spec = SPEC_BY_INDEX[this.kind[i]];
       const t = this.life[i] / this.maxLife[i];
-      const s = spec.puff
-        ? this.size[i] * Math.sin(Math.PI * Math.pow(t, 0.6))
-        : this.size[i] * (1 - t * t);
-      this.matrix.makeScale(s, s, s);
-      this.matrix.setPosition(this.px[i], this.py[i], this.pz[i]);
-      this.mesh.setMatrixAt(i, this.matrix);
-      this.mesh.setColorAt(i, this.particleColor.setHex(this.colors[i]));
+      if (spec.puff) {
+        if (softIdx >= this.softCapacity) continue;
+        const s = this.size[i] * Math.sin(Math.PI * Math.pow(t, 0.52));
+        this.softPos.set(this.px[i], this.py[i], this.pz[i]);
+        this.softScale.set(s, s, s);
+        this.softMat4.compose(this.softPos, this.softQuat, this.softScale);
+        this.softMesh.setMatrixAt(softIdx, this.softMat4);
+        this.softMesh.setColorAt(softIdx, this.particleColor.setHex(this.colors[i]));
+        softIdx++;
+      } else {
+        const s = this.size[i] * (1 - t * t);
+        this.matrix.makeScale(s, s, s);
+        this.matrix.setPosition(this.px[i], this.py[i], this.pz[i]);
+        this.mesh.setMatrixAt(hardIdx, this.matrix);
+        this.mesh.setColorAt(hardIdx, this.particleColor.setHex(this.colors[i]));
+        hardIdx++;
+      }
     }
-    const shouldUpload = this.count > 0 || this.mesh.count > 0;
-    this.mesh.count = this.count;
-    if (shouldUpload) {
+    const hardUpload = hardIdx > 0 || this.mesh.count > 0;
+    this.mesh.count = hardIdx;
+    if (hardUpload) {
       this.mesh.instanceMatrix.needsUpdate = true;
       this.mesh.instanceColor!.needsUpdate = true;
+    }
+    const softUpload = softIdx > 0 || this.softMesh.count > 0;
+    this.softMesh.count = softIdx;
+    if (softUpload) {
+      this.softMesh.instanceMatrix.needsUpdate = true;
+      this.softMesh.instanceColor!.needsUpdate = true;
     }
   }
 
   clear(): void {
     this.count = 0;
     this.mesh.count = 0;
+    this.softMesh.count = 0;
   }
 
   dispose(): void {
     this.geometry.dispose();
     this.material.dispose();
     this.mesh.dispose();
+    this.softGeometry.dispose();
+    this.softTexture.dispose();
+    this.softMaterial.dispose();
+    this.softMesh.dispose();
   }
 
   private kill(i: number): void {
@@ -202,19 +279,20 @@ export class ParticlePool {
 /** 世界空间飘字（吃鱼成功的「金鱼 +1」），弹性放大 → 上浮 → 淡出 */
 export class FloatingScore {
   readonly sprite: THREE.Sprite;
-  private readonly canvas: HTMLCanvasElement;
   private readonly texture: THREE.CanvasTexture;
   private readonly material: THREE.SpriteMaterial;
+  private readonly cache = new Map<string, THREE.CanvasTexture>();
   private readonly origin = new THREE.Vector3();
   private t = 1;
   private text = '';
+  private suppressed = false;
   private readonly duration = 1.15;
 
   constructor() {
-    this.canvas = document.createElement('canvas');
-    this.canvas.width = 768;
-    this.canvas.height = 140;
-    this.texture = new THREE.CanvasTexture(this.canvas);
+    const initCanvas = document.createElement('canvas');
+    initCanvas.width = 768;
+    initCanvas.height = 140;
+    this.texture = new THREE.CanvasTexture(initCanvas);
     this.texture.colorSpace = THREE.SRGBColorSpace;
     this.material = new THREE.SpriteMaterial({ map: this.texture, transparent: true, depthTest: false, depthWrite: false });
     this.sprite = new THREE.Sprite(this.material);
@@ -227,7 +305,20 @@ export class FloatingScore {
     return this.sprite.visible;
   }
 
+  setSuppressed(v: boolean): void {
+    this.suppressed = v;
+    if (v) this.hide();
+  }
+
+  prewarm(labels: readonly string[]): void {
+    for (const label of labels) {
+      this.draw(label);
+    }
+    this.sprite.visible = false;
+  }
+
   show(text: string, x: number, y: number, z: number): void {
+    if (this.suppressed) return;
     if (text !== this.text) this.draw(text);
     this.origin.set(x, y, z);
     this.t = 0;
@@ -250,7 +341,7 @@ export class FloatingScore {
     const t = this.t;
     const pop = t < 0.22 ? elasticOut(t / 0.22) : 1;
     const scale = 1.65 * Math.max(0.05, pop);
-    const aspect = this.canvas.width / this.canvas.height;
+    const aspect = 768 / 140;
     this.sprite.scale.set(scale * aspect, scale, 1);
     this.sprite.position.set(this.origin.x, this.origin.y + easeOutCubic(t) * 1.75, this.origin.z);
     this.material.opacity = t > 0.62 ? 1 - (t - 0.62) / 0.38 : 1;
@@ -258,19 +349,36 @@ export class FloatingScore {
 
   dispose(): void {
     this.texture.dispose();
+    for (const cached of this.cache.values()) {
+      cached.dispose();
+    }
+    this.cache.clear();
     this.material.dispose();
   }
 
   private draw(text: string): void {
-    const ctx = this.canvas.getContext('2d');
-    if (!ctx) return;
     this.text = text;
-    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    const hit = this.cache.get(text);
+    if (hit) {
+      this.cache.delete(text);
+      this.cache.set(text, hit);
+      if (this.material.map !== hit) {
+        this.material.map = hit;
+        this.material.needsUpdate = true;
+      }
+      return;
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 768;
+    canvas.height = 140;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
 
     const fontFamily = "'ZCOOL KuaiLe', system-ui, -apple-system, 'PingFang SC', 'Microsoft YaHei', sans-serif";
     const fishIconW = 82;
     const gap = 20;
-    const maxTotalW = this.canvas.width - 56;
+    const maxTotalW = canvas.width - 56;
     let fontSize = text.length <= 6 ? 64 : 56;
     ctx.font = `900 ${fontSize}px ${fontFamily}`;
     let textW = ctx.measureText(text).width;
@@ -282,7 +390,7 @@ export class FloatingScore {
     }
 
     const totalW = fishIconW + gap + textW;
-    const startX = (this.canvas.width - totalW) * 0.5;
+    const startX = (canvas.width - totalW) * 0.5;
     const fishCenterX = startX + 34;
     const textX = startX + fishIconW + gap;
 
@@ -340,7 +448,22 @@ export class FloatingScore {
     ctx.strokeText(text, textX, 74);
     ctx.fillStyle = '#ffe073';
     ctx.fillText(text, textX, 74);
-    this.texture.needsUpdate = true;
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    this.cache.set(text, tex);
+    if (this.material.map !== tex) {
+      this.material.map = tex;
+      this.material.needsUpdate = true;
+    }
+    if (this.cache.size > 16) {
+      const oldestKey = this.cache.keys().next().value;
+      if (oldestKey !== undefined && oldestKey !== text) {
+        this.cache.get(oldestKey)?.dispose();
+        this.cache.delete(oldestKey);
+      }
+    }
   }
 }
 

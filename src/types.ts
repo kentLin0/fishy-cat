@@ -206,6 +206,8 @@ export interface HudSnapshot {
   bossHits?: number;
   /** 第 10 关开场生气跺脚特写是否正在播放 */
   bossIntroActive?: boolean;
+  /** 无限模式 40s 总管登场三连镜头震动预警是否激活 */
+  endlessBossQuakeActive?: boolean;
   /** 无限模式当前事件解锁阶段（0..4） */
   endlessEventStage?: 0 | 1 | 2 | 3 | 4;
 }
@@ -217,6 +219,9 @@ export interface ToastNotice {
 }
 
 export type DamageDirection = 'left' | 'right' | 'top' | 'bottom';
+
+export type AudioVisualCueKind = 'whistle' | 'net';
+export type AudioVisualCueSide = 'left' | 'right' | 'rear';
 
 export interface GameProbeSnapshot {
   engine: 'js3d';
@@ -310,6 +315,17 @@ export interface GameProbeSnapshot {
     ropeCrossCount?: number;
     hasClotheslineThisWall?: boolean;
     wallQueueSize?: number;
+    stallQueueSize?: number;
+    activeStallCount?: number;
+    stallReplenishedCount?: number;
+    upcomingStallKinds?: StallKind[];
+    upcomingStalls?: Array<{
+      kind: StallKind;
+      side: 'left' | 'right';
+      z: number;
+      intact: boolean;
+      isGoldenFish?: boolean;
+    }>;
     wallCruiseSpeed?: number;
     wallObstacles?: Array<{
       tick: number;
@@ -331,6 +347,13 @@ export interface GameProbeSnapshot {
     bossHits?: number;
     bossStaggers?: number;
     bossSplashPlayed?: boolean;
+    bossDistToCat?: number;
+    bossRightArmX?: number;
+    bossX?: number;
+    bossZ?: number;
+    quakePitch?: number;
+    endlessBossQuakeActive?: boolean;
+    endlessBossQuakeStomps?: number;
     endlessEventStage?: 0 | 1 | 2 | 3 | 4;
   };
   guide: GuidePromptState;

@@ -3,13 +3,26 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>哈基米偷鱼吃 - Fishy Cat</title>
+  <title>爱吃鱼的猫 - Fishy Cat</title>
+  <meta name="description" content="Dash down sunlit 3D market alleys as five playable cats! Steal fresh fish, nail rhythmic wall-top dashes, dodge electrified rails, and defeat the Market Boss." />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Fishy Cat — Sunlit 3D Alley Parkour" />
+  <meta property="og:description" content="Steal fresh fish, nail 5-beat wall-top dashes, cross clotheslines, and outsmart angry vendors across 10 stages and Endless Rush." />
+  <meta property="og:image" content="./og-share-card.jpg" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Fishy Cat — Sunlit 3D Alley Parkour" />
+  <meta name="twitter:description" content="Steal fresh fish, nail 5-beat wall-top dashes, cross clotheslines, and outsmart angry vendors across 10 stages and Endless Rush." />
+  <meta name="twitter:image" content="./og-share-card.jpg" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23f7a846' stroke='%235b3b24' stroke-width='4'/%3E%3Cpath d='M16 25l6-11 7 8h6l7-8 6 11c3 6 2 15-4 20-7 6-17 6-24 0-6-5-7-14-4-20z' fill='%23fff6e0'/%3E%3Ccircle cx='25' cy='31' r='3' fill='%235b3b24'/%3E%3Ccircle cx='39' cy='31' r='3' fill='%235b3b24'/%3E%3Cellipse cx='32' cy='36' rx='3.2' ry='2.2' fill='%23e86f58'/%3E%3C/svg%3E" />
+  <script>try{var _c=document.createElement('canvas');window.__FISHY_WEBGL_OK__=Boolean(window.WebGLRenderingContext&&(_c.getContext('webgl2',{failIfMajorPerformanceCaveat:false})||_c.getContext('webgl')||_c.getContext('experimental-webgl')))}catch(_){window.__FISHY_WEBGL_OK__=false}</script>
   <style>
     html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#f8edd4}
     #app-loading{
       position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;
       align-items:center;justify-content:center;padding:20px;box-sizing:border-box;
-      background:#f8edd4 url('./src/assets/ui/loading/loading-bg.webp') center center/cover no-repeat;
+      background:url('./src/assets/ui/loading/loading-bg.webp') center center/cover no-repeat, radial-gradient(circle at 50% 36%, #fff9ea 0%, #f8e4ba 50%, #edcc92 100%);
       font-family:'Fredoka','ZCOOL KuaiLe',system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;
       color:#5b3818;user-select:none;-webkit-user-select:none;
       transition:opacity .38s ease,transform .38s cubic-bezier(.22,1,.36,1);
@@ -26,9 +39,17 @@
     }
     .ld-brand{position:relative;margin-bottom:clamp(10px,2.4vh,22px)}
     .ld-brand-svg{
-      width:min(440px,82vw);height:auto;display:block;
+      width:min(440px,82vw);height:auto;display:block;overflow:visible;
       filter:drop-shadow(0 8px 16px rgba(96,58,20,.22));
       animation:ld-logo-bob 3s ease-in-out infinite alternate;
+    }
+    .ld-title-fish-badge{
+      transform-box:fill-box;transform-origin:center;
+      animation:ld-title-fish-wiggle 1.8s ease-in-out infinite alternate;
+    }
+    @keyframes ld-title-fish-wiggle{
+      from{transform:translateY(1.4px) rotate(16deg)}
+      to{transform:translateY(-1.4px) rotate(6deg)}
     }
     .ld-sub{
       display:inline-flex;align-items:center;gap:6px;margin-top:2px;
@@ -215,15 +236,15 @@
       .ld-pct{font-size:13px;padding:2px 10px}
     }
     @media (prefers-reduced-motion:reduce){
-      .ld-brand-svg,.ld-fill::before,.ld-fish-img,.ld-cat-chomp,.ld-sparks{animation:none!important}
+      .ld-brand-svg,.ld-title-fish-badge,.ld-fill::before,.ld-fish-img,.ld-cat-chomp,.ld-sparks{animation:none!important}
     }
   </style>
 </head>
 <body>
-  <div id="app-loading" role="status" aria-live="polite" aria-label="哈基米偷鱼吃正在加载">
+  <div id="app-loading" role="status" aria-live="polite" aria-label="爱吃鱼的猫正在加载">
     <div class="ld-card">
       <div class="ld-brand">
-        <svg class="ld-brand-svg" viewBox="0 0 460 124" aria-label="哈基米偷鱼吃">
+        <svg class="ld-brand-svg" viewBox="-12 -4 484 134" aria-label="爱吃鱼的猫">
           <defs>
             <linearGradient id="ldTitleGrad" x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stop-color="#ffc964"/>
@@ -231,19 +252,26 @@
               <stop offset="100%" stop-color="#cd5f18"/>
             </linearGradient>
           </defs>
-          <path d="M56 38 L45 11 L74 27 Z" fill="#eb9a4a" stroke="#633818" stroke-width="5" stroke-linejoin="round"/>
-          <path d="M56 32 L51 19 L67 27 Z" fill="#f5acb2"/>
-          <path d="M86 27 L107 10 L102 38 Z" fill="#eb9a4a" stroke="#633818" stroke-width="5" stroke-linejoin="round"/>
-          <path d="M90 28 L101 18 L99 32 Z" fill="#f5acb2"/>
+          <g id="ld-title-ears" transform="translate(271 4)">
+            <image href="./src/assets/ui/home/title-ears.webp" x="46" y="6" width="60" height="33" preserveAspectRatio="xMidYMid meet" />
+          </g>
+          <g id="ld-title-fish-anchor" transform="translate(54 31)">
+            <g class="ld-title-fish-badge">
+              <image href="./src/assets/ui/home/title-fish.webp" x="-25" y="-16" width="49" height="31" preserveAspectRatio="xMidYMid meet" />
+            </g>
+          </g>
           <text id="ld-title-shadow" x="230" y="88" text-anchor="middle" font-size="60" font-weight="900" letter-spacing="3.5"
                 fill="#633818" stroke="#633818" stroke-width="18" stroke-linejoin="round" paint-order="stroke"
-                font-family="'Fredoka','ZCOOL KuaiLe',system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif">哈基米偷鱼吃</text>
+                font-family="'Fredoka','ZCOOL KuaiLe',system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif">爱吃鱼的猫</text>
           <text id="ld-title-stroke" x="230" y="85" text-anchor="middle" font-size="60" font-weight="900" letter-spacing="3.5"
                 fill="#fffdf6" stroke="#fffdf6" stroke-width="10" stroke-linejoin="round" paint-order="stroke"
-                font-family="'Fredoka','ZCOOL KuaiLe',system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif">哈基米偷鱼吃</text>
+                font-family="'Fredoka','ZCOOL KuaiLe',system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif">爱吃鱼的猫</text>
           <text id="ld-title-fill" x="230" y="85" text-anchor="middle" font-size="60" font-weight="900" letter-spacing="3.5"
                 fill="url(#ldTitleGrad)"
-                font-family="'Fredoka','ZCOOL KuaiLe',system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif">哈基米偷鱼吃</text>
+                font-family="'Fredoka','ZCOOL KuaiLe',system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif">爱吃鱼的猫</text>
+          <g id="ld-title-paw" opacity=".98" transform="translate(382 103) rotate(16)">
+            <image href="./src/assets/ui/home/title-paw.webp" x="-11.5" y="-10" width="23" height="20" preserveAspectRatio="xMidYMid meet" />
+          </g>
         </svg>
         <div class="ld-sub" id="ld-sub">FISHY CAT</div>
       </div>
@@ -334,7 +362,7 @@
       ] : [
         '正在摆好鱼摊和水果摊…',
         '正在给白墙防盗网擦亮…',
-        '哈基米正在压腿热身…',
+        '小橘猫正在压腿热身…',
         '正在偷瞄老板的鱼盆…'
       ];
       var el = document.getElementById('app-loading');
@@ -360,6 +388,53 @@
         if (subEl) subEl.textContent = 'ALLEY FISH HEIST';
         if (errMsg) errMsg.textContent = 'Loading interrupted — tap to retry';
         if (retryBtn) retryBtn.textContent = 'Reload';
+      }
+      function syncLoadingLogoEars() {
+        var fillNode = document.getElementById('ld-title-fill');
+        var earsNode = document.getElementById('ld-title-ears');
+        var fishAnchorNode = document.getElementById('ld-title-fish-anchor');
+        var pawNode = document.getElementById('ld-title-paw');
+        if (!fillNode || !earsNode) return;
+        try {
+          var bb = fillNode.getBBox();
+          if (!bb || !isFinite(bb.width) || bb.width <= 80) return;
+          var raw = fillNode.textContent || '';
+          var earCenterX = isEn ? bb.x + bb.width * 0.705 : bb.x + bb.width - 30;
+          try {
+            var targetIdx = isEn
+              ? (function () {
+                  var idx = raw.toUpperCase().lastIndexOf('CAT');
+                  return idx >= 0 ? idx : Math.min(6, Math.max(0, raw.length - 1));
+                })()
+              : (function () {
+                  var idx = raw.lastIndexOf('猫');
+                  return idx >= 0 ? idx : Math.max(0, raw.length - 1);
+                })();
+            var cb = fillNode.getExtentOfChar(targetIdx);
+            if (cb && isFinite(cb.width) && cb.width > 5) {
+              earCenterX = cb.x + cb.width * 0.5 + (isEn ? 4.5 : 0);
+            }
+          } catch (_) {}
+          var earTx = Math.round(earCenterX - 76);
+          var earTy = Math.round(bb.y - (isEn ? 24 : 28));
+          earsNode.setAttribute('transform', 'translate(' + earTx + ' ' + earTy + ')');
+
+          var fishX = Math.round(bb.x - (isEn ? 18 : 19));
+          var fishY = Math.round(bb.y + (isEn ? 1 : -1));
+          if (fishAnchorNode) {
+            fishAnchorNode.setAttribute('transform', 'translate(' + fishX + ' ' + fishY + ')');
+          }
+
+          var pawX = Math.round(bb.x + bb.width - (isEn ? 6 : 5));
+          var pawY = Math.round(bb.y + bb.height + (isEn ? 6 : 8));
+          if (pawNode) {
+            pawNode.setAttribute('transform', 'translate(' + pawX + ' ' + pawY + ') rotate(16)');
+          }
+        } catch (_) {}
+      }
+      syncLoadingLogoEars();
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(syncLoadingLogoEars);
       }
       var isLocalPreviewHost = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
       var previewMode = isLocalPreviewHost && params.get('previewLoading') === '1';
@@ -505,11 +580,8 @@
           if (next === 36 || next === 72) previewHoldPause = 9;
           return;
         }
-        // 主脚本尚未下载执行期间按渐近阻尼温和爬坡至 30%，一旦主模块接管即停止预热爬虫
-        if (stage === 'boot' && progress < 30) {
-          var gap = 30 - progress;
-          render(progress + (gap > 8 ? 2 : 1));
-        }
+        // 仅在加载页自检预览模式下运行定时爬坡演示；正式运行 100% 由真实节点与字节回调推送
+        if (!previewMode) return;
       }, 110);
 
       var tipTimer = setInterval(function () {
@@ -585,6 +657,14 @@
           window.__APP_LOADING__.fail(prefix + (ev.message || fallback));
         }
       });
+
+      if (window.__FISHY_WEBGL_OK__ === false) {
+        window.__APP_LOADING__.fail(
+          isEn
+            ? 'WebGL graphics acceleration is unavailable. Please enable hardware acceleration or switch to a modern browser.'
+            : '当前浏览器不支持或未启用 WebGL 图形加速，请开启硬件加速或更换现代浏览器后重试。'
+        );
+      }
     })();
   </script>
   <script type="module" src="./src/main.ts"></script>

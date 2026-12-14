@@ -95,7 +95,7 @@ export function retryBrokenImages(root: ParentNode, maxRetries = 2): void {
     if (deferred) {
       img.dataset.retrySrc = deferred;
       img.removeAttribute('loading');
-      img.decoding = 'sync';
+      img.decoding = 'async';
       img.src = deferred;
       delete img.dataset.src;
       continue;
@@ -138,12 +138,12 @@ function attachDomImageSelfHeal(img: HTMLImageElement): void {
 }
 
 function warmUrlList(urls: readonly string[], concurrency = 2): Promise<void> {
-  const targets = urls.filter((url) => !warmedUrls.has(url));
+  const targets = urls.filter((url) => Boolean(url) && !url.startsWith('data:') && !warmedUrls.has(url));
   return runPausedQueue(targets, concurrency, async (url) => {
     if (warmedUrls.has(url)) return;
     warmedUrls.add(url);
     const img = new Image();
-    img.decoding = 'sync';
+    img.decoding = 'async';
     img.src = url;
     preloadedSecondaryImages.push(img);
     await waitImageDecoded(img);
@@ -166,7 +166,7 @@ export function preloadSecondaryUiAssets(uiRoot: HTMLElement): Promise<void> {
     img.dataset.retrySrc = src;
     attachDomImageSelfHeal(img);
     img.removeAttribute('loading');
-    img.decoding = 'sync';
+    img.decoding = 'async';
     img.src = src;
     delete img.dataset.src;
     warmedUrls.add(src);
@@ -238,12 +238,21 @@ export function preloadGameVisualAssets({
   const nodes = new Map(Array.from(uiRoot.querySelectorAll<HTMLImageElement>('img[src]'), img => [img.src, img]));
   const items: WeightedPreloadTask[] = BOOT_IMAGES.map(url => {
     warmedUrls.add(url);
+    if (url.startsWith('data:')) {
+      const existingDataNode = nodes.get(url);
+      return {
+        promise: existingDataNode
+          ? (preloadedSecondaryImages.push(existingDataNode), waitImageDecoded(existingDataNode))
+          : Promise.resolve(),
+        weightBytes: 1_000,
+      };
+    }
     const existing = nodes.get(new URL(url, document.baseURI).href);
     const promise = existing
       ? (preloadedSecondaryImages.push(existing), waitImageDecoded(existing))
       : (() => {
           const img = new Image();
-          img.decoding = 'sync';
+          img.decoding = 'async';
           img.src = url;
           preloadedSecondaryImages.push(img);
           return waitImageDecoded(img);

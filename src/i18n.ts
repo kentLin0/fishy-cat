@@ -102,7 +102,7 @@ function applyDocumentLocale(locale: Locale): void {
   document.documentElement.lang = locale === 'en' ? 'en' : 'zh-CN';
   document.documentElement.dataset.lang = locale;
   document.title =
-    locale === 'en' ? 'Fishy Cat — 3D Alley Fish Heist' : '哈基米偷鱼吃 - Fishy Cat';
+    locale === 'en' ? 'Fishy Cat — 3D Alley Fish Heist' : '爱吃鱼的猫 - Fishy Cat';
 }
 
 export function initI18n(fallbackLocale: Locale = 'en', options?: DetectLocaleOptions): Locale {

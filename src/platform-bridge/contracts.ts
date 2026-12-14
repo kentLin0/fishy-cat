@@ -2,10 +2,11 @@
  * 跨平台解耦契约层：
  * - 游戏核心业务代码（main / progression / leaderboard-service / ui）仅依赖本文件的纯接口；
  * - OpenGame / 独立 Web 使用 ./opengame.ts 实现（零外链、零第三方私有 SDK）；
- * - Craft 轻游壳在同步时将 ./index.ts 替换为 targets/craft 适配层，桥接轻游运行时与手 Q 平台服务。
+ * - Craft 轻游壳在同步时将 ./index.ts 替换为 targets/craft 适配层，桥接轻游运行时与手 Q 平台服务；
+ * - TapTap 独立发布目录（fishy-cat-taptap）同步主仓共享代码，并保留自身专属的 TapTap 适配层。
  */
 
-export type PlatformTarget = 'opengame' | 'craft';
+export type PlatformTarget = 'opengame' | 'craft' | 'taptap';
 
 export type PlatformState = 'pending' | 'active' | 'noop';
 

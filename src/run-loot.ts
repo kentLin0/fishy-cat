@@ -11,6 +11,10 @@ export class RunLoot {
   get count(): number { return this.items.length; }
   /** 嘴里现有几件鱼（普通鱼、金鱼各算一件；面包不算）。 */
   get fishCount(): number { return this.items.length - this.breadCount; }
+  /** 嘴里叼着的食物（普通鱼、双倍金鱼、面包各计 1 件；水果和蔬菜不入嘴）是否已达容量上限。 */
+  isFull(capacity: number): boolean {
+    return this.items.length >= Math.max(1, capacity);
+  }
 
   push(item: MouthItem): void {
     this.items.push(item);

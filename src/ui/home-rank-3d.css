@@ -26,6 +26,29 @@
     rgba(251, 247, 232, 0) 76%,
     rgba(243, 239, 222, 0.56) 100%
   );
+  transition: background 240ms ease;
+}
+
+.title-stage[data-preview-tod='dusk']::before {
+  background: linear-gradient(
+    180deg,
+    rgba(24, 20, 46, 0.34) 0%,
+    rgba(24, 20, 46, 0.06) 24%,
+    rgba(24, 20, 46, 0) 48%,
+    rgba(24, 20, 46, 0) 74%,
+    rgba(22, 18, 42, 0.44) 100%
+  );
+}
+
+.title-stage[data-preview-tod='sunset']::before {
+  background: linear-gradient(
+    180deg,
+    rgba(62, 34, 18, 0.18) 0%,
+    rgba(62, 34, 18, 0.04) 22%,
+    rgba(62, 34, 18, 0) 46%,
+    rgba(62, 34, 18, 0) 76%,
+    rgba(56, 30, 16, 0.24) 100%
+  );
 }
 
 /* 顶部左右 3D 软黏土角标栏：横屏贴左右两角，不占用中轴垂直高度 */
@@ -100,6 +123,7 @@
   height: 86px;
   padding: 0;
   border: none;
+  border-radius: 24px;
   background: transparent;
   cursor: pointer;
   touch-action: manipulation;
@@ -124,12 +148,6 @@
 
 .home-wood-icon-btn:active {
   transform: scale(0.92);
-}
-
-.home-wood-icon-btn:focus-visible {
-  outline: 4px solid #fff8e2;
-  outline-offset: 4px;
-  border-radius: 50%;
 }
 
 .home-icon-tag {
@@ -172,6 +190,7 @@
   width: 472px;
   max-width: 54%;
   height: auto;
+  filter: drop-shadow(0 6px 18px rgba(42, 22, 10, 0.34)) drop-shadow(0 0 22px rgba(255, 236, 190, 0.28));
   animation: home-logo-bob 3.4s ease-in-out 0.6s infinite alternate;
 }
 
@@ -248,11 +267,6 @@
   box-shadow: 0 2px 0 #946228;
 }
 
-.home-mode-back-btn:focus-visible {
-  outline: 4px solid #fff8e2;
-  outline-offset: 4px;
-}
-
 /* ── 2A. 首页裸眼 3D 双模式选择舞台（闯关模式 / 无限模式） ── */
 
 .home-mode-root {
@@ -273,17 +287,17 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 0;
+  gap: 20px;
   width: 100%;
 }
 
 /* 纯 2D 位移缩放 + 内缩 ::before 阴影，严禁在缩放舞台内的主图上加 3D 矩阵或 drop-shadow 滤镜 */
 .mode3d-slot {
   position: relative;
-  width: 492px;
-  height: 656px;
+  width: 476px;
+  height: 635px;
   padding: 0;
-  margin: 0 -16px;
+  margin: 0;
   border: none;
   background: transparent;
   cursor: pointer;
@@ -312,7 +326,7 @@
   transform: translateY(-2px) scale(0.98);
 }
 
-.mode3d-slot:focus-visible {
+#game .mode3d-slot:focus-visible {
   outline: none;
 }
 
@@ -353,11 +367,27 @@
     0 0 30px rgba(72, 192, 255, 0.56);
 }
 
-.mode3d-slot:focus-visible .mode3d-card::before {
-  box-shadow:
-    0 0 0 6px #ffeb7a,
-    0 0 26px rgba(255, 224, 92, 0.88),
-    0 24px 36px rgba(62, 38, 12, 0.38);
+#game .mode3d-slot:focus-visible .mode3d-card::before {
+  border-radius: 28px;
+  outline: 4px solid #5b3b24;
+  outline-offset: 14px;
+  box-shadow: 0 24px 36px rgba(62, 38, 12, 0.36);
+  transition: none;
+}
+
+#game .mode3d-slot:focus-visible .mode3d-card::after {
+  content: '';
+  position: absolute;
+  left: var(--mc-frame-left, 11.2%);
+  right: var(--mc-frame-right, 17.2%);
+  top: 14.8%;
+  bottom: 10.2%;
+  border-radius: 30px;
+  background: transparent;
+  outline: 3px solid rgba(255, 248, 224, 0.94);
+  outline-offset: 18px;
+  pointer-events: none;
+  z-index: 0;
 }
 
 .mode3d-art {
@@ -428,35 +458,15 @@
   line-height: 1.08;
   letter-spacing: 2.5px;
   color: var(--mc-accent, #258e69);
+  -webkit-text-stroke: 0;
+  text-shadow: none;
   white-space: nowrap;
   z-index: 1;
-}
-
-.mode3d-name::before {
-  content: attr(data-text);
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  font: inherit;
-  letter-spacing: inherit;
-  line-height: inherit;
-  white-space: inherit;
-  pointer-events: none;
-  color: #fffef7;
-  -webkit-text-stroke: 9px #fffef7;
-  paint-order: stroke fill;
-  text-shadow:
-    0 3.5px 0 var(--mc-accent-deep, #165e44),
-    0 6px 12px rgba(42, 48, 42, 0.22);
 }
 
 html[data-lang='en'] .mode3d-name {
   font-size: 36px;
   letter-spacing: 0.4px;
-}
-
-html[data-lang='en'] .mode3d-name::before {
-  -webkit-text-stroke: 8px #fffef7;
 }
 
 .mode3d-meta-row {
@@ -577,14 +587,35 @@ html[data-lang='en'] .mode3d-chip {
   opacity: 1;
 }
 
-.lv3d-slot:focus-visible {
+#game .lv3d-slot:focus-visible {
   outline: none;
 }
 
-.lv3d-slot:focus-visible .lv3d-card::before {
-  box-shadow:
-    0 0 0 9px rgba(255, 232, 128, 0.94),
-    0 22px 32px rgba(68, 40, 12, 0.38);
+#game .lv3d-slot:focus-visible .lv3d-card::before {
+  top: var(--lv-outer-t, var(--lv-frame-t, 8.75%));
+  right: var(--lv-outer-r, var(--lv-frame-r, 9.78%));
+  bottom: var(--lv-outer-b, var(--lv-frame-b, 4.5%));
+  left: var(--lv-outer-l, var(--lv-frame-l, 6.33%));
+  border-radius: 28px;
+  outline: 4px solid #5b3b24;
+  outline-offset: 14px;
+  box-shadow: 0 24px 36px rgba(68, 40, 12, 0.36);
+  transition: none;
+}
+
+#game .lv3d-slot:focus-visible .lv3d-card::after {
+  content: '';
+  position: absolute;
+  top: var(--lv-outer-t, var(--lv-frame-t, 8.75%));
+  right: var(--lv-outer-r, var(--lv-frame-r, 9.78%));
+  bottom: var(--lv-outer-b, var(--lv-frame-b, 4.5%));
+  left: var(--lv-outer-l, var(--lv-frame-l, 6.33%));
+  border-radius: 30px;
+  background: transparent;
+  outline: 3px solid rgba(255, 248, 224, 0.94);
+  outline-offset: 18px;
+  pointer-events: none;
+  z-index: 0;
 }
 
 /* 卡片本体：用按卡面实测边框内缩的 ::before 投射柔和立体阴影，让 900×1200 WebP 主图保持零高斯模糊滤镜，彻底根治移动端/Chromium 显存池丢图并避免破框窄卡露边 */
@@ -601,7 +632,7 @@ html[data-lang='en'] .mode3d-chip {
   right: var(--lv-frame-r, 10.5%);
   top: var(--lv-frame-t, 10.5%);
   bottom: var(--lv-frame-b, 6.8%);
-  border-radius: 12% / 9%;
+  border-radius: 36px;
   background: transparent;
   box-shadow: 0 18px 26px rgba(68, 40, 12, 0.28);
   pointer-events: none;
@@ -764,26 +795,10 @@ html[data-lang='en'] .mode3d-chip {
   line-height: 1.08;
   letter-spacing: 2px;
   color: var(--lv-accent, #cf661a);
+  -webkit-text-stroke: 0;
+  text-shadow: none;
   white-space: nowrap;
   z-index: 1;
-}
-
-.lv3d-name::before {
-  content: attr(data-text);
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  font: inherit;
-  letter-spacing: inherit;
-  line-height: inherit;
-  white-space: inherit;
-  pointer-events: none;
-  color: #fffef7;
-  -webkit-text-stroke: 9px #fffef7;
-  paint-order: stroke fill;
-  text-shadow:
-    0 3.5px 0 var(--lv-accent-deep, #7d3e0a),
-    0 6px 12px rgba(74, 40, 12, 0.22);
 }
 
 html[data-lang='en'] .lv3d-name {
@@ -791,18 +806,8 @@ html[data-lang='en'] .lv3d-name {
   letter-spacing: 0.4px;
 }
 
-html[data-lang='en'] .lv3d-name::before {
-  -webkit-text-stroke: 8px #fffef7;
-}
-
 .lv3d-slot.is-locked .lv3d-name {
   color: #847462;
-}
-
-.lv3d-slot.is-locked .lv3d-name::before {
-  text-shadow:
-    0 3px 0 #5b4f42,
-    0 5px 10px rgba(54, 42, 28, 0.18);
 }
 
 .lv3d-meta-row {
@@ -881,13 +886,13 @@ html[data-lang='en'] .lv3d-name::before {
   flex-wrap: nowrap;
   gap: 4px;
   max-width: 100%;
-  padding: 2px 9px;
+  padding: 3px 11px;
   border-radius: 999px;
-  background: rgba(255, 250, 236, 0.86);
-  border: 1.5px solid rgba(206, 152, 74, 0.42);
-  color: #6d4216;
-  font-family: 'Fredoka', system-ui, sans-serif;
-  font-size: 13px;
+  background: rgba(255, 250, 236, 0.94);
+  border: 1.5px solid rgba(196, 138, 56, 0.56);
+  color: #54310c;
+  font-family: var(--ui-font-art);
+  font-size: 15.5px;
   font-weight: 800;
   line-height: 1.18;
   white-space: nowrap;
@@ -900,9 +905,9 @@ html[data-lang='en'] .lv3d-name::before {
 }
 
 .lv3d-slot.is-locked .lv3d-star-reqs {
-  background: rgba(138, 124, 106, 0.12);
-  border-color: rgba(138, 124, 106, 0.28);
-  color: #786958;
+  background: rgba(244, 236, 220, 0.88);
+  border-color: rgba(138, 112, 82, 0.48);
+  color: #544536;
 }
 
 .lv-req-star {
@@ -957,16 +962,50 @@ html[data-lang='en'] .lv3d-name::before {
   transform: translateY(-50%) scale(0.92);
 }
 
-/* 底部 1~10 进度圆点与第 10 关回看结局入口 */
+/* 底部三槽对称布局：中间 1~10 进度圆点严格水平居中，左右侧栏分放「← 模式」与第 10 关「回看温情结局视频」 */
 .lv3d-footer {
+  width: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  column-gap: 16px;
+  pointer-events: auto;
+}
+
+.lv3d-footer-side {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 12px;
-  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.lv3d-footer-side.is-left {
+  justify-content: flex-end;
+}
+
+.lv3d-footer-side.is-right {
+  justify-content: flex-start;
+}
+
+.lv3d-footer .home-mode-back-circle.is-pill {
+  height: 54px;
+  min-width: 118px;
+  padding: 0 20px 0 14px;
+  gap: 6px;
+  border-width: 3px;
+}
+
+.lv3d-footer .home-mode-back-circle.is-pill svg {
+  width: 26px;
+  height: 26px;
+}
+
+.lv3d-footer .home-mode-back-circle.is-pill .home-mode-back-label {
+  font-size: 21px;
 }
 
 .home-carousel-root .lv-dots-bar {
+  grid-column: 2;
+  justify-self: center;
   padding: 6px 14px;
   gap: 6px;
   background: rgba(255, 250, 236, 0.94);
@@ -980,6 +1019,7 @@ html[data-lang='en'] .lv3d-name::before {
   min-width: 0;
   padding: 0;
   border: none;
+  border-radius: 999px;
   background: transparent;
   box-shadow: none;
   display: inline-flex;
@@ -1029,9 +1069,17 @@ html[data-lang='en'] .lv3d-name::before {
 }
 
 .home-carousel-root .lv-ending-dock-btn {
+  height: 54px;
+  min-height: 54px;
   font-family: var(--ui-font-art);
   font-size: 19px;
-  padding: 7px 18px;
+  padding: 0 18px;
+  white-space: nowrap;
+}
+
+html[data-lang='en'] .home-carousel-root .lv-ending-dock-btn {
+  font-size: 16.5px;
+  padding: 0 14px;
 }
 
 /* ── 3. 底部对称 3D 软黏土主操作坞：[猫爪重练第1关] [双鱼大木牌主按钮] [喇叭音量木扣] ── */
@@ -1079,11 +1127,6 @@ html[data-lang='en'] .lv3d-name::before {
   transform: scale(0.92);
 }
 
-.home-wood-circle-btn:focus-visible {
-  outline: 4px solid #fff8e2;
-  outline-offset: 4px;
-}
-
 .home-wood-start-btn {
   position: relative;
   /* 补偿木牌顶部两段麻绳挂环留白，使木牌主体中线与左右两枚圆形木按钮严丝合缝水平对齐 */
@@ -1092,6 +1135,7 @@ html[data-lang='en'] .lv3d-name::before {
   aspect-ratio: 510 / 160;
   padding: 0;
   border: none;
+  border-radius: 36px;
   background: transparent;
   box-shadow: none;
   cursor: pointer;
@@ -1125,15 +1169,30 @@ html[data-lang='en'] .lv3d-name::before {
   transform: scale(0.95);
 }
 
-.home-wood-start-btn:focus-visible {
-  outline: 4px solid #fff8e2;
-  outline-offset: 6px;
-  border-radius: 36px;
-}
-
 .home-wood-start-btn.is-locked {
   animation: none;
   filter: grayscale(0.75) brightness(0.92) drop-shadow(0 8px 14px rgba(56, 40, 16, 0.24));
+}
+
+#game .home-wood-start-btn:focus-visible {
+  outline: none;
+  animation: none;
+  transform: translateY(-2px) scale(1.03);
+  filter: drop-shadow(0 16px 24px rgba(52, 42, 16, 0.42)) brightness(1.04);
+}
+
+#game .home-wood-start-btn:focus-visible::after {
+  content: '';
+  position: absolute;
+  top: 19%;
+  bottom: 4%;
+  left: 2%;
+  right: 2%;
+  border-radius: 999px;
+  outline: 4px solid #5b3b24;
+  outline-offset: 5px;
+  box-shadow: 0 0 0 8px rgba(255, 248, 224, 0.92);
+  pointer-events: none;
 }
 
 .home-wood-start-bg {
@@ -1200,8 +1259,8 @@ html[data-lang='en'] .home-wood-start-label {
 
 .modal-card.rank-card.rank-wood-shell {
   width: auto;
-  max-width: 96%;
-  max-height: 96%;
+  max-width: 94%;
+  max-height: 86%;
   padding: 0;
   border: none;
   border-radius: 0;
@@ -1309,26 +1368,10 @@ html[data-lang='en'] .home-wood-start-label {
   line-height: 1.1;
   letter-spacing: 2px;
   color: #d96b18;
+  -webkit-text-stroke: 0;
+  text-shadow: none;
   white-space: nowrap;
   z-index: 1;
-}
-
-.rank-wood-shell .rank-title::before {
-  content: attr(data-text);
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  font: inherit;
-  letter-spacing: inherit;
-  line-height: inherit;
-  white-space: inherit;
-  pointer-events: none;
-  color: #fffdf5;
-  -webkit-text-stroke: 8px #fffdf5;
-  paint-order: stroke fill;
-  text-shadow:
-    0 3px 0 #8a410b,
-    0 5px 10px rgba(84, 42, 12, 0.2);
 }
 
 html[data-lang='en'] .rank-wood-shell .rank-title {
@@ -1402,7 +1445,7 @@ html[data-lang='en'] .rank-wood-shell .rank-tab {
 .rank-wood-shell .rank-lv-chip {
   min-height: 38px;
   padding: 4px 6px;
-  border-radius: 14px;
+  border-radius: 16px;
   border: 2px solid #d5ab70;
   background: linear-gradient(180deg, #fffdf4, #f5e5c4);
   box-shadow: 0 3px 0 #be8c4c;
@@ -1585,8 +1628,63 @@ html[data-lang='en'] .rank-wood-shell .rank-tab {
 .rank-wood-shell .rank-state-box {
   min-height: 100%;
   box-sizing: border-box;
-  padding: 12px 16px;
-  gap: 8px;
+  padding: 10px 16px;
+  gap: 6px;
+}
+.rank-bench-box {
+  width: 100%;
+  max-width: 520px;
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 12px;
+  border-radius: 16px;
+  border: 2px solid rgba(198, 146, 74, 0.36);
+  background: rgba(255, 251, 240, 0.92);
+}
+.rank-bench-head {
+  font-family: var(--ui-font-art);
+  font-size: 14px;
+  font-weight: 800;
+  color: #8c5722;
+  text-align: center;
+}
+.rank-bench-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 10px;
+  border-radius: 10px;
+  background: rgba(246, 232, 200, 0.56);
+  color: #5b3816;
+  font-family: var(--ui-font-art);
+  font-size: 15px;
+  font-weight: 700;
+}
+.rank-bench-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.rank-bench-stars {
+  display: inline-flex;
+  align-items: center;
+  gap: 1.5px;
+}
+.rank-bench-star {
+  width: 15px;
+  height: 15px;
+  display: block;
+  flex: 0 0 auto;
+}
+.rank-bench-star.is-dim {
+  filter: grayscale(1) saturate(0.1) brightness(0.92);
+  opacity: 0.34;
+}
+.rank-bench-val {
+  color: #b05514;
+  font-weight: 800;
 }
 
 .rank-state-medal {
@@ -1693,13 +1791,13 @@ html[data-lang='en'] .rank-wood-shell .rank-tab {
 
 /* 竖屏巨幕裸眼 3D 双模式卡片舞台 */
 #ui-stage[data-orientation='portrait'] .mode3d-stage {
-  gap: 0;
+  gap: 14px;
 }
 
 #ui-stage[data-orientation='portrait'] .mode3d-slot {
-  width: 536px;
-  height: 715px;
-  margin: 0 -28px;
+  width: 464px;
+  height: 619px;
+  margin: 0;
 }
 
 #ui-stage[data-orientation='portrait'] .mode3d-badge {
@@ -1710,10 +1808,6 @@ html[data-lang='en'] .rank-wood-shell .rank-tab {
 #ui-stage[data-orientation='portrait'] .mode3d-name {
   font-size: 48px;
   letter-spacing: 2px;
-}
-
-#ui-stage[data-orientation='portrait'] .mode3d-name::before {
-  -webkit-text-stroke: 10px #fffef7;
 }
 
 html[data-lang='en'] #ui-stage[data-orientation='portrait'] .mode3d-name {
@@ -1731,14 +1825,10 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .mode3d-chip {
   padding: 3px 8px;
 }
 
-#ui-stage[data-orientation='portrait'] .lv-stage-footer-row {
-  flex-direction: column;
-  gap: 12px;
-}
-
-#ui-stage[data-orientation='portrait'] .home-mode-back-btn {
-  font-size: 26px;
-  padding: 11px 28px;
+#ui-stage[data-orientation='portrait'] .lv3d-footer {
+  grid-template-columns: 1fr 1fr;
+  row-gap: 14px;
+  column-gap: 16px;
 }
 
 /* 竖屏巨幕裸眼 3D 卡片舞台 */
@@ -1767,10 +1857,6 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .mode3d-chip {
   letter-spacing: 3px;
 }
 
-#ui-stage[data-orientation='portrait'] .lv3d-name::before {
-  -webkit-text-stroke: 12px #fffef7;
-}
-
 html[data-lang='en'] #ui-stage[data-orientation='portrait'] .lv3d-name {
   font-size: 46px;
   letter-spacing: 0.5px;
@@ -1787,9 +1873,9 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .lv3d-name {
 }
 
 #ui-stage[data-orientation='portrait'] .lv3d-star-reqs {
-  font-size: 19px;
-  padding: 4px 13px;
-  gap: 5px;
+  font-size: 21px;
+  padding: 4px 14px;
+  gap: 6px;
 }
 
 #ui-stage[data-orientation='portrait'] .lv-req-star,
@@ -1812,10 +1898,63 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .lv3d-name {
 }
 
 #ui-stage[data-orientation='portrait'] .home-carousel-root .lv-dots-bar {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  justify-self: center;
   flex-wrap: nowrap;
   max-width: 96%;
   padding: 8px 16px;
   gap: 8px;
+}
+
+#ui-stage[data-orientation='portrait'] .lv3d-footer-side {
+  grid-row: 2;
+}
+
+#ui-stage[data-orientation='portrait'] .lv3d-footer:not(.has-ending-btn) .lv3d-footer-side.is-left {
+  grid-column: 1 / -1;
+  justify-content: center;
+}
+
+#ui-stage[data-orientation='portrait'] .lv3d-footer:not(.has-ending-btn) .lv3d-footer-side.is-right {
+  display: none;
+}
+
+#ui-stage[data-orientation='portrait'] .lv3d-footer.has-ending-btn .lv3d-footer-side.is-left {
+  grid-column: 1;
+  justify-content: flex-end;
+}
+
+#ui-stage[data-orientation='portrait'] .lv3d-footer.has-ending-btn .lv3d-footer-side.is-right {
+  grid-column: 2;
+  justify-content: flex-start;
+}
+
+#ui-stage[data-orientation='portrait'] .lv3d-footer .home-mode-back-circle.is-pill {
+  height: 76px;
+  min-width: 158px;
+  padding: 0 24px 0 18px;
+}
+
+#ui-stage[data-orientation='portrait'] .lv3d-footer .home-mode-back-circle.is-pill svg {
+  width: 34px;
+  height: 34px;
+}
+
+#ui-stage[data-orientation='portrait'] .lv3d-footer .home-mode-back-circle.is-pill .home-mode-back-label {
+  font-size: 28px;
+}
+
+#ui-stage[data-orientation='portrait'] .home-carousel-root .lv-ending-dock-btn {
+  height: 76px;
+  min-height: 76px;
+  font-size: 25px;
+  padding: 0 22px;
+}
+
+html[data-lang='en'] #ui-stage[data-orientation='portrait'] .home-carousel-root .lv-ending-dock-btn {
+  font-size: 21px;
+  padding: 0 18px;
 }
 
 #ui-stage[data-orientation='portrait'] .home-carousel-root .lv-dot-btn {
@@ -1956,13 +2095,14 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .rank-wood-shell .ra
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .home-corner-actions {
-  gap: 20px;
+  gap: 16px;
+  padding-right: 12px;
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .home-wood-icon-btn,
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .home-wood-circle-btn {
-  width: max(158px, var(--touch-min-design-px, 158px));
-  height: max(158px, var(--touch-min-design-px, 158px));
+  width: max(142px, var(--touch-min-design-px, 142px));
+  height: max(142px, var(--touch-min-design-px, 142px));
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .home-icon-tag {
@@ -1978,10 +2118,16 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .rank-wood-shell .ra
   margin-bottom: -12px;
 }
 
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .mode3d-stage {
+  margin-top: 32px;
+  margin-bottom: 10px;
+  gap: 18px;
+}
+
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .mode3d-slot {
-  width: 556px;
-  height: 741px;
-  margin: 0 -32px;
+  width: 484px;
+  height: 645px;
+  margin: 0;
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .mode3d-badge {
@@ -2058,9 +2204,9 @@ html[data-lang='en'] #game[data-platform='mobile'] #ui-stage[data-orientation='p
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .lv3d-star-reqs {
-  font-size: 21px;
+  font-size: 23px;
   padding: 5px 16px;
-  gap: 6px;
+  gap: 7px;
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .lv-req-star,
@@ -2235,10 +2381,6 @@ html[data-lang='en'] #game[data-platform='mobile'] #ui-stage[data-orientation='l
   font-size: 50px;
 }
 
-#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .lv3d-name::before {
-  -webkit-text-stroke: 11px #fffef7;
-}
-
 html[data-lang='en'] #game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .lv3d-name {
   font-size: 41px;
 }
@@ -2276,6 +2418,28 @@ html[data-lang='en'] #game[data-platform='mobile'] #ui-stage[data-orientation='l
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .home-carousel-root .lv-nav-next {
   right: max(22px, calc(50% - 855px));
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .lv3d-footer .home-mode-back-circle.is-pill {
+  height: 68px;
+  min-width: 152px;
+  padding: 0 24px 0 18px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .lv3d-footer .home-mode-back-circle.is-pill .home-mode-back-label {
+  font-size: 26px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .home-carousel-root .lv-ending-dock-btn {
+  height: 68px;
+  min-height: 68px;
+  font-size: 24px;
+  padding: 0 22px;
+}
+
+html[data-lang='en'] #game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .home-carousel-root .lv-ending-dock-btn {
+  font-size: 20px;
+  padding: 0 16px;
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='landscape'] .home-carousel-root .lv-dots-bar {

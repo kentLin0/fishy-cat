@@ -9,9 +9,21 @@ const built = await build({
       export * from './stage-mechanics.ts';
       export { wallChartPhrase, wallTickSeconds } from './sfx.ts';
       export { computeLevelClearStars, evaluateLevelClearStars, getLevelConfig } from './levels.ts';
+      export { evalBroomSwat } from './game.ts';
     `,
     resolveDir: fileURLToPath(new URL('.', import.meta.url)),
     loader: 'ts',
+  },
+  loader: {
+    '.ts': 'ts',
+    '.glb': 'text',
+    '.webp': 'text',
+    '.png': 'text',
+    '.jpg': 'text',
+    '.m4a': 'text',
+    '.mp3': 'text',
+    '.wav': 'text',
+    '.css': 'empty',
   },
   bundle: true,
   write: false,
@@ -38,6 +50,7 @@ const {
   computeLevelClearStars,
   evaluateLevelClearStars,
   getLevelConfig,
+  evalBroomSwat,
 } = mod;
 
 test('关卡 1–10 机制解锁矩阵精确对齐策划节奏', () => {
@@ -93,41 +106,92 @@ test('关卡 1–10 机制解锁矩阵精确对齐策划节奏', () => {
   assert.equal(lv10.duskNightMarket, true);
 });
 
-test('无限模式 30s / 60s / 85s / 90s / 120s 阶段事件解锁与总管 90s 周期突袭窗口', () => {
+test('无限模式 30s / 40s / 60s / 85s / 90s 阶段事件解锁与 40s 起总管持续追击', () => {
+  assert.equal(STAGE_MECHANIC_TUNING.ENDLESS_BOSS_START_SEC, 40);
+  assert.equal(isEndlessBossWindow(39.9), false);
+  assert.equal(isEndlessBossWindow(40.0), true);
+  assert.equal(isEndlessBossWindow(150.0), true);
+  assert.equal(isEndlessBossWindow(240.0), true);
+
   assert.deepEqual(
     {
       catnip: resolveStageMechanics('endless', 0, 29.9).catnip,
+      bossAvailable: resolveStageMechanics('endless', 0, 29.9).bossAvailable,
       stage: resolveStageMechanics('endless', 0, 29.9).endlessStage,
     },
-    { catnip: false, stage: 0 },
+    { catnip: false, bossAvailable: false, stage: 0 },
   );
 
   const at30 = resolveStageMechanics('endless', 0, 30);
   assert.equal(at30.catnip, true);
+  assert.equal(at30.bossAvailable, false);
   assert.equal(at30.clothesline, false);
   assert.equal(at30.endlessStage, 1);
 
+  const at399 = resolveStageMechanics('endless', 0, 39.9);
+  assert.equal(at399.bossAvailable, false);
+  assert.equal(at399.endlessStage, 1);
+
+  const at40 = resolveStageMechanics('endless', 0, 40);
+  assert.equal(at40.catnip, true);
+  assert.equal(at40.bossAvailable, true);
+  assert.equal(at40.clothesline, false);
+  assert.equal(at40.endlessStage, 2);
+
   const at60 = resolveStageMechanics('endless', 0, 60);
+  assert.equal(at60.bossAvailable, true);
   assert.equal(at60.clothesline, true);
   assert.equal(at60.clotheslineObstacle, false);
-  assert.equal(at60.endlessStage, 2);
+  assert.equal(at60.endlessStage, 3);
 
   const at85 = resolveStageMechanics('endless', 0, 85);
+  assert.equal(at85.bossAvailable, true);
   assert.equal(at85.clotheslineObstacle, true);
   assert.equal(at85.vendorNet, false);
+  assert.equal(at85.endlessStage, 3);
 
   const at90 = resolveStageMechanics('endless', 0, 90);
+  assert.equal(at90.bossAvailable, true);
   assert.equal(at90.vendorNet, true);
-  assert.equal(at90.bossAvailable, false);
-  assert.equal(at90.endlessStage, 3);
+  assert.equal(at90.endlessStage, 4);
 
-  const at120 = resolveStageMechanics('endless', 0, 120);
-  assert.equal(at120.endlessStage, 4);
-  assert.equal(at120.bossAvailable, true);
-  assert.equal(isEndlessBossWindow(141.9), true);
-  assert.equal(isEndlessBossWindow(142.0), false);
-  assert.equal(isEndlessBossWindow(210.0), true);
-  assert.equal(isEndlessBossWindow(232.1), false);
+  const at150 = resolveStageMechanics('endless', 0, 150);
+  assert.equal(at150.bossAvailable, true);
+  assert.equal(at150.endlessStage, 4);
+});
+
+test('无限模式 40s 三连重踏物理震动：三记波形清晰分离且递增', () => {
+  const q = createSpringQuakeState();
+  const interval = STAGE_MECHANIC_TUNING.ENDLESS_BOSS_QUAKE_INTERVAL_SEC;
+  const impulses = [
+    { at: 0, vy: -16.5, vpitch: -1.3 },
+    { at: interval, vy: -20.5, vpitch: -1.65 },
+    { at: interval * 2, vy: -24.5, vpitch: -2.02 },
+  ];
+  const wavePeaks = [];
+  const dt = 1 / 60;
+  let nextIdx = 0;
+  let currentWindowMinY = 0;
+  for (let frame = 0; frame < 110; frame++) {
+    const t = frame * dt;
+    if (nextIdx < impulses.length && t >= impulses[nextIdx].at - 1e-6) {
+      if (nextIdx > 0) wavePeaks.push(Math.abs(currentWindowMinY));
+      currentWindowMinY = 0;
+      q.y *= 0.22;
+      q.vy = 0;
+      q.pitch *= 0.22;
+      q.vpitch = 0;
+      impulseSpringQuake(q, impulses[nextIdx].vy, impulses[nextIdx].vpitch);
+      nextIdx++;
+    }
+    stepSpringQuake(q, dt);
+    if (q.y < currentWindowMinY) currentWindowMinY = q.y;
+  }
+  wavePeaks.push(Math.abs(currentWindowMinY));
+  assert.equal(wavePeaks.length, 3);
+  assert.ok(wavePeaks[0] > 0.3, `第 1 记下沉震幅应显著 > 0.3，实际 ${wavePeaks[0]}`);
+  assert.ok(wavePeaks[1] > wavePeaks[0], `第 2 记震幅应大于第 1 记 (${wavePeaks[1]} > ${wavePeaks[0]})`);
+  assert.ok(wavePeaks[2] > wavePeaks[1], `第 3 记震幅应大于第 2 记 (${wavePeaks[2]} > ${wavePeaks[1]})`);
 });
 
 test('猫薄荷状态机：地面进入 1.0s 迷糊，墙头到期安全清零不猝死', () => {
@@ -176,6 +240,8 @@ test('鱼市总管三招切换与第 10 关终极 Boss 配置阈值判定', () =
   assert.equal(STAGE_MECHANIC_TUNING.NET_RADIUS_BOSS_Z, 3.35);
   assert.equal(STAGE_MECHANIC_TUNING.BOSS_SCALE, 1.6);
   assert.equal(STAGE_MECHANIC_TUNING.BOSS_MAX_HP, 10);
+  assert.equal(STAGE_MECHANIC_TUNING.BOSS_BASE_SPEED_BONUS, 0.65);
+  assert.equal(STAGE_MECHANIC_TUNING.BOSS_CATCH_RADIUS, 1.95);
   assert.ok(STAGE_MECHANIC_TUNING.BOSS_BASE_SPEED_BONUS > 0, '总管基础速度必须高于普通商贩');
   assert.equal(resolveBossAttackKind(0, false), 'net');
   assert.equal(resolveBossAttackKind(1, false), 'charge');
@@ -273,24 +339,36 @@ test('关卡过关星级按思路 A 分关规则评定（第1关通关即3★，
     assert.deepEqual(r1.criteria, [true, false, false]);
   }
 
-  // 第 10 关 Boss：丢鱼 <= 1 且用时 <= 60s
+  // 第 10 关 Boss：丢鱼 <= 1 且用时 < 40s
   const lv10 = getLevelConfig(10);
   assert.equal(lv10.starRules.maxFishLost, 1);
-  assert.equal(lv10.starRules.maxClearTimeSec, 60);
+  assert.equal(lv10.starRules.maxClearTimeSec, 40);
   assert.deepEqual(
-    evaluateLevelClearStars({ config: lv10, fishLostCount: 1, timeRemainingSec: 0, clearTimeMs: 60_000 }).criteria,
+    evaluateLevelClearStars({ config: lv10, fishLostCount: 1, timeRemainingSec: 0, clearTimeMs: 39_999 }).criteria,
     [true, true, true],
   );
   assert.equal(
-    computeLevelClearStars({ level: 10, fishLostCount: 2, timeRemainingSec: 0, clearTimeMs: 55_000 }),
+    computeLevelClearStars({ level: 10, fishLostCount: 1, timeRemainingSec: 0, clearTimeMs: 39_999 }),
+    3,
+  );
+  assert.deepEqual(
+    evaluateLevelClearStars({ config: lv10, fishLostCount: 0, timeRemainingSec: 0, clearTimeMs: 40_000 }).criteria,
+    [true, true, false],
+  );
+  assert.equal(
+    computeLevelClearStars({ level: 10, fishLostCount: 0, timeRemainingSec: 0, clearTimeMs: 40_000 }),
     2,
   );
   assert.equal(
-    computeLevelClearStars({ level: 10, fishLostCount: 0, timeRemainingSec: 0, clearTimeMs: 65_000 }),
+    computeLevelClearStars({ level: 10, fishLostCount: 2, timeRemainingSec: 0, clearTimeMs: 35_000 }),
     2,
   );
   assert.equal(
-    computeLevelClearStars({ level: 10, fishLostCount: 2, timeRemainingSec: 0, clearTimeMs: 70_000 }),
+    computeLevelClearStars({ level: 10, fishLostCount: 0, timeRemainingSec: 0, clearTimeMs: 45_000 }),
+    2,
+  );
+  assert.equal(
+    computeLevelClearStars({ level: 10, fishLostCount: 2, timeRemainingSec: 0, clearTimeMs: 45_000 }),
     1,
   );
 });
@@ -331,4 +409,30 @@ test('wallChartPhrase 跨街晾衣绳与床单障碍生成不变量', () => {
     const head = withSheet.slice(0, 4).map((n) => n.key);
     assert.ok(!head.every((k) => k === head[0]), '即使跨绳也不应四连全同');
   }
+});
+
+test('evalBroomSwat 完整挥扫把周期从高举蓄力连续下劈到底且首尾零跳变', () => {
+  const intensity = 1.2;
+  const samples = [];
+  for (let i = 0; i <= 40; i++) {
+    samples.push(evalBroomSwat(i / 40, intensity));
+  }
+  const minArmX = Math.min(...samples.map((p) => p.armX));
+  const maxArmX = Math.max(...samples.map((p) => p.armX));
+  const maxSpineX = Math.max(...samples.map((p) => p.spineX));
+
+  assert.ok(minArmX <= -2.0, `蓄力最高点 rightArm.x 应高举 <= -2.0 rad，实际 ${minArmX.toFixed(3)}`);
+  assert.ok(maxArmX >= 0.15, `猛劈最低点 rightArm.x 应挥下 >= +0.15 rad，实际 ${maxArmX.toFixed(3)}`);
+  assert.ok(maxArmX - minArmX >= 2.2, `完整挥劈总弧度应 >= 2.2 rad，实际 ${(maxArmX - minArmX).toFixed(3)}`);
+  assert.ok(maxSpineX >= 0.35, `下劈瞬间脊柱应明显前倾助威 >= 0.35 rad，实际 ${maxSpineX.toFixed(3)}`);
+
+  // 验证下劈过程（u ∈ [0.42, 0.64]）单调向下，不会卡在高举位
+  const strikeStart = evalBroomSwat(0.42, intensity);
+  const strikeMid = evalBroomSwat(0.53, intensity);
+  const strikeHit = evalBroomSwat(0.64, intensity);
+  assert.ok(strikeMid.armX > strikeStart.armX + 0.5, '下劈中段应显著往下挥落');
+  assert.ok(strikeHit.armX > strikeMid.armX + 0.4, '下劈末段应继续劈至地面最低点');
+
+  // 首尾闭环衔接（u=0 与 u=1 一致）
+  assert.ok(Math.abs(samples[0].armX - samples[40].armX) < 1e-6, '周期端点必须无缝闭合');
 });

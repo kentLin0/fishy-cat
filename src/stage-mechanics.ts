@@ -12,7 +12,7 @@ export interface ActiveStageMechanics {
   readonly vendorNet: boolean;
   readonly bossAvailable: boolean;
   readonly duskNightMarket: boolean;
-  /** 无限模式阶段（0:<30s 预热, 1:>=30s 猫薄荷, 2:>=60s 晾衣绳, 3:>=90s 渔网, 4:>=120s 总管突袭） */
+  /** 无限模式阶段（0:<30s 预热, 1:>=30s 猫薄荷, 2:>=40s 总管震地登场持续追击, 3:>=60s 晾衣绳, 4:>=90s 渔网） */
   readonly endlessStage: 0 | 1 | 2 | 3 | 4;
 }
 
@@ -34,7 +34,7 @@ export const STAGE_MECHANIC_TUNING = {
   CATNIP_FIRST_Z_LV3: -24,
   CATNIP_TWIN_PATROL_LEAD: 8.5,
 
-  CLOTHESLINE_Y: 3.18,
+  CLOTHESLINE_Y: 4.04,
   CLOTHESLINE_HALF_W: 6.58,
   CLOTHESLINE_SAG: 0.22,
   CLOTHESLINE_JUMP_CLEAR_H: 1.35,
@@ -49,7 +49,7 @@ export const STAGE_MECHANIC_TUNING = {
 
   BOSS_SCALE: 1.6,
   BOSS_MAX_HP: 10,
-  BOSS_BASE_SPEED_BONUS: 1.8,
+  BOSS_BASE_SPEED_BONUS: 0.65,
   BOSS_CHARGE_SPEED_BONUS: 5.5,
   BOSS_SPEED_RAMP_PER_SEC: 0.095,
   BOSS_SPEED_RAMP_MAX: 7.5,
@@ -58,29 +58,30 @@ export const STAGE_MECHANIC_TUNING = {
   BOSS_CHARGE_DURATION_SEC: 1.35,
   BOSS_NET_WINDUP_SEC: 1.25,
   BOSS_WALL_SLAM_WINDUP_SEC: 0.95,
-  BOSS_CATCH_RADIUS: 1.65,
+  BOSS_CATCH_RADIUS: 1.95,
   BOSS_HIT_STAGGER_SEC: 0.6,
   BOSS_STAGGER_SEC: 1.6,
 
   ENDLESS_CATNIP_SEC: 30,
+  ENDLESS_BOSS_START_SEC: 40,
+  ENDLESS_BOSS_QUAKE_INTERVAL_SEC: 0.46,
+  ENDLESS_BOSS_SPAWN_DELAY_SEC: 1.1,
   ENDLESS_CLOTHESLINE_SEC: 60,
   ENDLESS_CLOTHESLINE_OBSTACLE_SEC: 85,
   ENDLESS_NET_SEC: 90,
-  ENDLESS_BOSS_START_SEC: 120,
   ENDLESS_BOSS_CYCLE_SEC: 90,
   ENDLESS_BOSS_WINDOW_SEC: 22,
   ENDLESS_BOSS_REWARD_FISH: 3,
 } as const;
 
 /**
- * 在无限模式 120s 起，每 90s 周期的前 22s 开启「鱼市总管突袭事件」窗口。
+ * 无限模式到达 40s 起总管正式加入追击序列，并在后续全程持续追逐压迫玩家。
  */
 export function isEndlessBossWindow(elapsedSec: number): boolean {
-  if (!Number.isFinite(elapsedSec) || elapsedSec < STAGE_MECHANIC_TUNING.ENDLESS_BOSS_START_SEC) {
+  if (!Number.isFinite(elapsedSec)) {
     return false;
   }
-  const phase = (elapsedSec - STAGE_MECHANIC_TUNING.ENDLESS_BOSS_START_SEC) % STAGE_MECHANIC_TUNING.ENDLESS_BOSS_CYCLE_SEC;
-  return phase < STAGE_MECHANIC_TUNING.ENDLESS_BOSS_WINDOW_SEC;
+  return elapsedSec >= STAGE_MECHANIC_TUNING.ENDLESS_BOSS_START_SEC;
 }
 
 /**
@@ -89,7 +90,7 @@ export function isEndlessBossWindow(elapsedSec: number): boolean {
  * - 第 6 关：跨街晾衣绳（第 8 关引入绳中央床单障碍 ↑ 飞跃）
  * - 第 7 关起：鱼贩高抛撒网（1.2s 红圈与空中抛网预警 + 果蔬命中打断反制）
  * - 第 10 关：黄昏夜市 + 鱼市总管追逐战（三大可视化技能 + 扑空摔入大鱼盆喜剧收尾）
- * - 无限模式：按 30s / 60s / 90s / 120s 阶段依次解锁全套街头事件
+ * - 无限模式：按 30s / 40s / 60s / 90s 阶段依次解锁猫薄荷、总管追击、跨街晾衣绳与渔网反制
  */
 export function resolveStageMechanics(
   mode: GameMode,
@@ -99,11 +100,11 @@ export function resolveStageMechanics(
   if (mode === 'endless') {
     const t = Math.max(0, Number.isFinite(elapsedSec) ? elapsedSec : 0);
     const endlessStage: 0 | 1 | 2 | 3 | 4 =
-      t >= STAGE_MECHANIC_TUNING.ENDLESS_BOSS_START_SEC
+      t >= STAGE_MECHANIC_TUNING.ENDLESS_NET_SEC
         ? 4
-        : t >= STAGE_MECHANIC_TUNING.ENDLESS_NET_SEC
+        : t >= STAGE_MECHANIC_TUNING.ENDLESS_CLOTHESLINE_SEC
           ? 3
-          : t >= STAGE_MECHANIC_TUNING.ENDLESS_CLOTHESLINE_SEC
+          : t >= STAGE_MECHANIC_TUNING.ENDLESS_BOSS_START_SEC
             ? 2
             : t >= STAGE_MECHANIC_TUNING.ENDLESS_CATNIP_SEC
               ? 1

@@ -50,6 +50,7 @@ export class HomeLevelCarousel {
   private readonly trackEl: HTMLDivElement;
   private readonly prevBtn: HTMLButtonElement;
   private readonly nextBtn: HTMLButtonElement;
+  private readonly footerEl: HTMLDivElement;
   private readonly dotsEl: HTMLDivElement;
   private readonly endingDockBtn: HTMLButtonElement;
 
@@ -100,11 +101,14 @@ export class HomeLevelCarousel {
         </button>
       </div>
 
-      <div class="lv3d-footer">
+      <div class="lv3d-footer" data-role="lv3d-footer">
+        <div class="lv3d-footer-side is-left" data-role="lv3d-footer-left"></div>
         <div class="lv-dots-bar" data-role="level-dots" role="tablist" aria-label="快速跳转关卡"></div>
-        <button type="button" class="stall-mini-btn lv-ending-dock-btn hidden" data-qa="level-10-watch-ending">
-          ${uiGlyphSvg('video', 'ending-replay-svg')}<span>回看温情结局视频</span>
-        </button>
+        <div class="lv3d-footer-side is-right" data-role="lv3d-footer-right">
+          <button type="button" class="stall-mini-btn lv-ending-dock-btn hidden" data-qa="level-10-watch-ending">
+            ${uiGlyphSvg('video', 'ending-replay-svg')}<span>回看温情结局视频</span>
+          </button>
+        </div>
       </div>
     `;
     parent.append(this.root);
@@ -113,6 +117,7 @@ export class HomeLevelCarousel {
     this.trackEl = this.root.querySelector<HTMLDivElement>('[data-role="level-card-grid"]')!;
     this.prevBtn = this.root.querySelector<HTMLButtonElement>('[data-qa="level-prev"]')!;
     this.nextBtn = this.root.querySelector<HTMLButtonElement>('[data-qa="level-next"]')!;
+    this.footerEl = this.root.querySelector<HTMLDivElement>('[data-role="lv3d-footer"]')!;
     this.dotsEl = this.root.querySelector<HTMLDivElement>('[data-role="level-dots"]')!;
     this.endingDockBtn = this.root.querySelector<HTMLButtonElement>('[data-qa="level-10-watch-ending"]')!;
 
@@ -176,7 +181,7 @@ export class HomeLevelCarousel {
       <div
         class="lv3d-card is-art-loading${isFinale ? ' is-finale' : ''}"
         data-role="lv3d-card"
-        style="--lv-accent:${theme.accent};--lv-accent-deep:${theme.accentDeep};--lv-pill-bg:${theme.pillBg};--lv-pill-border:${theme.pillBorder};--lv-pill-text:${theme.pillText};--lv-frame-t:${theme.frameTop};--lv-frame-r:${theme.frameRight};--lv-frame-b:${theme.frameBottom};--lv-frame-l:${theme.frameLeft};"
+        style="--lv-accent:${theme.accent};--lv-accent-deep:${theme.accentDeep};--lv-pill-bg:${theme.pillBg};--lv-pill-border:${theme.pillBorder};--lv-pill-text:${theme.pillText};--lv-frame-t:${theme.frameTop};--lv-frame-r:${theme.frameRight};--lv-frame-b:${theme.frameBottom};--lv-frame-l:${theme.frameLeft};--lv-outer-t:${theme.outerTop};--lv-outer-r:${theme.outerRight};--lv-outer-b:${theme.outerBottom};--lv-outer-l:${theme.outerLeft};"
       >
         <div class="lv3d-art-loader" aria-hidden="true">
           <span class="ui-warm-spinner"></span>
@@ -454,6 +459,7 @@ export class HomeLevelCarousel {
     const clearedAll = (this.progress?.highestLevelCleared ?? 0) >= TOTAL_LEVELS;
     const showEndingBtn = clearedAll && activeLevel === TOTAL_LEVELS;
     this.endingDockBtn.classList.toggle('hidden', !showEndingBtn);
+    this.footerEl.classList.toggle('has-ending-btn', showEndingBtn);
   }
 
   private readonly onPointerDown = (event: PointerEvent): void => {
@@ -682,9 +688,9 @@ export class HomeLevelCarousel {
       if (sr.tutorialAutoThreeStars) {
         refs.starReqs.innerHTML = `${celebrationStarSvg('lv-req-star')}<span>${L('通关即满 3★', 'Clear = 3★')}</span>`;
       } else if (cfg.isBossLevel) {
-        refs.starReqs.innerHTML = `${celebrationStarSvg('lv-req-star')}<span>3★:</span><span class="lv-req-seg">${hudIconHtml('fish', 'lv-req-ico')}${cfg.bossMaxHp ?? 10}HP</span><span class="lv-req-sep">·</span><span class="lv-req-seg">${L(`丢≤${sr.maxFishLost}`, `Drop≤${sr.maxFishLost}`)}</span><span class="lv-req-sep">·</span><span class="lv-req-seg">${hudIconHtml('clock', 'lv-req-ico')}≤${sr.maxClearTimeSec}s</span>`;
+        refs.starReqs.innerHTML = `${celebrationStarSvg('lv-req-star')}<span>3★:</span><span class="lv-req-seg">${hudIconHtml('anger', 'lv-req-ico')}${cfg.bossMaxHp ?? 10}HP</span><span class="lv-req-sep">·</span><span class="lv-req-seg">${L(`丢≤${sr.maxFishLost}`, `Drop≤${sr.maxFishLost}`)}</span><span class="lv-req-sep">·</span><span class="lv-req-seg">${hudIconHtml('clock', 'lv-req-ico')}<${sr.maxClearTimeSec}s</span>`;
       } else {
-        refs.starReqs.innerHTML = `${celebrationStarSvg('lv-req-star')}<span>3★:</span><span class="lv-req-seg">${hudIconHtml('fish', 'lv-req-ico')}×${cfg.targetFish}</span><span class="lv-req-sep">·</span><span class="lv-req-seg">${L(`丢≤${sr.maxFishLost}`, `Drop≤${sr.maxFishLost}`)}</span><span class="lv-req-sep">·</span><span class="lv-req-seg">${hudIconHtml('clock', 'lv-req-ico')}≥${sr.minRemainingSec}s</span>`;
+        refs.starReqs.innerHTML = `${celebrationStarSvg('lv-req-star')}<span>3★:</span><span class="lv-req-seg">${hudIconHtml('fish', 'lv-req-ico')}×${cfg.targetFish}</span><span class="lv-req-sep">·</span><span class="lv-req-seg">${L(`丢≤${sr.maxFishLost}`, `Drop≤${sr.maxFishLost}`)}</span><span class="lv-req-sep">·</span><span class="lv-req-seg">${hudIconHtml('clock', 'lv-req-ico')}${L(`剩≥${sr.minRemainingSec}s`, `≥${sr.minRemainingSec}s left`)}</span>`;
       }
       refs.starReqs.classList.toggle('is-perfect', cleared && earnedStars >= 3);
 

@@ -226,6 +226,8 @@ export interface WallPlanSpec {
   ensureUp?: boolean;
   hasClothesline?: boolean;
   clotheslineWithObstacle?: boolean;
+  /** 无限模式长局启用前 4 拍确定性动态置换/左右镜像变体，防机械背板 */
+  endlessVariant?: boolean;
   rng?: () => number;
 }
 
@@ -259,6 +261,7 @@ export class WallPlanQueue {
       spec.ensureUp ? 1 : 0,
       spec.hasClothesline ? 1 : 0,
       spec.clotheslineWithObstacle ? 1 : 0,
+      spec.endlessVariant ? 1 : 0,
     ].join(':');
   }
 
@@ -334,6 +337,30 @@ export class WallPlanQueue {
     this.queue.push(this.buildOne(replenishSpec));
 
     const notes = plan.canonicalNotes.map((n) => ({ ...n }));
+    // 无限模式对非特殊跨街节拍的前 4 拍施以确定性左右镜像与邻拍置换，同时严格保住末拍唯一 down 与静态障碍对齐
+    let variantUpApplied = false;
+    if (replenishSpec.endlessVariant && !plan.hasClothesline && notes.length === 5) {
+      const mirror = plan.visit % 2 === 1;
+      for (let idx = 0; idx < 4; idx++) {
+        const n = notes[idx];
+        if (!n || n.special) continue;
+        if (mirror && (n.key === 'left' || n.key === 'right')) {
+          n.key = n.key === 'left' ? 'right' : 'left';
+        }
+      }
+      if (plan.visit >= 4 && plan.visit % 3 === 0) {
+        // 安全的相邻两拍置换（仅互换 left/right，不改动 up 障碍对应的 contactTime 与 offsetZ）
+        const a = notes[0];
+        const b = notes[1];
+        if (a && b && (a.key === 'left' || a.key === 'right') && (b.key === 'left' || b.key === 'right')) {
+          const tmp = a.key;
+          a.key = b.key;
+          b.key = tmp;
+          variantUpApplied = true;
+        }
+      }
+      void variantUpApplied;
+    }
     if (plan.hasClothesline && notes[2]) {
       notes[2].key = actualSide === 'left' ? 'right' : 'left';
     }

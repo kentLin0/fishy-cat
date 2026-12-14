@@ -17,6 +17,7 @@ export interface ChalkMuralEntry {
 
 export interface ChalkMuralLibrary {
   readonly entries: readonly ChalkMuralEntry[];
+  readonly textures: readonly THREE.Texture[];
   readonly ready: Promise<void>;
   dispose(): void;
 }
@@ -36,6 +37,68 @@ const CHALK_MURAL_SPECS: readonly ChalkMuralSpec[] = [
   { id: 'yunduo', url: chalkYunduoUrl, aspect: 1.013, wide: false },
   { id: 'family', url: chalkFamilyUrl, aspect: 0.999, wide: false },
 ];
+
+let cachedImagePromises: Map<ChalkMuralId, Promise<HTMLImageElement | null>> | null = null;
+
+/**
+ * 带自动退避重试的浏览器图片加载与后台解码，确保弱网或并发抢带宽下也能可靠完成。
+ */
+function loadImageWithRetry(url: string, retries = 2): Promise<HTMLImageElement | null> {
+  if (typeof Image === 'undefined') return Promise.resolve(null);
+  const tryLoad = (attempt: number): Promise<HTMLImageElement | null> =>
+    new Promise((resolve) => {
+      const img = new Image();
+      img.decoding = 'async';
+      img.onload = () => {
+        if (typeof img.decode === 'function') {
+          void img.decode().catch(() => undefined).then(() => resolve(img));
+        } else {
+          resolve(img);
+        }
+      };
+      img.onerror = () => {
+        if (attempt < retries) {
+          setTimeout(() => {
+            void tryLoad(attempt + 1).then(resolve);
+          }, 200 * (attempt + 1));
+        } else {
+          resolve(null);
+        }
+      };
+      img.src = url;
+    });
+  return tryLoad(0);
+}
+
+function ensureChalkMuralImagePromises(): Map<ChalkMuralId, Promise<HTMLImageElement | null>> {
+  if (!cachedImagePromises) {
+    cachedImagePromises = new Map<ChalkMuralId, Promise<HTMLImageElement | null>>();
+  }
+  for (const spec of CHALK_MURAL_SPECS) {
+    if (!cachedImagePromises.has(spec.id)) {
+      const promise = loadImageWithRetry(spec.url).then((img) => {
+        // 最终失败时剔除缓存占位，以便后续冷重试可重新发起请求
+        if (!img) {
+          cachedImagePromises?.delete(spec.id);
+        }
+        return img;
+      });
+      cachedImagePromises.set(spec.id, promise);
+    }
+  }
+  return cachedImagePromises;
+}
+
+/**
+ * 启动期幂等预取并后台解码全部 6 张房屋外墙粉笔画图片，可安全运行于浏览器与 Node 单测环境。
+ */
+export function preloadChalkMuralImages(): Promise<void> {
+  if (typeof document === 'undefined' || typeof Image === 'undefined') {
+    return Promise.resolve();
+  }
+  const promises = ensureChalkMuralImagePromises();
+  return Promise.all(promises.values()).then(() => undefined);
+}
 
 /**
  * 加载并管理房屋外墙彩色粉笔画贴图材质库（支持无 DOM 的 Node 单测环境并防异步销毁泄漏）。
@@ -68,40 +131,27 @@ export function createChalkMuralLibrary(anisotropy = 1): ChalkMuralLibrary {
   let disposed = false;
   let ready: Promise<void>;
 
-  if (typeof document !== 'undefined') {
-    const loader = new THREE.TextureLoader();
-    const loadPromises = CHALK_MURAL_SPECS.map(
-      (spec, idx) =>
-        new Promise<void>((resolve) => {
-          const mat = entries[idx].material;
-          loader.load(
-            spec.url,
-            (tex) => {
-              if (disposed) {
-                tex.dispose();
-                resolve();
-                return;
-              }
-              tex.colorSpace = THREE.SRGBColorSpace;
-              tex.anisotropy = maxAniso;
-              tex.wrapS = THREE.ClampToEdgeWrapping;
-              tex.wrapT = THREE.ClampToEdgeWrapping;
-              tex.generateMipmaps = true;
-              tex.minFilter = THREE.LinearMipmapLinearFilter;
-              textures.push(tex);
+  if (typeof document !== 'undefined' && typeof Image !== 'undefined') {
+    const imagePromises = ensureChalkMuralImagePromises();
+    const loadPromises = CHALK_MURAL_SPECS.map((spec, idx) =>
+      (imagePromises.get(spec.id) ?? Promise.resolve(null)).then((img) => {
+        if (!img || disposed) return;
+        const tex = new THREE.Texture(img);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = maxAniso;
+        tex.wrapS = THREE.ClampToEdgeWrapping;
+        tex.wrapT = THREE.ClampToEdgeWrapping;
+        tex.generateMipmaps = true;
+        tex.minFilter = THREE.LinearMipmapLinearFilter;
+        tex.needsUpdate = true;
+        textures.push(tex);
 
-              mat.map = tex;
-              mat.opacity = 0.97;
-              mat.visible = true;
-              mat.needsUpdate = true;
-              resolve();
-            },
-            undefined,
-            () => {
-              resolve();
-            },
-          );
-        }),
+        const mat = entries[idx].material;
+        mat.map = tex;
+        mat.opacity = 0.97;
+        mat.visible = true;
+        mat.needsUpdate = true;
+      }),
     );
     ready = Promise.all(loadPromises).then(() => undefined);
   } else {
@@ -110,6 +160,7 @@ export function createChalkMuralLibrary(anisotropy = 1): ChalkMuralLibrary {
 
   return {
     entries,
+    textures,
     ready,
     dispose(): void {
       if (disposed) return;

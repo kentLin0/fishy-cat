@@ -19,6 +19,9 @@ export interface ProceduralTextureSet {
   wallTile: THREE.CanvasTexture;
   contactShadow: THREE.CanvasTexture;
   boostTrail: THREE.CanvasTexture;
+  foliagePainterly: THREE.CanvasTexture;
+  groundRoughness: THREE.CanvasTexture;
+  warmGlowHalo: THREE.CanvasTexture;
   dispose(): void;
 }
 
@@ -69,115 +72,210 @@ export interface ProceduralTextureOptions {
 
 export function createProceduralTextures(options: ProceduralTextureOptions = {}): ProceduralTextureSet {
   const aniso = Math.min(16, Math.max(1, options.anisotropy ?? 1));
-  // 1. 暖沙土乡街小路（柔和双车辙 + 暖石粒微斑）
-  const [roadC, roadCtx] = makeCanvas(256, 4);
-  const roadGrad = roadCtx.createLinearGradient(0, 0, 256, 0);
-  roadGrad.addColorStop(0, '#d8c596');
-  roadGrad.addColorStop(0.12, '#e6d3a6');
+  // 1. 暖沙土乡街小路（512px 多尺度柔沙石粒与温和车辙，破除机械重复感）
+  const [roadC, roadCtx] = makeCanvas(512, 2);
+  const roadGrad = roadCtx.createLinearGradient(0, 0, 512, 0);
+  roadGrad.addColorStop(0, '#d7c292');
+  roadGrad.addColorStop(0.11, '#e5d1a3');
   roadGrad.addColorStop(0.5, '#ebd9ae');
-  roadGrad.addColorStop(0.88, '#e6d3a6');
-  roadGrad.addColorStop(1, '#d8c596');
+  roadGrad.addColorStop(0.89, '#e5d1a3');
+  roadGrad.addColorStop(1, '#d7c292');
   roadCtx.fillStyle = roadGrad;
-  roadCtx.fillRect(0, 0, 256, 256);
+  roadCtx.fillRect(0, 0, 512, 512);
 
-  // 两条温和浅沙土车辙带
-  roadCtx.fillStyle = 'rgba(205, 179, 130, 0.32)';
-  roadCtx.fillRect(62, 0, 26, 256);
-  roadCtx.fillRect(168, 0, 26, 256);
-  roadCtx.fillStyle = 'rgba(255, 249, 232, 0.28)';
-  roadCtx.fillRect(96, 0, 64, 256);
+  // 两条温和渐隐浅沙土车辙带
+  const rutGradL = roadCtx.createLinearGradient(110, 0, 186, 0);
+  rutGradL.addColorStop(0, 'rgba(202, 174, 124, 0)');
+  rutGradL.addColorStop(0.5, 'rgba(202, 174, 124, 0.28)');
+  rutGradL.addColorStop(1, 'rgba(202, 174, 124, 0)');
+  roadCtx.fillStyle = rutGradL;
+  roadCtx.fillRect(110, 0, 76, 512);
+  const rutGradR = roadCtx.createLinearGradient(326, 0, 402, 0);
+  rutGradR.addColorStop(0, 'rgba(202, 174, 124, 0)');
+  rutGradR.addColorStop(0.5, 'rgba(202, 174, 124, 0.28)');
+  rutGradR.addColorStop(1, 'rgba(202, 174, 124, 0)');
+  roadCtx.fillStyle = rutGradR;
+  roadCtx.fillRect(326, 0, 76, 512);
 
-  // 柔和圆角暖石与沙土点斑
-  for (let i = 0; i < 64; i++) {
-    const x = (i * 59 + 17) % 256;
-    const y = (i * 83 + 29) % 256;
-    const rx = 5 + (i % 4) * 3;
-    const ry = 4 + ((i + 1) % 3) * 2.5;
-    roadCtx.fillStyle = i % 2 === 0 ? 'rgba(186, 158, 110, 0.16)' : 'rgba(255, 250, 236, 0.22)';
+  // 非线性随机散布暖石微斑，避免等距格子视觉
+  const hash01 = (n: number): number => {
+    const s = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
+    return s - Math.floor(s);
+  };
+  for (let i = 0; i < 190; i++) {
+    const x = hash01(i * 3 + 1) * 512;
+    const y = hash01(i * 3 + 2) * 512;
+    const rx = 4 + hash01(i * 5 + 3) * 14;
+    const ry = 3 + hash01(i * 5 + 4) * 9;
+    const ang = hash01(i * 7 + 5) * Math.PI;
+    roadCtx.fillStyle = i % 3 === 0 ? 'rgba(182, 152, 104, 0.14)' : 'rgba(255, 250, 236, 0.19)';
     roadCtx.beginPath();
-    roadCtx.ellipse(x, y, rx, ry, (i % 5) * 0.4, 0, Math.PI * 2);
+    roadCtx.ellipse(x, y, rx, ry, ang, 0, Math.PI * 2);
     roadCtx.fill();
   }
-  // 柔和浅色中线石块点缀
-  roadCtx.fillStyle = 'rgba(255, 251, 240, 0.36)';
-  for (let y = 14; y < 256; y += 64) {
+  // 温和湿润青石微暗晕斑（打破纯沙地长条感，强化地面质感层次）
+  for (let i = 0; i < 14; i++) {
+    const px = 44 + hash01(i * 9 + 41) * 424;
+    const py = hash01(i * 9 + 42) * 512;
+    const rx = 24 + hash01(i * 9 + 43) * 32;
+    const ry = 16 + hash01(i * 9 + 44) * 26;
+    const grad = roadCtx.createRadialGradient(px, py, 2, px, py, Math.max(rx, ry));
+    grad.addColorStop(0, 'rgba(176, 154, 118, 0.14)');
+    grad.addColorStop(0.6, 'rgba(192, 170, 134, 0.08)');
+    grad.addColorStop(1, 'rgba(192, 170, 134, 0)');
+    roadCtx.fillStyle = grad;
     roadCtx.beginPath();
-    roadCtx.roundRect(123, y, 10, 34, 5);
+    roadCtx.ellipse(px, py, rx, ry, hash01(i * 9 + 45) * Math.PI, 0, Math.PI * 2);
     roadCtx.fill();
   }
-  const road = finalizeTexture(roadC, 1, 4, false, aniso);
+  // 中心温和踏步石纹（大小与明度微变化）
+  for (let i = 0; i < 6; i++) {
+    const y = 26 + i * 84 + (hash01(i * 11) - 0.5) * 12;
+    const h = 28 + hash01(i * 13) * 14;
+    const w = 14 + hash01(i * 17) * 5;
+    roadCtx.fillStyle = `rgba(255, 251, 240, ${(0.28 + hash01(i * 19) * 0.14).toFixed(2)})`;
+    roadCtx.beginPath();
+    roadCtx.roundRect(256 - w * 0.5, y, w, h, 7);
+    roadCtx.fill();
+  }
+  const road = finalizeTexture(roadC, 1, 2, false, aniso);
 
-  // 2. 商贩侧暖米石砖人行道
+  // 2. 商贩侧暖米石砖人行道（直接烘焙立体斜角高光与砖缝阴影，免实时 bumpMap 开销）
   const [walkC, walkCtx] = makeCanvas(256, 4);
-  walkCtx.fillStyle = '#efe5ca';
+  walkCtx.fillStyle = '#d9ccb0';
   walkCtx.fillRect(0, 0, 256, 256);
   for (let r = 0; r < 4; r++) {
     const shift = (r % 2) * 32;
     for (let c = -1; c <= 4; c++) {
+      const bx = c * 64 + shift + 3;
+      const by = r * 64 + 3;
       const shade = ((r * 11 + c * 7) % 3) * 4 - 4;
+      // 右下砖缝暗影与外边缘槽深
+      walkCtx.fillStyle = 'rgba(116, 98, 72, 0.24)';
+      walkCtx.beginPath();
+      walkCtx.roundRect(bx + 1.5, by + 1.5, 58, 58, 8);
+      walkCtx.fill();
+      // 左上斜面暖白高光
+      walkCtx.fillStyle = 'rgba(255, 252, 245, 0.45)';
+      walkCtx.beginPath();
+      walkCtx.roundRect(bx - 1, by - 1, 58, 58, 8);
+      walkCtx.fill();
+      // 主砖面
       walkCtx.fillStyle = `rgb(${241 + shade}, ${231 + shade}, ${205 + shade})`;
       walkCtx.beginPath();
-      walkCtx.roundRect(c * 64 + shift + 3, r * 64 + 3, 58, 58, 8);
+      walkCtx.roundRect(bx, by, 57, 57, 8);
       walkCtx.fill();
+      // 砖面内部柔和顶部高光带
+      walkCtx.fillStyle = 'rgba(255, 253, 248, 0.22)';
+      walkCtx.beginPath();
+      walkCtx.roundRect(bx + 4, by + 3, 48, 12, 4);
+      walkCtx.fill();
+    }
+  }
+  // 叠加跨砖大尺度冷暖柔光漫射云斑，打破平视透视下的周期网格重复感
+  for (let m = 0; m < 7; m++) {
+    const mx = hash01(m * 47 + 13) * 256;
+    const my = hash01(m * 73 + 29) * 256;
+    const mr = 58 + hash01(m * 91 + 7) * 54;
+    const warmTint = m % 2 === 0 ? 'rgba(255, 246, 224, 0.038)' : 'rgba(182, 162, 134, 0.036)';
+    for (const ox of [-256, 0, 256]) {
+      for (const oy of [-256, 0, 256]) {
+        const px = mx + ox;
+        const py = my + oy;
+        if (px + mr < 0 || px - mr > 256 || py + mr < 0 || py - mr > 256) continue;
+        const mg = walkCtx.createRadialGradient(px, py, mr * 0.1, px, py, mr);
+        mg.addColorStop(0, warmTint);
+        mg.addColorStop(1, 'rgba(0,0,0,0)');
+        walkCtx.fillStyle = mg;
+        walkCtx.beginPath();
+        walkCtx.arc(px, py, mr, 0, Math.PI * 2);
+        walkCtx.fill();
+      }
     }
   }
   const sidewalk = finalizeTexture(walkC, 1, 5, false, aniso);
 
-  // 3. 日光草地与点状小碎花（参考暖奶油牧场黄绿草坡与粉白黄小花）
-  const [grassC, grassCtx] = makeCanvas(256, 4);
-  const grassGrad = grassCtx.createLinearGradient(0, 0, 256, 256);
-  grassGrad.addColorStop(0, '#96c04e');
-  grassGrad.addColorStop(0.5, '#aacc5b');
-  grassGrad.addColorStop(1, '#8bb649');
-  grassCtx.fillStyle = grassGrad;
-  grassCtx.fillRect(0, 0, 256, 256);
-
-  for (let i = 0; i < 36; i++) {
-    const x = (i * 67 + 19) % 256;
-    const y = (i * 43 + 11) % 256;
-    const r = 16 + (i % 4) * 8;
-    grassCtx.fillStyle = i % 2 === 0 ? 'rgba(196, 219, 102, 0.25)' : 'rgba(98, 146, 52, 0.16)';
-    grassCtx.beginPath();
-    grassCtx.arc(x, y, r, 0, Math.PI * 2);
-    grassCtx.fill();
+  // 3. 日光草地与柔和有机笔触花丛（512px 多层水彩草影 + 加密横向重复消除宽幅拉伸与点阵感）
+  const [grassC, grassCtx] = makeCanvas(512, 2);
+  grassCtx.fillStyle = '#8cb44a';
+  grassCtx.fillRect(0, 0, 512, 512);
+  const drawTiledDisc = (x: number, y: number, r: number, col: string): void => {
+    grassCtx.fillStyle = col;
+    for (const ox of [-512, 0, 512]) {
+      for (const oy of [-512, 0, 512]) {
+        const px = x + ox;
+        const py = y + oy;
+        if (px + r < 0 || px - r > 512 || py + r < 0 || py - r > 512) continue;
+        grassCtx.beginPath();
+        grassCtx.arc(px, py, r, 0, Math.PI * 2);
+        grassCtx.fill();
+      }
+    }
+  };
+  for (let i = 0; i < 140; i++) {
+    const x = hash01(i * 9 + 21) * 512;
+    const y = hash01(i * 9 + 22) * 512;
+    const r = 22 + hash01(i * 9 + 23) * 48;
+    const col = i % 2 === 0 ? 'rgba(166, 202, 92, 0.22)' : 'rgba(92, 138, 46, 0.16)';
+    drawTiledDisc(x, y, r, col);
   }
-  const flowerColors = ['#fff9e8', '#ffe47a', '#f5b3b8', '#d4c3f0', '#ffd29d'];
-  for (let i = 0; i < 42; i++) {
-    const fx = ((i * 47 + 23) % 244) + 6;
-    const fy = ((i * 71 + 13) % 244) + 6;
+  for (let i = 0; i < 360; i++) {
+    const x = hash01(i * 5 + 101) * 512;
+    const y = hash01(i * 5 + 102) * 512;
+    grassCtx.strokeStyle = i % 2 === 0 ? 'rgba(182, 214, 102, 0.30)' : 'rgba(78, 124, 38, 0.22)';
+    grassCtx.lineWidth = 2.0;
+    grassCtx.lineCap = 'round';
+    grassCtx.beginPath();
+    grassCtx.moveTo(x, y + 6);
+    grassCtx.lineTo(x + (hash01(i * 5 + 103) - 0.5) * 6, y - 5);
+    grassCtx.stroke();
+  }
+  const flowerColors = ['rgba(255, 249, 232, 0.72)', 'rgba(255, 228, 122, 0.70)', 'rgba(245, 179, 184, 0.65)'];
+  for (let i = 0; i < 36; i++) {
+    const fx = 12 + hash01(i * 7 + 301) * 488;
+    const fy = 12 + hash01(i * 7 + 302) * 488;
     const color = flowerColors[i % flowerColors.length];
     grassCtx.fillStyle = color;
-    for (let p = 0; p < 4; p++) {
-      const ang = (p / 4) * Math.PI * 2 + (i % 3) * 0.4;
+    const fScale = 0.62 + hash01(i * 7 + 303) * 0.42;
+    for (let p = 0; p < 5; p++) {
+      const ang = (p / 5) * Math.PI * 2 + hash01(i * 7 + 304) * 2;
       grassCtx.beginPath();
-      grassCtx.arc(fx + Math.cos(ang) * 2.2, fy + Math.sin(ang) * 2.2, 1.8, 0, Math.PI * 2);
+      grassCtx.arc(fx + Math.cos(ang) * 2.8 * fScale, fy + Math.sin(ang) * 2.8 * fScale, 2.0 * fScale, 0, Math.PI * 2);
       grassCtx.fill();
     }
-    grassCtx.fillStyle = '#f2b749';
+    grassCtx.fillStyle = 'rgba(242, 183, 73, 0.72)';
     grassCtx.beginPath();
-    grassCtx.arc(fx, fy, 1.3, 0, Math.PI * 2);
+    grassCtx.arc(fx, fy, 1.5 * fScale, 0, Math.PI * 2);
     grassCtx.fill();
   }
-  const yardGrass = finalizeTexture(grassC, 4, 3, false, aniso);
+  const yardGrass = finalizeTexture(grassC, 5.5, 2.2, false, aniso);
 
-  // 4. 暖奶油白灰泥围墙（底部柔和暖苔阴影过渡 + 手绘灰泥斑）
-  const [wallC, wallCtx] = makeCanvas(256, 2);
-  const wallGrad = wallCtx.createLinearGradient(0, 0, 0, 256);
+  // 4. 暖奶油白灰泥围墙（细腻抹刀灰泥肌理 + 底部暖褐墙脚 AO 梯度，彻底消除大号涂抹圆斑）
+  const [wallC, wallCtx] = makeCanvas(512, 1);
+  const wallGrad = wallCtx.createLinearGradient(0, 0, 0, 512);
   wallGrad.addColorStop(0, '#fcf9f0');
-  wallGrad.addColorStop(0.78, '#f5efe0');
-  wallGrad.addColorStop(1, '#e4dcc4');
+  wallGrad.addColorStop(0.84, '#f5efe0');
+  wallGrad.addColorStop(0.95, '#e5dac0');
+  wallGrad.addColorStop(1, '#cfc2a4');
   wallCtx.fillStyle = wallGrad;
-  wallCtx.fillRect(0, 0, 256, 256);
-  for (let i = 0; i < 40; i++) {
-    const x = (i * 41) % 256;
-    const y = (i * 61) % 220;
-    const r = 14 + (i % 4) * 7;
-    wallCtx.fillStyle = i % 2 === 0 ? 'rgba(226, 217, 198, 0.22)' : 'rgba(255, 254, 249, 0.34)';
+  wallCtx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 420; i++) {
+    const x = hash01(i * 6 + 501) * 512;
+    const y = hash01(i * 6 + 502) * 480;
+    const w = 8 + hash01(i * 6 + 503) * 26;
+    const h = 2 + hash01(i * 6 + 504) * 5;
+    wallCtx.fillStyle = i % 2 === 0 ? 'rgba(218, 206, 182, 0.14)' : 'rgba(255, 254, 249, 0.22)';
     wallCtx.beginPath();
-    wallCtx.arc(x, y, r, 0, Math.PI * 2);
+    wallCtx.ellipse(x, y, w, h, (hash01(i * 6 + 505) - 0.5) * 0.4, 0, Math.PI * 2);
     wallCtx.fill();
   }
-  const whiteWall = finalizeTexture(wallC, 4, 1, false, aniso);
+  wallCtx.fillStyle = 'rgba(138, 120, 92, 0.08)';
+  for (let i = 0; i < 650; i++) {
+    const sx = hash01(i * 4 + 701) * 512;
+    const sy = hash01(i * 4 + 702) * 512;
+    wallCtx.fillRect(sx, sy, 1.5, 1.5);
+  }
+  const whiteWall = finalizeTexture(wallC, 3, 1, false, aniso);
 
   // 5. 柔灰青压顶瓦片
   const [wallTileC, wallTileCtx] = makeCanvas(128, 4);
@@ -299,25 +397,31 @@ export function createProceduralTextures(options: ProceduralTextureOptions = {})
   trCtx.globalCompositeOperation = 'source-over';
   const boostTrail = finalizeTexture(trC, 1, 1, true);
 
-  // 12. 柔和暖象牙灰泥民房墙面（手绘灰泥微斑 + 细砂肌理，平铺无缝贴合墙体与山墙）
+  // 12. 柔和暖象牙灰泥民房墙面（细密平铺抹刀灰泥笔触 + 细砂肌理，彻底告别大圆斑）
   const makeHouseStucco = (baseHex: string, speckLight: string, speckDark: string): THREE.CanvasTexture => {
     const [hc, hctx] = makeCanvas(256, 2);
     hctx.fillStyle = baseHex;
     hctx.fillRect(0, 0, 256, 256);
-    for (let i = 0; i < 64; i++) {
-      const x = (i * 53 + 17) % 256;
-      const y = (i * 79 + 11) % 256;
-      const r = 10 + (i % 5) * 6;
+    for (let i = 0; i < 240; i++) {
+      const x = hash01(i * 6 + 31) * 256;
+      const y = hash01(i * 6 + 32) * 256;
+      const w = 4 + hash01(i * 6 + 33) * 14;
+      const h = 1.2 + hash01(i * 6 + 34) * 2.4;
+      const rot = (hash01(i * 6 + 35) - 0.5) * 0.38;
       hctx.fillStyle = i % 2 === 0 ? speckLight : speckDark;
-      hctx.beginPath();
-      hctx.arc(x, y, r, 0, Math.PI * 2);
-      hctx.fill();
+      for (const ox of [-256, 0, 256]) {
+        const px = x + ox;
+        if (px + w < 0 || px - w > 256) continue;
+        hctx.beginPath();
+        hctx.ellipse(px, y, w, h, rot, 0, Math.PI * 2);
+        hctx.fill();
+      }
     }
-    hctx.fillStyle = 'rgba(130, 108, 78, 0.05)';
-    for (let i = 0; i < 110; i++) {
-      const x = (i * 37 + 9) % 254;
-      const y = (i * 67 + 23) % 254;
-      hctx.fillRect(x, y, 2, 2);
+    hctx.fillStyle = 'rgba(130, 108, 78, 0.065)';
+    for (let i = 0; i < 320; i++) {
+      const x = hash01(i * 4 + 411) * 255;
+      const y = hash01(i * 4 + 412) * 255;
+      hctx.fillRect(x, y, 1.5, 1.5);
     }
     return finalizeTexture(hc, 2, 2, false, aniso);
   };
@@ -360,6 +464,110 @@ export function createProceduralTextures(options: ProceduralTextureOptions = {})
   }
   const curbStone = finalizeTexture(curbC, 1, 10, false, aniso);
 
+  // 15. 多层厚涂水彩叶片簇贴图（256px 深荫大叶/中调叠叶/顶光嫩叶+干刷肌理，配合顶点 AO 赋予饱满绘本树冠层次）
+  const [folC, folCtx] = makeCanvas(256, 1);
+  folCtx.fillStyle = '#bdcea8';
+  folCtx.fillRect(0, 0, 256, 256);
+  const drawTiledEllipse = (
+    ctx: CanvasRenderingContext2D,
+    fx: number,
+    fy: number,
+    rx: number,
+    ry: number,
+    ang: number,
+    fill: string,
+  ): void => {
+    ctx.fillStyle = fill;
+    for (const ox of [-256, 0, 256]) {
+      for (const oy of [-256, 0, 256]) {
+        const px = fx + ox;
+        const py = fy + oy;
+        if (px + rx < 0 || px - rx > 256 || py + ry < 0 || py - ry > 256) continue;
+        ctx.beginPath();
+        ctx.ellipse(px, py, rx, ry, ang, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  };
+  // 深林荫底叶大团块（制造明显簇间阴影口袋）
+  for (let i = 0; i < 95; i++) {
+    drawTiledEllipse(
+      folCtx,
+      hash01(i * 5 + 801) * 256,
+      hash01(i * 5 + 802) * 256,
+      10 + hash01(i * 5 + 803) * 14,
+      6.5 + hash01(i * 5 + 804) * 8.5,
+      hash01(i * 5 + 805) * Math.PI,
+      i % 2 === 0 ? 'rgba(84, 114, 72, 0.44)' : 'rgba(110, 144, 90, 0.38)',
+    );
+  }
+  // 中调交错厚涂椭圆叶簇
+  for (let i = 0; i < 160; i++) {
+    drawTiledEllipse(
+      folCtx,
+      hash01(i * 5 + 1401) * 256,
+      hash01(i * 5 + 1402) * 256,
+      6.5 + hash01(i * 5 + 1403) * 10,
+      4.0 + hash01(i * 5 + 1404) * 5.8,
+      hash01(i * 5 + 1405) * Math.PI,
+      i % 2 === 0 ? 'rgba(164, 196, 136, 0.48)' : 'rgba(202, 224, 174, 0.42)',
+    );
+  }
+  // 顶层受光嫩叶亮斑与干刷边缘笔触
+  for (let i = 0; i < 140; i++) {
+    drawTiledEllipse(
+      folCtx,
+      hash01(i * 5 + 2101) * 256,
+      hash01(i * 5 + 2102) * 256,
+      4.0 + hash01(i * 5 + 2103) * 6.8,
+      2.4 + hash01(i * 5 + 2104) * 4.0,
+      hash01(i * 5 + 2105) * Math.PI,
+      i % 3 === 0 ? 'rgba(252, 254, 232, 0.62)' : 'rgba(232, 244, 206, 0.46)',
+    );
+  }
+  const foliagePainterly = finalizeTexture(folC, 2, 2, false, aniso);
+
+  // 16. 暖金灯池与灯笼光晕贴图（黄昏/紫夜路灯照射地面与悬浮灯笼晕光用）
+  const [haloC, haloCtx] = makeCanvas(128, 1);
+  const haloGrad = haloCtx.createRadialGradient(64, 64, 2, 64, 64, 62);
+  haloGrad.addColorStop(0, 'rgba(255, 240, 186, 0.96)');
+  haloGrad.addColorStop(0.28, 'rgba(255, 206, 108, 0.62)');
+  haloGrad.addColorStop(0.64, 'rgba(255, 162, 62, 0.22)');
+  haloGrad.addColorStop(1, 'rgba(255, 142, 42, 0)');
+  haloCtx.fillStyle = haloGrad;
+  haloCtx.fillRect(0, 0, 128, 128);
+  const warmGlowHalo = finalizeTexture(haloC, 1, 1, true);
+
+  // 17. 路面与石砖共享粗糙度贴图（单通道线性灰度，零 bumpMap 导数开销，赋予微表面高光层次）
+  const [grC, grCtx] = makeCanvas(256, 1);
+  grCtx.fillStyle = '#f0f0f0';
+  grCtx.fillRect(0, 0, 256, 256);
+  for (let row = 0; row < 6; row++) {
+    const bw = 256 / 2;
+    const bh = 256 / 6;
+    const xOff = (row % 2) * (bw * 0.5);
+    for (let col = -1; col < 3; col++) {
+      const bx = col * bw + xOff;
+      const by = row * bh;
+      const tone = 166 + Math.round(hash01(row * 13 + col * 7 + 501) * 32);
+      grCtx.fillStyle = `rgb(${tone},${tone},${tone})`;
+      grCtx.beginPath();
+      grCtx.roundRect(bx + 4, by + 4, bw - 8, bh - 8, 8);
+      grCtx.fill();
+    }
+  }
+  for (let i = 0; i < 180; i++) {
+    const px = hash01(i * 4 + 901) * 256;
+    const py = hash01(i * 4 + 902) * 256;
+    const pr = 2 + hash01(i * 4 + 903) * 5;
+    grCtx.fillStyle = i % 2 === 0 ? 'rgba(246, 246, 246, 0.35)' : 'rgba(148, 148, 148, 0.24)';
+    grCtx.beginPath();
+    grCtx.arc(px, py, pr, 0, Math.PI * 2);
+    grCtx.fill();
+  }
+  const groundRoughness = finalizeTexture(grC, 2, 4, false, aniso);
+  groundRoughness.colorSpace = THREE.NoColorSpace;
+
   const all = [
     road,
     sidewalk,
@@ -379,6 +587,9 @@ export function createProceduralTextures(options: ProceduralTextureOptions = {})
     wood,
     contactShadow,
     boostTrail,
+    foliagePainterly,
+    groundRoughness,
+    warmGlowHalo,
   ];
   return {
     road,
@@ -399,6 +610,9 @@ export function createProceduralTextures(options: ProceduralTextureOptions = {})
     wallTile,
     contactShadow,
     boostTrail,
+    foliagePainterly,
+    groundRoughness,
+    warmGlowHalo,
     dispose() {
       for (const t of all) t.dispose();
     },

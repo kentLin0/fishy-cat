@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { loadGltfWithRetry } from './glb-loader-retry';
 import fish from './assets/models/market-fish.glb?url';
 import gold from './assets/models/market-gold.glb?url';
 import bread from './assets/models/market-bread.glb?url';
@@ -19,6 +20,7 @@ export class MarketProps {
   );
   private goldAura?: THREE.SpriteMaterial;
   private loading?: Promise<void>;
+  private readonly inflight = new Map<MarketProp, Promise<void>>();
   private disposed = false;
 
   constructor(private readonly fallback: (kind: MarketProp) => THREE.Object3D) {}
@@ -77,29 +79,43 @@ export class MarketProps {
     return aura;
   }
 
-  preload(anisotropy: number): Promise<void> {
-    return this.loading ??= this.loadAll(anisotropy);
+  /** 仅等待指定核心道具 GLB（如首屏鱼摊大青鱼），消除揭幕瞬间几何鱼替身 */
+  preloadEssential(kinds: readonly MarketProp[], anisotropy: number): Promise<void> {
+    return Promise.all(kinds.map((k) => this.loadKind(k, anisotropy))).then(() => undefined);
   }
 
-  private async loadAll(anisotropy: number): Promise<void> {
+  preload(anisotropy: number): Promise<void> {
+    return (this.loading ??= this.loadAll(anisotropy));
+  }
+
+  private loadKind(kind: MarketProp, anisotropy: number): Promise<void> {
+    if (this.models.has(kind) || this.disposed) return Promise.resolve();
+    const existing = this.inflight.get(kind);
+    if (existing) return existing;
     const loader = new GLTFLoader();
-    for (const kind of Object.keys(urls) as MarketProp[]) {
-      if (this.disposed) return;
+    const task = (async () => {
       try {
-        const { scene } = await loader.loadAsync(urls[kind]);
-        if (this.disposed) { this.releaseModel(scene); return; }
+        const { scene } = await loadGltfWithRetry(loader, urls[kind]);
+        if (this.disposed) {
+          this.releaseModel(scene);
+          return;
+        }
         // 游戏内的叼鱼、叼面包动画沿 Z 轴摆动，作者模型的长轴为 X。
         if (kind === 'fish' || kind === 'gold' || kind === 'bread') scene.rotation.y = -Math.PI / 2;
-        scene.traverse(node => {
+        scene.traverse((node) => {
           if (!(node instanceof THREE.Mesh)) return;
-          node.castShadow = node.receiveShadow = true;
+          node.castShadow = false;
+          node.receiveShadow = true;
+          node.userData.noCastShadow = true;
           const materials = Array.isArray(node.material) ? node.material : [node.material];
           for (const mat of materials) {
             if (mat.map) mat.map.anisotropy = anisotropy;
             if (kind === 'gold' && mat instanceof THREE.MeshStandardMaterial) {
               // 棚下没有环境反射，不能让金属鱼身在最亮的光晕中央变成褐色剪影。
               mat.metalness = Math.min(mat.metalness, 0.32);
-              mat.emissiveMap = mat.map; mat.emissive.set('#ffe19a'); mat.emissiveIntensity = 0.48;
+              mat.emissiveMap = mat.map;
+              mat.emissive.set('#ffe19a');
+              mat.emissiveIntensity = 0.48;
             }
           }
         });
@@ -111,7 +127,17 @@ export class MarketProps {
         console.warn(`[MarketProps] ${kind} 加载失败，使用备用外观`, error);
       } finally {
         this.waiting.delete(kind);
+        this.inflight.delete(kind);
       }
+    })();
+    this.inflight.set(kind, task);
+    return task;
+  }
+
+  private async loadAll(anisotropy: number): Promise<void> {
+    for (const kind of Object.keys(urls) as MarketProp[]) {
+      if (this.disposed) return;
+      await this.loadKind(kind, anisotropy);
     }
   }
 

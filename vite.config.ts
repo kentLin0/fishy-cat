@@ -4,6 +4,13 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   base: './',
   build: {
+    assetsInlineLimit(filePath, content) {
+      // 仅将 <= 22 KiB 的 UI 小图与矢量图标内联进构建产物以显著压低冷启 HTTP 请求数；音视频与 GLB 模型维持独立分片加载
+      if (/\.(?:webp|png|svg)$/i.test(filePath) && content.byteLength <= 22528) {
+        return true;
+      }
+      return false;
+    },
     rollupOptions: {
       output: {
         manualChunks(id) {

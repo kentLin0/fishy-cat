@@ -25,7 +25,7 @@ import {
 import { waitIfBackgroundPreloadPaused } from './ui/asset-preloader';
 
 /**
- * 《哈基米偷鱼吃》音频：Web Audio 三路总线（主 → 压缩 → 输出；音效总线；音乐总线 → 低通 → 闪避）。
+ * 《爱吃鱼的猫》音频：Web Audio 三路总线（主 → 压缩 → 输出；音效总线；音乐总线 → 低通 → 闪避）。
  *
  * 背景音乐分街道漫步主旋律（120 BPM，32 小节 = 64 秒）与商贩追击配乐（~130 BPM，32 小节 = 59.117 秒），
  * 文件结构均为「循环尾 0.5 s | 循环体 | 循环头 0.5 s」，用 loopStart / loopEnd 截取中段，
@@ -48,6 +48,12 @@ const INDOOR_HZ = 760;
 
 export type MusicMood = 'off' | 'title' | 'indoor' | 'outdoor';
 export type MeowMood = 'start' | 'steal' | 'wrong' | 'caught';
+
+/** 人类听觉对声压近似呈幂/对数响应，使用 gamma 2.2 将线性滑块滑感映射为自然分贝衰减曲线 */
+function volumeToPerceptualGain(v: number): number {
+  const clamped = Math.max(0, Math.min(1, Number.isFinite(v) ? v : 1));
+  return clamped <= 0.001 ? 0 : Math.pow(clamped, 2.2);
+}
 
 export interface AudioDebugState {
   unlocked: boolean;
@@ -287,9 +293,21 @@ export class GameAudio {
   private chaseDecoding: Promise<void> | null = null;
   private meowsDecoding: Promise<void> | null = null;
   private voice: MusicVoice | null = null;
+  private ambienceSource: AudioBufferSourceNode | null = null;
+  private ambienceSource2: AudioBufferSourceNode | null = null;
+  private ambienceLfo: OscillatorNode | null = null;
   private activeMeow: { src: AudioBufferSourceNode; gain: GainNode } | null = null;
   private pendingMeow: { mood: MeowMood; atMs: number } | null = null;
   private lastMeowAt = -10;
+  private lastUiTapAt = -1;
+  private readonly maxConcurrentSfxVoices = 14;
+  private readonly activeSfxVoices: Array<{
+    stopAt: (t: number) => void;
+    release: () => void;
+    startTime: number;
+    gainPeak: number;
+    protected?: boolean;
+  }> = [];
   private meowVariantCursor = 0;
   private wanted: MusicMood = 'off';
   private mood: MusicMood = 'off';
@@ -500,14 +518,14 @@ export class GameAudio {
   setBgmVolume(volume: number): void {
     this.bgmVolume = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 1));
     if (this.musicMasterGain) {
-      this.rampParam(this.musicMasterGain.gain, this.bgmVolume, 0.06);
+      this.rampParam(this.musicMasterGain.gain, volumeToPerceptualGain(this.bgmVolume), 0.06);
     }
   }
 
   setSfxVolume(volume: number): void {
     this.sfxVolume = Math.max(0, Math.min(1, Number.isFinite(volume) ? volume : 1));
     if (this.sfxMasterGain) {
-      this.rampParam(this.sfxMasterGain.gain, this.sfxVolume, 0.06);
+      this.rampParam(this.sfxMasterGain.gain, volumeToPerceptualGain(this.sfxVolume), 0.06);
     }
   }
 
@@ -523,6 +541,18 @@ export class GameAudio {
     this.stopActiveMeow(0);
     this.pendingMeow = null;
     this.stopVoice(0);
+    if (this.ambienceSource) {
+      try { this.ambienceSource.stop(); } catch { /* ignore */ }
+      this.ambienceSource = null;
+    }
+    if (this.ambienceSource2) {
+      try { this.ambienceSource2.stop(); } catch { /* ignore */ }
+      this.ambienceSource2 = null;
+    }
+    if (this.ambienceLfo) {
+      try { this.ambienceLfo.stop(); } catch { /* ignore */ }
+      this.ambienceLfo = null;
+    }
     if (this.ctx) {
       this.ctx.onstatechange = null;
       void this.ctx.close().catch(() => undefined);
@@ -988,6 +1018,17 @@ export class GameAudio {
   private ensureContext(): AudioContext | null {
     if (this.ctx) return this.ctx;
     try {
+      const navSession =
+        typeof navigator !== 'undefined'
+          ? (navigator as unknown as { audioSession?: { type?: string } }).audioSession
+          : undefined;
+      if (navSession && navSession.type !== 'playback') {
+        try {
+          navSession.type = 'playback';
+        } catch {
+          /* ignore */
+        }
+      }
       const AudioCtx =
         window.AudioContext ||
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -1007,19 +1048,37 @@ export class GameAudio {
       limiter.ratio.value = 20;
       limiter.attack.value = 0.001;
       limiter.release.value = 0.08;
+      // 末级软削波保护（WaveShaper 对称双曲正切封顶 ±0.94，彻底消除压缩器微秒起音瞬态漏峰）
+      const softClipper = typeof ctx.createWaveShaper === 'function' ? ctx.createWaveShaper() : null;
+      if (softClipper) {
+        const samples = 2048;
+        const curve = new Float32Array(samples);
+        const ceil = 0.94;
+        for (let i = 0; i < samples; i++) {
+          const x = (i / (samples - 1)) * 2 - 1;
+          curve[i] = ceil * Math.tanh(x / ceil);
+        }
+        softClipper.curve = curve;
+        softClipper.oversample = '2x';
+      }
       master.connect(glue);
       glue.connect(limiter);
-      limiter.connect(ctx.destination);
+      if (softClipper) {
+        limiter.connect(softClipper);
+        softClipper.connect(ctx.destination);
+      } else {
+        limiter.connect(ctx.destination);
+      }
 
       const sfxMasterGain = ctx.createGain();
-      sfxMasterGain.gain.value = this.sfxVolume;
+      sfxMasterGain.gain.value = volumeToPerceptualGain(this.sfxVolume);
       sfxMasterGain.connect(master);
       const sfxBus = ctx.createGain();
       sfxBus.gain.value = SFX_LEVEL;
       sfxBus.connect(sfxMasterGain);
 
       const musicMasterGain = ctx.createGain();
-      musicMasterGain.gain.value = this.bgmVolume;
+      musicMasterGain.gain.value = volumeToPerceptualGain(this.bgmVolume);
       musicMasterGain.connect(master);
       const musicBus = ctx.createGain();
       musicBus.gain.value = 0;
@@ -1041,6 +1100,7 @@ export class GameAudio {
       this.musicBus = musicBus;
       this.musicFilter = musicFilter;
       this.musicDuck = musicDuck;
+      this.startAmbienceBed(ctx, sfxMasterGain);
       ctx.onstatechange = () => {
         if (this.ctx !== ctx) return;
         if (ctx.state === 'running') {
@@ -1056,6 +1116,134 @@ export class GameAudio {
     } catch {
       // 自动化浏览器或受限 WebView 无音频时安全降级，不阻塞玩法
       return null;
+    }
+  }
+
+  /**
+   * 合成零网络请求、3 秒无缝循环的程序化海岸市井微风声床，挂入 sfxMasterGain 下随静音/后台/SFX音量自动消隐
+   */
+  private startAmbienceBed(ctx: AudioContext, sfxMasterGain: GainNode): void {
+    try {
+      if (
+        typeof ctx.createBuffer !== 'function' ||
+        typeof ctx.createBufferSource !== 'function' ||
+        typeof ctx.createBiquadFilter !== 'function' ||
+        typeof ctx.createOscillator !== 'function'
+      ) {
+        return;
+      }
+      const sr = ctx.sampleRate || 44100;
+      const durationSec = 8.5;
+      const totalSamples = Math.max(1024, Math.round(sr * durationSec));
+      const fadeSamples = Math.max(16, Math.min(Math.floor(totalSamples * 0.25), Math.round(sr * 0.35)));
+      const raw = new Float32Array(totalSamples + fadeSamples);
+
+      // 确定性 LCG + Paul Kellet 粉红噪声滤波器
+      let seed = 0x51a7f319;
+      const nextRand = (): number => {
+        seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+        return (seed / 0xffffffff) * 2 - 1;
+      };
+      let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+      for (let i = 0; i < raw.length; i++) {
+        const white = nextRand();
+        b0 = 0.99886 * b0 + white * 0.0555179;
+        b1 = 0.99332 * b1 + white * 0.0750759;
+        b2 = 0.96900 * b2 + white * 0.1538520;
+        b3 = 0.86650 * b3 + white * 0.3104856;
+        b4 = 0.55000 * b4 + white * 0.5329522;
+        b5 = -0.7616 * b5 - white * 0.0168980;
+        const pink = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + white * 0.5362) * 0.11;
+        b6 = white * 0.115926;
+        raw[i] = Math.max(-1, Math.min(1, pink));
+      }
+
+      const buf = ctx.createBuffer(1, totalSamples, sr);
+      const out = buf.getChannelData(0);
+      for (let i = 0; i < totalSamples; i++) {
+        out[i] = raw[i + fadeSamples];
+      }
+      // 尾首 0.15s 余弦交叉淡化确保循环接缝零咔哒声
+      for (let i = 0; i < fadeSamples; i++) {
+        const t = i / fadeSamples;
+        const tailW = 0.5 * (1 - Math.cos(Math.PI * t));
+        const headW = 1 - tailW;
+        const idx = totalSamples - fadeSamples + i;
+        out[idx] = out[idx] * headW + raw[i] * tailW;
+      }
+
+      const src = ctx.createBufferSource();
+      src.buffer = buf;
+      src.loop = true;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 620;
+      filter.Q.value = 0.7;
+
+      const bedGain = ctx.createGain();
+      bedGain.gain.value = 0.018;
+
+      const lfo = ctx.createOscillator();
+      lfo.type = 'sine';
+      lfo.frequency.value = 0.16;
+      const lfoGain = ctx.createGain();
+      lfoGain.gain.value = 0.005;
+      lfo.connect(lfoGain);
+      lfoGain.connect(bedGain.gain);
+
+      src.connect(filter);
+      filter.connect(bedGain);
+      bedGain.connect(sfxMasterGain);
+
+      src.start();
+      lfo.start();
+      this.ambienceSource = src;
+      this.ambienceLfo = lfo;
+
+      // 第二条互质时长（11.3s）高通叶风声床：与 8.5s 低频海风叠出 ~96s 不重样空间呼吸感
+      const dur2Sec = 11.3;
+      const totalSamples2 = Math.max(1024, Math.round(sr * dur2Sec));
+      const fadeSamples2 = Math.max(16, Math.min(Math.floor(totalSamples2 * 0.25), Math.round(sr * 0.35)));
+      const raw2 = new Float32Array(totalSamples2 + fadeSamples2);
+      let c0 = 0, c1 = 0, c2 = 0, c3 = 0, c4 = 0, c5 = 0, c6 = 0;
+      for (let i = 0; i < raw2.length; i++) {
+        const w = nextRand();
+        c0 = 0.99886 * c0 + w * 0.0555179;
+        c1 = 0.99332 * c1 + w * 0.0750759;
+        c2 = 0.96900 * c2 + w * 0.1538520;
+        c3 = 0.86650 * c3 + w * 0.3104856;
+        c4 = 0.55000 * c4 + w * 0.5329522;
+        c5 = -0.7616 * c5 - w * 0.0168980;
+        const p = (c0 + c1 + c2 + c3 + c4 + c5 + c6 + w * 0.5362) * 0.11;
+        c6 = w * 0.115926;
+        raw2[i] = Math.max(-1, Math.min(1, p));
+      }
+      const buf2 = ctx.createBuffer(1, totalSamples2, sr);
+      const out2 = buf2.getChannelData(0);
+      for (let i = 0; i < totalSamples2; i++) out2[i] = raw2[i + fadeSamples2];
+      for (let i = 0; i < fadeSamples2; i++) {
+        const t = i / fadeSamples2;
+        const tailW = 0.5 * (1 - Math.cos(Math.PI * t));
+        const idx = totalSamples2 - fadeSamples2 + i;
+        out2[idx] = out2[idx] * (1 - tailW) + raw2[i] * tailW;
+      }
+      const src2 = ctx.createBufferSource();
+      src2.buffer = buf2;
+      src2.loop = true;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 1350;
+      bp.Q.value = 0.85;
+      const bedGain2 = ctx.createGain();
+      bedGain2.gain.value = 0.007;
+      src2.connect(bp);
+      bp.connect(bedGain2);
+      bedGain2.connect(sfxMasterGain);
+      src2.start();
+      this.ambienceSource2 = src2;
+    } catch {
+      /* 环境声床可选增强，异常时不影响主音频链路 */
     }
   }
 
@@ -1091,6 +1279,76 @@ export class GameAudio {
 
   // ───────────────────────── 程序音效（无噪声呼啸、无反镲） ─────────────────────────
 
+  private registerSfxVoice(
+    entry: {
+      stopAt: (t: number) => void;
+      release: () => void;
+      startTime: number;
+      gainPeak: number;
+      protected?: boolean;
+    },
+    now: number,
+  ): () => void {
+    while (this.activeSfxVoices.length >= this.maxConcurrentSfxVoices) {
+      let victimIdx = -1;
+      let quietestScore = Infinity;
+      for (let i = 0; i < this.activeSfxVoices.length; i++) {
+        const v = this.activeSfxVoices[i];
+        if (v.protected) continue;
+        const estAmp = v.gainPeak * Math.exp(-Math.max(0, now - v.startTime) * 7.5);
+        if (estAmp < quietestScore) {
+          quietestScore = estAmp;
+          victimIdx = i;
+        }
+      }
+      if (victimIdx < 0) victimIdx = 0;
+      const [victim] = this.activeSfxVoices.splice(victimIdx, 1);
+      if (victim) {
+        try {
+          victim.stopAt(now + 0.015);
+          victim.release();
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    this.activeSfxVoices.push(entry);
+    return () => {
+      const idx = this.activeSfxVoices.indexOf(entry);
+      if (idx >= 0) this.activeSfxVoices.splice(idx, 1);
+      entry.release();
+    };
+  }
+
+  private connectWithPan(
+    ctx: AudioContext,
+    node: AudioNode,
+    dest: AudioNode,
+    pan = 0,
+    distanceMeters = 0,
+  ): AudioNode[] {
+    const owned: AudioNode[] = [];
+    let tail: AudioNode = node;
+    if (distanceMeters > 9 && typeof ctx.createBiquadFilter === 'function') {
+      const airLpf = ctx.createBiquadFilter();
+      airLpf.type = 'lowpass';
+      airLpf.frequency.value = Math.max(2200, 16000 * Math.exp(-(distanceMeters - 9) * 0.085));
+      airLpf.Q.value = 0.55;
+      tail.connect(airLpf);
+      tail = airLpf;
+      owned.push(airLpf);
+    }
+    if (Math.abs(pan) > 0.02 && typeof ctx.createStereoPanner === 'function') {
+      const panner = ctx.createStereoPanner();
+      panner.pan.value = Math.max(-0.82, Math.min(0.82, pan));
+      tail.connect(panner);
+      tail = panner;
+      owned.push(panner);
+    }
+    tail.connect(dest);
+    return owned;
+  }
+
   private playTone(
     freqStart: number,
     freqEnd: number,
@@ -1098,27 +1356,49 @@ export class GameAudio {
     type: OscillatorType = 'triangle',
     gainPeak = 0.14,
     delay = 0,
+    pan = 0,
+    distanceMeters = 0,
+    options?: { protected?: boolean; pitchJitter?: number },
   ): void {
     const ctx = this.ctx;
     if (this.isSilenced() || !ctx || !this.sfxBus || ctx.state !== 'running') return;
     try {
+      const jitterSpan = options?.pitchJitter ?? 0.022;
+      const pitchMul = jitterSpan > 0 ? 1 + (Math.random() * 2 - 1) * jitterSpan : 1;
+      const f0 = Math.max(20, freqStart * pitchMul);
+      const f1 = Math.max(40, freqEnd * pitchMul);
       const now = ctx.currentTime + delay;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = type;
-      osc.frequency.setValueAtTime(freqStart, now);
-      if (freqEnd !== freqStart) {
-        osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), now + duration);
+      osc.frequency.setValueAtTime(f0, now);
+      if (f1 !== f0) {
+        osc.frequency.exponentialRampToValueAtTime(f1, now + duration);
       }
       gain.gain.setValueAtTime(0.0001, now);
       gain.gain.linearRampToValueAtTime(gainPeak, now + 0.012);
       gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
       osc.connect(gain);
-      gain.connect(this.sfxBus);
-      osc.onended = () => {
-        osc.disconnect();
-        gain.disconnect();
-      };
+      const spatialNodes = this.connectWithPan(ctx, gain, this.sfxBus, pan, distanceMeters);
+      const cleanup = this.registerSfxVoice(
+        {
+          startTime: now,
+          gainPeak,
+          protected: options?.protected,
+          stopAt: (t) => {
+            gain.gain.cancelScheduledValues(ctx.currentTime);
+            gain.gain.setTargetAtTime(0.0001, ctx.currentTime, 0.005);
+            osc.stop(Math.max(ctx.currentTime + 0.015, t));
+          },
+          release: () => {
+            osc.disconnect();
+            gain.disconnect();
+            for (const sn of spatialNodes) sn.disconnect();
+          },
+        },
+        now,
+      );
+      osc.onended = cleanup;
       osc.start(now);
       osc.stop(now + duration + 0.02);
     } catch {
@@ -1161,6 +1441,8 @@ export class GameAudio {
     kind: 'splash' | 'wood' | 'thud' | 'whoosh',
     gainPeak: number,
     delay = 0,
+    pan = 0,
+    distanceMeters = 0,
   ): void {
     const o = this.sfxOut();
     if (!o) return;
@@ -1204,19 +1486,38 @@ export class GameAudio {
 
       src.connect(filter);
       filter.connect(gain);
-      gain.connect(o.bus);
-      src.onended = () => {
-        src.disconnect();
-        filter.disconnect();
-        gain.disconnect();
-      };
+      const spatialNodes = this.connectWithPan(o.ctx, gain, o.bus, pan, distanceMeters);
+      const cleanup = this.registerSfxVoice(
+        {
+          startTime: now,
+          gainPeak,
+          stopAt: (t) => {
+            gain.gain.setTargetAtTime(0.0001, o.ctx.currentTime, 0.005);
+            src.stop(Math.max(o.ctx.currentTime + 0.015, t));
+          },
+          release: () => {
+            src.disconnect();
+            filter.disconnect();
+            gain.disconnect();
+            for (const sn of spatialNodes) sn.disconnect();
+          },
+        },
+        now,
+      );
+      src.onended = cleanup;
       src.start(now, (slot * 0.06) % 0.2, dur + 0.015);
     } catch {
       // 安全降级
     }
   }
 
-  private playFoleySample(kind: FoleySampleKind, gainPeak: number, delay = 0): boolean {
+  private playFoleySample(
+    kind: FoleySampleKind,
+    gainPeak: number,
+    delay = 0,
+    pan = 0,
+    distanceMeters = 0,
+  ): boolean {
     const o = this.sfxOut();
     const buf = this.foleySamples[kind];
     if (!o || !buf) return false;
@@ -1240,11 +1541,24 @@ export class GameAudio {
       gain.gain.setValueAtTime(0.0001, now);
       gain.gain.linearRampToValueAtTime(gainPeak, now + 0.006);
       src.connect(gain);
-      gain.connect(o.bus);
-      src.onended = () => {
-        src.disconnect();
-        gain.disconnect();
-      };
+      const spatialNodes = this.connectWithPan(o.ctx, gain, o.bus, pan, distanceMeters);
+      const cleanup = this.registerSfxVoice(
+        {
+          startTime: now,
+          gainPeak,
+          stopAt: (t) => {
+            gain.gain.setTargetAtTime(0.0001, o.ctx.currentTime, 0.005);
+            src.stop(Math.max(o.ctx.currentTime + 0.015, t));
+          },
+          release: () => {
+            src.disconnect();
+            gain.disconnect();
+            for (const sn of spatialNodes) sn.disconnect();
+          },
+        },
+        now,
+      );
+      src.onended = cleanup;
       src.start(now);
       return true;
     } catch {
@@ -1253,19 +1567,22 @@ export class GameAudio {
   }
 
   playUiTap(): void {
-    this.playTone(620, 880, 0.06, 'sine', 0.08);
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (this.lastUiTapAt >= 0 && nowMs - this.lastUiTapAt < 45) return;
+    this.lastUiTapAt = nowMs;
+    this.playTone(620, 880, 0.055, 'sine', 0.065);
   }
 
-  playFishSteal(): void {
-    this.playTone(580, 880, 0.11, 'sine', 0.13, 0);
-    this.playTone(880, 1120, 0.12, 'triangle', 0.11, 0.08);
+  playFishSteal(pan = 0): void {
+    this.playTone(580, 880, 0.11, 'sine', 0.13, 0, pan);
+    this.playTone(880, 1120, 0.12, 'triangle', 0.11, 0.08, pan);
     // 木盆翻倒碰地闷响 + 冰水泼溅/实木撞击质感
-    this.playTone(230, 95, 0.16, 'triangle', 0.12, 0.12);
-    this.playTone(150, 70, 0.14, 'sine', 0.1, 0.2);
-    if (!this.playFoleySample('splash', 0.24, 0.005)) {
-      this.playFoleyBurst('splash', 0.075, 0.01);
+    this.playTone(230, 95, 0.16, 'triangle', 0.12, 0.12, pan);
+    this.playTone(150, 70, 0.14, 'sine', 0.1, 0.2, pan);
+    if (!this.playFoleySample('splash', 0.24, 0.005, pan)) {
+      this.playFoleyBurst('splash', 0.075, 0.01, pan);
     }
-    this.playFoleyBurst('wood', 0.11, 0.12);
+    this.playFoleyBurst('wood', 0.11, 0.12, pan);
     this.countSfx('fish-steal');
   }
 
@@ -1278,13 +1595,13 @@ export class GameAudio {
   }
 
   /** 商贩或总管扫把击打中猫（set5 暖木绘本皮鼓击打采样） */
-  playVendorHit(blockedByBread = false): void {
-    if (!this.playFoleySample('vendorHit', blockedByBread ? 0.34 : 0.48, 0)) {
-      this.playTone(185, 95, 0.11, 'triangle', 0.12, 0);
-      this.playFoleyBurst('thud', 0.11, 0);
+  playVendorHit(blockedByBread = false, pan = 0, distanceMeters = 0): void {
+    if (!this.playFoleySample('vendorHit', blockedByBread ? 0.34 : 0.48, 0, pan, distanceMeters)) {
+      this.playTone(185, 95, 0.11, 'triangle', 0.12, 0, pan, distanceMeters);
+      this.playFoleyBurst('thud', 0.11, 0, pan, distanceMeters);
     }
     if (blockedByBread) {
-      this.playFoleyBurst('wood', 0.045, 0.02);
+      this.playFoleyBurst('wood', 0.045, 0.02, pan, distanceMeters);
     }
     this.countSfx('vendor-hit');
   }
@@ -1300,9 +1617,9 @@ export class GameAudio {
   }
 
   /** 追兵近身挥扫把前 0.28s 蓄力破风预警音 */
-  playBroomWindup(): void {
-    if (!this.playFoleySample('broom', 0.26, 0)) {
-      this.playFoleyBurst('whoosh', 0.11, 0);
+  playBroomWindup(pan = 0, distanceMeters = 0): void {
+    if (!this.playFoleySample('broom', 0.26, 0, pan, distanceMeters)) {
+      this.playFoleyBurst('whoosh', 0.11, 0, pan, distanceMeters);
     }
     this.countSfx('broom-windup');
   }
@@ -1315,16 +1632,17 @@ export class GameAudio {
     this.playTone(680, 920, 0.12, 'sine', 0.11, 0.42);
   }
 
-  playBumpPasserby(): void {
-    this.playTone(210, 145, 0.11, 'sine', 0.1, 0);
-    this.playTone(165, 120, 0.09, 'triangle', 0.08, 0.04);
-    this.playFoleyBurst('wood', 0.085, 0);
-    this.playFoleyBurst('thud', 0.09, 0.02);
+  playBumpPasserby(pan = 0, distanceMeters = 0): void {
+    this.playTone(210, 145, 0.11, 'sine', 0.1, 0, pan, distanceMeters);
+    this.playTone(165, 120, 0.09, 'triangle', 0.08, 0.04, pan, distanceMeters);
+    this.playFoleyBurst('wood', 0.085, 0, pan, distanceMeters);
+    this.playFoleyBurst('thud', 0.09, 0.02, pan, distanceMeters);
   }
 
-  playVendorAlert(): void {
-    this.playTone(320, 480, 0.12, 'sawtooth', 0.07, 0);
-    this.playTone(460, 290, 0.14, 'sawtooth', 0.06, 0.11);
+  playVendorAlert(pan = 0, distanceMeters = 0): void {
+    const distAtten = distanceMeters > 10 ? Math.max(0.55, 1 - (distanceMeters - 10) * 0.025) : 1;
+    this.playTone(320, 480, 0.12, 'sawtooth', 0.07 * distAtten, 0, pan, distanceMeters);
+    this.playTone(460, 290, 0.14, 'sawtooth', 0.06 * distAtten, 0.11, pan, distanceMeters);
   }
 
   playJumpWall(): void {
@@ -1565,44 +1883,49 @@ export class GameAudio {
 
   /** 一趟多鱼连送赏金欢快琶音 */
   playBigHaul(): void {
-    this.playTone(587.33, 659.25, 0.1, 'triangle', 0.13, 0);
-    this.playTone(698.46, 880, 0.12, 'triangle', 0.13, 0.07);
-    this.playTone(880, 1174.66, 0.18, 'sine', 0.14, 0.14);
+    const prot = { protected: true, pitchJitter: 0 };
+    this.playTone(587.33, 659.25, 0.1, 'triangle', 0.13, 0, 0, 0, prot);
+    this.playTone(698.46, 880, 0.12, 'triangle', 0.13, 0.07, 0, 0, prot);
+    this.playTone(880, 1174.66, 0.18, 'sine', 0.14, 0.14, 0, 0, prot);
   }
 
   /** 墙头全中完美冲刺触发音 */
   playPerfectWall(): void {
-    this.playTone(523.25, 783.99, 0.14, 'triangle', 0.13, 0);
-    this.playTone(698.46, 1046.5, 0.22, 'sine', 0.14, 0.09);
+    const prot = { protected: true, pitchJitter: 0 };
+    this.playTone(523.25, 783.99, 0.14, 'triangle', 0.13, 0, 0, 0, prot);
+    this.playTone(698.46, 1046.5, 0.22, 'sine', 0.14, 0.09, 0, 0, prot);
   }
 
   /** 解锁技巧成就清脆提示音 */
   playAchievement(): void {
-    this.playTone(587.33, 587.33, 0.1, 'sine', 0.11, 0);
-    this.playTone(880, 1046.5, 0.16, 'triangle', 0.12, 0.08);
-    this.playTone(1174.66, 1396.91, 0.24, 'sine', 0.12, 0.16);
+    const prot = { protected: true, pitchJitter: 0 };
+    this.playTone(587.33, 587.33, 0.1, 'sine', 0.11, 0, 0, 0, prot);
+    this.playTone(880, 1046.5, 0.16, 'triangle', 0.12, 0.08, 0, 0, prot);
+    this.playTone(1174.66, 1396.91, 0.24, 'sine', 0.12, 0.16, 0, 0, prot);
   }
 
   /** 结算逐颗弹星演出音效（第 1..3 颗音高递升） */
   playStarPop(starIndex: 1 | 2 | 3): void {
+    const prot = { protected: true, pitchJitter: 0 };
     if (starIndex === 1) {
-      this.playTone(523.25, 659.25, 0.12, 'triangle', 0.14, 0);
-      this.playTone(659.25, 783.99, 0.16, 'sine', 0.12, 0.05);
+      this.playTone(523.25, 659.25, 0.12, 'triangle', 0.14, 0, 0, 0, prot);
+      this.playTone(659.25, 783.99, 0.16, 'sine', 0.12, 0.05, 0, 0, prot);
     } else if (starIndex === 2) {
-      this.playTone(659.25, 783.99, 0.12, 'triangle', 0.14, 0);
-      this.playTone(783.99, 987.77, 0.18, 'sine', 0.13, 0.05);
+      this.playTone(659.25, 783.99, 0.12, 'triangle', 0.14, 0, 0, 0, prot);
+      this.playTone(783.99, 987.77, 0.18, 'sine', 0.13, 0.05, 0, 0, prot);
     } else {
-      this.playTone(783.99, 1046.5, 0.13, 'triangle', 0.15, 0);
-      this.playTone(1046.5, 1318.51, 0.22, 'sine', 0.15, 0.06);
-      this.playTone(1567.98, 1567.98, 0.18, 'triangle', 0.08, 0.11);
+      this.playTone(783.99, 1046.5, 0.13, 'triangle', 0.15, 0, 0, 0, prot);
+      this.playTone(1046.5, 1318.51, 0.22, 'sine', 0.15, 0.06, 0, 0, prot);
+      this.playTone(1567.98, 1567.98, 0.18, 'triangle', 0.08, 0.11, 0, 0, prot);
     }
     this.countSfx(`star-pop-${starIndex}`);
   }
 
   /** 局内失星轻提示音：温和不刺耳的短暂下行两音 */
   playStarLost(): void {
-    this.playTone(520, 410, 0.08, 'sine', 0.07, 0);
-    this.playTone(410, 330, 0.1, 'triangle', 0.06, 0.06);
+    const prot = { protected: true, pitchJitter: 0 };
+    this.playTone(520, 410, 0.08, 'sine', 0.07, 0, 0, 0, prot);
+    this.playTone(410, 330, 0.1, 'triangle', 0.06, 0.06, 0, 0, prot);
     this.countSfx('star-lost');
   }
 
@@ -1697,34 +2020,36 @@ export class GameAudio {
     this.countSfx('wall-electrify');
   }
 
-  /** 跳上通电围墙被电击时的卡通高频高压滋啦颤音 */
+  /** 跳上通电围墙被电击时的卡通高频高压滋啦颤音（收敛连发降低瞬时声部洪峰） */
   playElectrocute(): void {
     this.duckMusic(0.42, 0.25, 0.55);
     const o = this.sfxOut();
     if (o) {
       const now = o.ctx.currentTime;
-      for (let i = 0; i < 6; i++) {
-        spark(o.ctx, o.bus, now + i * 0.085, 0.052, 1.35);
+      for (let i = 0; i < 4; i++) {
+        spark(o.ctx, o.bus, now + i * 0.11, 0.052, 1.35);
       }
     }
-    for (let i = 0; i < 6; i++) {
-      this.playTone(135 + (i % 2) * 55, 185 + (i % 2) * 70, 0.085, 'sawtooth', 0.11, i * 0.085);
-      this.playTone(620 + (i % 2) * 290, 440 + (i % 2) * 210, 0.08, 'square', 0.055, i * 0.085);
+    for (let i = 0; i < 4; i++) {
+      this.playTone(135 + (i % 2) * 55, 185 + (i % 2) * 70, 0.095, 'sawtooth', 0.11, i * 0.11);
+      this.playTone(620 + (i % 2) * 290, 440 + (i % 2) * 210, 0.09, 'square', 0.055, i * 0.11);
     }
     this.countSfx('wall-electrocute');
   }
 
   playEscapeSuccess(): void {
+    const prot = { protected: true, pitchJitter: 0 };
     this.duckMusic(0.45, 0.35, 0.7);
-    this.playTone(523.25, 523.25, 0.12, 'triangle', 0.13, 0);
-    this.playTone(659.25, 659.25, 0.14, 'triangle', 0.13, 0.09);
-    this.playTone(783.99, 1046.5, 0.22, 'triangle', 0.14, 0.18);
+    this.playTone(523.25, 523.25, 0.12, 'triangle', 0.13, 0, 0, 0, prot);
+    this.playTone(659.25, 659.25, 0.14, 'triangle', 0.13, 0.09, 0, 0, prot);
+    this.playTone(783.99, 1046.5, 0.22, 'triangle', 0.14, 0.18, 0, 0, prot);
   }
 
   /** 第一关实操引导进入新操作提示的轻快叮咚音 */
   playGuideCue(): void {
-    this.playTone(660, 880, 0.08, 'sine', 0.085, 0);
-    this.playTone(990, 1180, 0.1, 'triangle', 0.075, 0.065);
+    const prot = { protected: true, pitchJitter: 0 };
+    this.playTone(660, 880, 0.08, 'sine', 0.085, 0, 0, 0, prot);
+    this.playTone(990, 1180, 0.1, 'triangle', 0.075, 0.065, 0, 0, prot);
   }
 
   /** 墙头口令语音：偏尖的女声喊 Ready / GO（预生成 wav，静音时不出声）。 */
@@ -1977,8 +2302,9 @@ export class GameAudio {
 
   /** 鱼贩蓄力撒网前的紧迫双短警报 */
   playNetTelegraph(): void {
-    this.playTone(880, 1046.5, 0.08, 'triangle', 0.12, 0);
-    this.playTone(987.77, 1174.66, 0.09, 'triangle', 0.12, 0.11);
+    const prot = { protected: true, pitchJitter: 0 };
+    this.playTone(880, 1046.5, 0.08, 'triangle', 0.12, 0, 0, 0, prot);
+    this.playTone(987.77, 1174.66, 0.09, 'triangle', 0.12, 0.11, 0, 0, prot);
     this.countSfx('net-telegraph');
   }
 
@@ -1991,8 +2317,9 @@ export class GameAudio {
 
   /** 扔出果蔬命中蓄力商贩/总管打断时的爽脆赏金和弦 */
   playCounterHit(): void {
-    this.playTone(698.46, 1046.5, 0.12, 'triangle', 0.15, 0);
-    this.playTone(1046.5, 1396.91, 0.22, 'sine', 0.16, 0.07);
+    const prot = { protected: true, pitchJitter: 0 };
+    this.playTone(698.46, 1046.5, 0.12, 'triangle', 0.15, 0, 0, 0, prot);
+    this.playTone(1046.5, 1396.91, 0.22, 'sine', 0.16, 0.07, 0, 0, prot);
     this.countSfx('net-counter');
   }
 
@@ -2005,9 +2332,10 @@ export class GameAudio {
 
   /** 第 10 关/无限突袭 鱼市总管低沉威慑号角 */
   playBossHorn(): void {
+    const prot = { protected: true, pitchJitter: 0 };
     this.duckMusic(0.45, 0.25, 0.65);
-    this.playTone(146.83, 138.59, 0.34, 'sawtooth', 0.14, 0);
-    this.playTone(220, 207.65, 0.36, 'triangle', 0.12, 0.04);
+    this.playTone(146.83, 138.59, 0.34, 'sawtooth', 0.14, 0, 0, 0, prot);
+    this.playTone(220, 207.65, 0.36, 'triangle', 0.12, 0.04, 0, 0, prot);
     this.countSfx('boss-horn');
   }
 

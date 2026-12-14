@@ -43,16 +43,20 @@
   top: 50%;
   transform: translate(-50%, -50%);
   border-radius: 50%;
+  border: 4px solid rgba(255, 245, 218, 0.92);
   background:
     var(--touch-stick-base-image, none) center / 100% 100% no-repeat,
     radial-gradient(
       circle,
-      rgba(24, 32, 48, 0.36) 0 66%,
-      rgba(255, 255, 255, 0.34) 68% 82%,
-      rgba(24, 32, 48, 0.24) 84%
+      rgba(92, 52, 18, 0.48) 0 64%,
+      rgba(218, 152, 68, 0.8) 66% 84%,
+      rgba(82, 44, 14, 0.62) 86%
     );
-  /* 默认在左下角常显，让玩家一眼识别摇杆；按压拖动时提亮为 1 */
-  opacity: 0.78;
+  box-shadow:
+    inset 0 2px 6px rgba(255, 248, 224, 0.34),
+    0 8px 22px rgba(62, 34, 10, 0.36);
+  /* 在浅黄街道路面上清晰高对比展示，拖动时高亮至 1 */
+  opacity: 0.94;
   transition: opacity 0.14s ease-out, left 0.18s cubic-bezier(0.22, 1.15, 0.36, 1), top 0.18s cubic-bezier(0.22, 1.15, 0.36, 1);
 }
 
@@ -66,12 +70,14 @@
   position: absolute;
   top: 50%;
   transform: translateY(-50%);
-  font-family: var(--ui-font-family, system-ui, sans-serif);
-  font-size: 36px;
+  font-family: var(--ui-font-art);
+  font-size: 40px;
   font-weight: 900;
   line-height: 1;
-  color: rgba(255, 253, 246, 0.78);
-  text-shadow: 0 2px 6px rgba(18, 22, 30, 0.45);
+  color: #fffaf0;
+  text-shadow:
+    0 2px 6px rgba(76, 40, 10, 0.78),
+    0 0 8px rgba(102, 56, 16, 0.46);
   pointer-events: none;
   transition: opacity 0.12s ease-out;
 }
@@ -97,7 +103,9 @@
   border-radius: 50%;
   background:
     var(--touch-stick-thumb-image, none) center / 100% 100% no-repeat,
-    rgba(255, 255, 255, 0.56);
+    radial-gradient(circle at 35% 30%, #fffdf6 0%, #f5d8a4 100%);
+  border: 3px solid #d59643;
+  box-shadow: inset 0 2px 3px #ffffff, 0 4px 10px rgba(72, 42, 14, 0.34);
 }
 
 .touch-stick__dir {
@@ -155,21 +163,20 @@
   align-items: center;
   justify-content: center;
   border-radius: 50%;
-  border: none;
+  border: 4px solid #fff2cf;
   background:
     var(--touch-btn-image, none) center / 100% 100% no-repeat,
-    radial-gradient(
-      circle,
-      rgba(24, 32, 48, 0.5) 0 68%,
-      rgba(255, 255, 255, 0.35) 70% 84%,
-      rgba(24, 32, 48, 0.3) 86%
-    );
-  color: #f2f7ff;
-  font-family: var(--ui-font-family, system-ui, sans-serif);
-  font-size: 42px;
+    linear-gradient(180deg, rgba(255, 249, 232, 0.9) 0%, rgba(235, 198, 134, 0.88) 100%);
+  box-shadow:
+    inset 0 3px 4px rgba(255, 255, 255, 0.85),
+    0 6px 0 rgba(142, 86, 30, 0.72),
+    0 12px 22px rgba(56, 32, 12, 0.32);
+  color: #5c3310;
+  font-family: var(--ui-font-art);
+  font-size: 40px;
   font-weight: 800;
   line-height: 1;
-  text-shadow: 0 2px 6px rgba(18, 22, 30, 0.55);
+  text-shadow: 0 1px 0 rgba(255, 252, 242, 0.9);
   padding: 0;
   pointer-events: auto;
   touch-action: none;
@@ -177,27 +184,68 @@
   transition: transform 0.06s ease-out, box-shadow 0.1s ease-out;
 }
 
+.touch-btn.has-badge {
+  flex-direction: column;
+  gap: 5px;
+  padding: 12px 10px 14px;
+}
+
+.touch-btn-ico.hidden {
+  display: none;
+}
+
+.touch-btn-ico {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 60px;
+  height: 60px;
+  pointer-events: none;
+}
+
+.touch-btn-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 3px 6px rgba(42, 20, 6, 0.42));
+  pointer-events: none;
+}
+
+.touch-btn-lbl {
+  pointer-events: none;
+  line-height: 1.02;
+}
+
+.touch-btn.has-badge .touch-btn-lbl {
+  font-size: 30px;
+  letter-spacing: 0.02em;
+}
+
 .touch-btn[data-action='hopTable'] {
+  border-color: rgba(255, 231, 176, 0.9);
   background:
     var(--touch-btn-image, none) center / 100% 100% no-repeat,
-    radial-gradient(
-      circle,
-      rgba(182, 102, 24, 0.56) 0 68%,
-      rgba(255, 224, 146, 0.58) 70% 84%,
-      rgba(128, 66, 12, 0.36) 86%
-    );
-  color: #fff8ea;
+    linear-gradient(180deg, rgba(255, 192, 92, 0.72) 0%, rgba(219, 120, 34, 0.72) 100%);
+  box-shadow:
+    inset 0 3px 4px rgba(255, 246, 214, 0.68),
+    0 5px 0 rgba(158, 78, 20, 0.72),
+    0 10px 18px rgba(84, 42, 12, 0.24);
+  color: #fffdf6;
+  text-shadow: 0 2px 4px rgba(102, 46, 10, 0.56);
 }
 
 .touch-btn[data-action='jumpWall'] {
+  border-color: rgba(189, 240, 223, 0.9);
   background:
     var(--touch-btn-image, none) center / 100% 100% no-repeat,
-    radial-gradient(
-      circle,
-      rgba(34, 102, 92, 0.54) 0 68%,
-      rgba(186, 242, 228, 0.48) 70% 84%,
-      rgba(22, 68, 62, 0.34) 86%
-    );
+    linear-gradient(180deg, rgba(122, 198, 168, 0.72) 0%, rgba(56, 146, 122, 0.72) 100%);
+  box-shadow:
+    inset 0 3px 4px rgba(232, 255, 246, 0.66),
+    0 5px 0 rgba(38, 106, 88, 0.72),
+    0 10px 18px rgba(24, 68, 56, 0.24);
+  color: #fffdf6;
+  text-shadow: 0 2px 4px rgba(18, 64, 52, 0.54);
 }
 
 /* 上墙左右交替节奏的当前建议方向高光（不覆盖按压/锁存态） */

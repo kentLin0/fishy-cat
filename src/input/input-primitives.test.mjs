@@ -186,3 +186,38 @@ test('assignKeyBindingWithSwap 支持键位冲突自动互换 (Swap) 并拒收�
     assert.equal(assignKeyBindingWithSwap(shifted, 'dropWall', forbidden), null);
   }
 });
+
+test('连续快按与高帧波动下脉冲边沿锁存零丢键回归测试', () => {
+  const target = new FakeTarget();
+  const capturedPresses = [];
+  const keyboard = createKeyboard(target, {
+    preventDefault: ['Space', 'ArrowUp'],
+    onPress: (code, time) => capturedPresses.push({ code, time }),
+  });
+  const actions = createActionInput({
+    keyboard,
+    actions: {
+      jumpWall: ['Space', 'KeyW', 'ArrowUp'],
+    },
+    axes: {},
+  });
+
+  // 场景 A：单帧掉帧前极短 12ms 内按完松开（Down+Up 均落在下一次 sample() 前），脉冲不能丢失
+  target.dispatch('keydown', keyEvent({ code: 'KeyW', key: 'w', timeStamp: 100 }));
+  target.dispatch('keyup', keyEvent({ code: 'KeyW', key: 'w', timeStamp: 112 }));
+  actions.sample();
+  assert.equal(actions.wasPressed('jumpWall'), true, '超短脉冲边沿在掉帧延迟采样时必须保留');
+  assert.equal(actions.isDown('jumpWall'), false);
+  keyboard.endFrame();
+
+  // 场景 B：同一逻辑帧内快速连续 2 次按键，pulse 与 onPress 回调均不丢帧
+  target.dispatch('keydown', keyEvent({ code: 'ArrowUp', key: 'ArrowUp', timeStamp: 200 }));
+  target.dispatch('keyup', keyEvent({ code: 'ArrowUp', key: 'ArrowUp', timeStamp: 215 }));
+  target.dispatch('keydown', keyEvent({ code: 'ArrowUp', key: 'ArrowUp', timeStamp: 230 }));
+  target.dispatch('keyup', keyEvent({ code: 'ArrowUp', key: 'ArrowUp', timeStamp: 245 }));
+  actions.sample();
+  assert.equal(actions.wasPressed('jumpWall'), true);
+  assert.equal(capturedPresses.length, 3, '连续极短点按应完整捕捉全部 3 次边沿');
+  keyboard.endFrame();
+  keyboard.dispose();
+});

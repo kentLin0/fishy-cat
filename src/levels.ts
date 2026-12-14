@@ -65,7 +65,7 @@ export interface LevelConfig {
   hasGoldenFish: boolean;
   /** 通关后是否触发终章结局动画视频（仅第 10 关） */
   hasEndingVideo: boolean;
-  /** 是否为第 10 关终极 Boss 决战（不限时、果蔬轰击打空总管 20 格血条过关） */
+  /** 是否为第 10 关终极 Boss 决战（不限时、偷鱼送回扣总管 10 血条过关，果蔬仅击退硬直） */
   isBossLevel?: boolean;
   /** 终极 Boss 血条上限 */
   bossMaxHp?: number;
@@ -332,7 +332,7 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     hasGoldenFish: true,
     hasEndingVideo: true,
     stallPattern: BOSS_STALL_PATTERN,
-    starRules: { maxFishLost: 1, minRemainingSec: 0, maxClearTimeSec: 60 },
+    starRules: { maxFishLost: 1, minRemainingSec: 0, maxClearTimeSec: 40 },
   },
 ];
 
@@ -355,7 +355,7 @@ const ENDLESS_STALL_PATTERN: readonly StallKind[] = [
 export const ENDLESS_LEVEL_CONFIG: LevelConfig = {
   level: 0,
   name: '无限模式',
-  subtitle: '速度随时间攀升，30s/60s/90s/120s 依次解锁猫薄荷、跨街晾衣绳、渔网反制与总管突袭！',
+  subtitle: '速度随时间攀升，30s/40s/60s/90s 依次解锁猫薄荷、总管追击、跨街晾衣绳与渔网反制！',
   featureTag: '事件轮换 · 越跑越快',
   icon: 'bolt',
   targetFish: 0,
@@ -379,7 +379,7 @@ export const ENDLESS_LEVEL_CONFIG: LevelConfig = {
  * 思路 A 三星明细判定：
  * - 第 1 关教学关：过关直接 3★；
  * - 第 2~9 关：★1 通关、★2 本局丢鱼次数 ≤ maxFishLost、★3 剩余时间 ≥ minRemainingSec；
- * - 第 10 关 Boss：★1 击倒总管、★2 本局丢鱼次数 ≤ maxFishLost、★3 用时 ≤ maxClearTimeSec。
+ * - 第 10 关 Boss：★1 击倒总管、★2 本局丢鱼次数 ≤ maxFishLost、★3 用时 < maxClearTimeSec。
  */
 export function evaluateLevelClearStars(opts: {
   config: LevelConfig;
@@ -411,7 +411,7 @@ export function evaluateLevelClearStars(opts: {
   const star2 = fishLostCount <= rules.maxFishLost;
   const star3 =
     opts.config.isBossLevel || opts.config.timeLimitSec <= 0
-      ? clearTimeMs <= rules.maxClearTimeSec * 1000
+      ? clearTimeMs < rules.maxClearTimeSec * 1000
       : timeRemainingSec >= rules.minRemainingSec;
   const stars = (1 + (star2 ? 1 : 0) + (star3 ? 1 : 0)) as 1 | 2 | 3;
 
@@ -452,7 +452,7 @@ export function computeLevelClearStars(opts: {
           starRules: {
             maxFishLost: opts.isBossLevel ? 1 : 0,
             minRemainingSec: opts.isBossLevel ? 0 : 44,
-            maxClearTimeSec: opts.isBossLevel ? 60 : 0,
+            maxClearTimeSec: opts.isBossLevel ? 40 : 0,
           },
         });
   return evaluateLevelClearStars({

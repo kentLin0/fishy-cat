@@ -26,7 +26,15 @@ import {
   type KeyBindingMap,
   type RemappableAction,
 } from './settings';
-import type { DamageDirection, GameMode, GamePhase, HudSnapshot, ToastNotice } from './types';
+import type {
+  AudioVisualCueKind,
+  AudioVisualCueSide,
+  DamageDirection,
+  GameMode,
+  GamePhase,
+  HudSnapshot,
+  ToastNotice,
+} from './types';
 import { GuideOverlay } from './ui/guide-overlay';
 import { HomeLevelCarousel } from './ui/level-select';
 import { HomeModeSelector } from './ui/mode-select';
@@ -36,6 +44,8 @@ import { AchievementsOverlay } from './ui/achievements-panel';
 import { retryBrokenImages } from './ui/asset-preloader';
 import { ACHIEVEMENT_COIN_ART, CAT_AVATAR_ART, HOME_UI_ART } from './ui/home-art';
 import {
+  globeIconSvg,
+  guideSwapSvg,
   HUD_ICONS,
   hudArrowHtml,
   hudIconHtml,
@@ -105,6 +115,8 @@ export interface UiHandlers {
   onPlayStarLost?: () => void;
   /** 结算奖励滚动计数音效回调 */
   onPlayRewardTick?: (progress01: number) => void;
+  /** 界面交互轻敲音效回调 */
+  onUiTap?: () => void;
 }
 
 /** 开放猫舍兑换与切换角色。 */
@@ -331,6 +343,8 @@ export class GameUiController {
   private bindCaptureListener: ((e: KeyboardEvent) => void) | null = null;
   private readonly hitEdgeArcEl: HTMLDivElement;
   private hitEdgeArcTimer: number | null = null;
+  private readonly audioCueEl: HTMLDivElement;
+  private audioCueTimer: number | null = null;
   private readonly toastEl: HTMLDivElement;
   private readonly achievementToastEl: HTMLDivElement;
   private readonly achievementQueue: AchievementId[] = [];
@@ -581,11 +595,14 @@ export class GameUiController {
     // ── 第一关手把手交互式实操引导层（挂在 hudLayer 顶部，不拦任何点击与按键） ──
     this.guideOverlay = new GuideOverlay(this.hudLayer, platform, input);
 
-    // ── 实时飘字吐司 & 成就勋章吐司 & 受击方向边缘红弧 ──
+    // ── 实时飘字吐司 & 成就勋章吐司 & 受击方向边缘红弧 & 视野外声音方位角标 ──
     this.hitEdgeArcEl = document.createElement('div');
     this.hitEdgeArcEl.className = 'hit-edge-arc hidden';
     this.hitEdgeArcEl.setAttribute('aria-hidden', 'true');
-    this.hudLayer.append(this.hitEdgeArcEl);
+    this.audioCueEl = document.createElement('div');
+    this.audioCueEl.className = 'audio-visual-cue hidden';
+    this.audioCueEl.setAttribute('aria-hidden', 'true');
+    this.hudLayer.append(this.hitEdgeArcEl, this.audioCueEl);
     this.toastEl = document.createElement('div');
     this.toastEl.className = 'cat-toast hidden';
     this.achievementToastEl = document.createElement('div');
@@ -633,8 +650,8 @@ export class GameUiController {
       </div>
 
       <div class="title-hero" data-role="title-hero">
-        <div class="title-logo-wrap" role="heading" aria-level="1" aria-label="哈基米偷鱼吃 Fishy Cat">
-          <svg class="title-logo-svg" viewBox="0 2 720 192" aria-hidden="true">
+        <div class="title-logo-wrap" role="heading" aria-level="1" aria-label="爱吃鱼的猫 Fishy Cat">
+          <svg class="title-logo-svg" viewBox="-16 -6 752 202" aria-hidden="true">
             <defs>
               <linearGradient id="hajimiFillGrad" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stop-color="#ffc964"/>
@@ -652,42 +669,32 @@ export class GameUiController {
               </filter>
             </defs>
             <g class="title-bolt-fx">
-              <path d="M52 132 L192 98 L174 114 L366 78 L346 96 L560 56 L544 72 L668 46"
+              <path d="M88 134 L212 100 L196 115 L364 80 L346 96 L526 60 L512 74 L626 50"
                     fill="none" stroke="url(#hajimiBoltGrad)" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" opacity=".55"/>
-              <path d="M74 128 L194 99 L179 112 L366 79 L351 93 L558 58 L546 70 L654 48"
+              <path d="M104 130 L214 101 L201 113 L364 81 L350 94 L524 62 L513 73 L614 52"
                     fill="none" stroke="#ffffff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" opacity=".95"/>
             </g>
-            <g class="title-ears" filter="url(#hajimiLogoShadow)">
-              <path d="M84 62 L71 22 L108 45 Z" fill="#eb9a4a" stroke="#5b3b24" stroke-width="6.5" stroke-linejoin="round"/>
-              <path d="M85 54 L78 32 L100 46 Z" fill="#f5acb2"/>
-              <path d="M126 45 L154 20 L147 61 Z" fill="#eb9a4a" stroke="#5b3b24" stroke-width="6.5" stroke-linejoin="round"/>
-              <path d="M132 47 L146 31 L143 54 Z" fill="#f5acb2"/>
+            <g class="title-ears" data-role="title-ears" transform="translate(450 -6)" filter="url(#hajimiLogoShadow)">
+              <image href="${HOME_UI_ART.titleEars}" x="64.5" y="13" width="96" height="53" preserveAspectRatio="xMidYMid meet" />
             </g>
-            <g class="title-fish-badge" transform="translate(616 42) rotate(-14)" filter="url(#hajimiLogoShadow)">
-              <path d="M24 0 L42 -14 L38 0 L42 14 Z" fill="#e58c2e" stroke="#5b3b24" stroke-width="4" stroke-linejoin="round"/>
-              <ellipse cx="0" cy="0" rx="26" ry="17" fill="#f7b94c" stroke="#5b3b24" stroke-width="4.5"/>
-              <path d="M-8 -10 Q0 -4 -8 2 M2 -11 Q10 -4 2 3" fill="none" stroke="#fff4d1" stroke-width="3.2" stroke-linecap="round"/>
-              <circle cx="-13" cy="-3" r="3.4" fill="#3a302a"/>
-              <circle cx="-14.2" cy="-4.3" r="1.2" fill="#ffffff"/>
-              <ellipse cx="-10" cy="4" rx="3.4" ry="2" fill="#f4a8a4" opacity=".9"/>
+            <g data-role="title-fish-anchor" transform="translate(93 39)">
+              <g class="title-fish-badge" filter="url(#hajimiLogoShadow)">
+                <image href="${HOME_UI_ART.titleFish}" x="-40" y="-26" width="78" height="49" preserveAspectRatio="xMidYMid meet" />
+              </g>
             </g>
             <g filter="url(#hajimiLogoShadow)">
               <text data-role="title-logo-text" x="356" y="138" text-anchor="middle" font-size="96" font-weight="700" letter-spacing="5"
                     fill="#633818" stroke="#633818" stroke-width="28" stroke-linejoin="round" paint-order="stroke"
-                    font-family="'Fredoka','ZCOOL KuaiLe','Arial Rounded MT Bold','PingFang SC','Microsoft YaHei',sans-serif">哈基米偷鱼吃</text>
+                    font-family="'Fredoka','ZCOOL KuaiLe','Arial Rounded MT Bold','PingFang SC','Microsoft YaHei',sans-serif">爱吃鱼的猫</text>
               <text data-role="title-logo-text" x="356" y="135" text-anchor="middle" font-size="96" font-weight="700" letter-spacing="5"
                     fill="#fffdf6" stroke="#fffdf6" stroke-width="16" stroke-linejoin="round" paint-order="stroke"
-                    font-family="'Fredoka','ZCOOL KuaiLe','Arial Rounded MT Bold','PingFang SC','Microsoft YaHei',sans-serif">哈基米偷鱼吃</text>
+                    font-family="'Fredoka','ZCOOL KuaiLe','Arial Rounded MT Bold','PingFang SC','Microsoft YaHei',sans-serif">爱吃鱼的猫</text>
               <text data-role="title-logo-text" x="356" y="135" text-anchor="middle" font-size="96" font-weight="700" letter-spacing="5"
                     fill="url(#hajimiFillGrad)"
-                    font-family="'Fredoka','ZCOOL KuaiLe','Arial Rounded MT Bold','PingFang SC','Microsoft YaHei',sans-serif">哈基米偷鱼吃</text>
+                    font-family="'Fredoka','ZCOOL KuaiLe','Arial Rounded MT Bold','PingFang SC','Microsoft YaHei',sans-serif">爱吃鱼的猫</text>
             </g>
-            <g fill="#fffdf6" stroke="#5b3b24" stroke-width="2.5" opacity=".92" transform="translate(92 158) rotate(-14)">
-              <ellipse cx="0" cy="6" rx="8" ry="6"/>
-              <circle cx="-9" cy="-4" r="3.3"/>
-              <circle cx="-3" cy="-8" r="3.5"/>
-              <circle cx="4" cy="-8" r="3.5"/>
-              <circle cx="10" cy="-4" r="3.3"/>
+            <g data-role="title-paw" opacity=".98" transform="translate(580 171) rotate(16)" filter="url(#hajimiLogoShadow)">
+              <image href="${HOME_UI_ART.titlePaw}" x="-18" y="-16" width="36" height="32" preserveAspectRatio="xMidYMid meet" />
             </g>
           </svg>
         </div>
@@ -789,8 +796,12 @@ export class GameUiController {
       onActiveLevelChange: (level, unlocked, cleared) => {
         if (this.homeView === 'stage') {
           this.syncHomeStartButton(level, unlocked, cleared);
+          if (level === TOTAL_LEVELS && cleared) {
+            this.warmEndingVideoIfNeeded();
+          }
         }
         if (this.currentPhase === 'title') {
+          this.syncTitlePreviewTod(level);
           this.handlers.onPreviewLevel?.(level);
         }
       },
@@ -804,24 +815,19 @@ export class GameUiController {
         !this.endingVisible,
     });
 
-    // 闯关模式选关视图的「返回模式选择」大号纯图标木圆钮
+    // 闯关模式选关视图的「返回模式选择」带短文案圆润木胶囊
     this.backToModesBtn = document.createElement('button');
     this.backToModesBtn.type = 'button';
-    this.backToModesBtn.className = 'stall-icon-circle-btn kind-back home-mode-back-circle';
+    this.backToModesBtn.className = 'stall-icon-circle-btn kind-back home-mode-back-circle is-pill';
     this.backToModesBtn.dataset.qa = 'back-to-modes';
-    this.backToModesBtn.setAttribute('aria-label', L('返回模式选择', 'Back to Modes'));
-    this.backToModesBtn.setAttribute('title', L('返回模式选择', 'Back to Modes'));
-    this.backToModesBtn.innerHTML = stallCircleIconSvg('back');
+    this.syncBackToModesButtonLabel();
     this.backToModesBtn.addEventListener('click', () => {
       this.backToModesBtn.blur();
       this.setHomeView('mode');
     });
-    const dotsBar = this.levelCarousel.root.querySelector<HTMLElement>('.lv-dots-bar');
-    if (dotsBar && dotsBar.parentElement) {
-      const footerRow = document.createElement('div');
-      footerRow.className = 'lv-stage-footer-row';
-      dotsBar.parentElement.insertBefore(footerRow, dotsBar);
-      footerRow.append(this.backToModesBtn, dotsBar);
+    const footerLeftSlot = this.levelCarousel.root.querySelector<HTMLElement>('[data-role="lv3d-footer-left"]');
+    if (footerLeftSlot) {
+      footerLeftSlot.append(this.backToModesBtn);
     } else {
       this.stageWrap.prepend(this.backToModesBtn);
     }
@@ -848,6 +854,7 @@ export class GameUiController {
       }
     });
     this.titleModal.dataset.homeView = this.homeView;
+    this.syncTitlePreviewTod(this.progressState.currentLevel);
 
     // ── 猫舍高清立绘展示与鲜鱼兑换抽屉 ──
     this.catShop = new CatShopOverlay(this.panelLayer, {
@@ -1341,6 +1348,7 @@ export class GameUiController {
     this.settingsModal.className = 'modal-wrap settings-modal-wrap hidden';
     this.settingsModal.innerHTML = `
       <div class="modal-card settings-card" data-role="settings-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+        <div class="modal-inline-awning" aria-hidden="true">${stallAwningSvg('finale')}</div>
         <div class="pause-exit-head">
           ${subtitleSproutSvg('left')}
           <h2 class="pause-exit-title" id="settings-title" data-role="settings-title">游戏设置</h2>
@@ -1573,6 +1581,7 @@ export class GameUiController {
     window.addEventListener('fishycat-gamepad-pause', this.onGamepadPause);
     window.addEventListener('fishycat-gamepad-disconnect', this.onGamepadDisconnect);
     window.addEventListener('fishycat-gamepad-nav', this.onGamepadNav as EventListener);
+    this.uiStage.root.addEventListener('click', this.onUiClickTap);
     this.unsubInputDevice = this.input.onActiveDeviceChange(() => {
       this.refreshControlsHint();
       if (
@@ -1587,6 +1596,9 @@ export class GameUiController {
       }
     });
     this.applyLocale();
+    if (typeof document !== 'undefined' && document.fonts?.ready) {
+      void document.fonts.ready.then(() => this.syncTitleLogoDecorations());
+    }
   }
 
   private clearEndingCelebrationTimers(): void {
@@ -1617,7 +1629,7 @@ export class GameUiController {
       fishLostCount: stars >= 2 ? 0 : (finaleCfg.starRules.maxFishLost + 1),
       starMaxFishLost: finaleCfg.starRules.maxFishLost,
       starMaxClearTimeSec: finaleCfg.starRules.maxClearTimeSec,
-      clearTimeMs: clearMs > 0 ? clearMs : finaleCfg.starRules.maxClearTimeSec * 1000,
+      clearTimeMs: clearMs > 0 ? clearMs : Math.max(1000, (finaleCfg.starRules.maxClearTimeSec - 1) * 1000),
     } as HudSnapshot);
     this.endingCriteriaBox.innerHTML = this.buildClearCriteriaHtml(syntheticHud, this.endingStarCriteria);
 
@@ -1728,6 +1740,13 @@ export class GameUiController {
     }
   }
 
+  private warmEndingVideoIfNeeded(): void {
+    if (!this.endingVideo.src || this.endingVideo.error) {
+      this.endingVideo.preload = 'auto';
+      this.endingVideo.src = endingVideoUrl;
+    }
+  }
+
   private openEndingVideoModal(fromManualReplay: boolean, hud?: HudSnapshot): void {
     retryBrokenImages(this.endingModal, 2);
     this.endingManualPreview = fromManualReplay;
@@ -1739,9 +1758,9 @@ export class GameUiController {
     this.endingModal.classList.remove('hidden');
     this.handlers.onEndingVideoState?.(true);
 
-    // 懒加载本地打包的第 10 关结局视频，绝不阻塞游戏首帧；若此前网络异常报错则允许重新载入
+    // 仅在第 10 关回看或总管半血时触发本地高清视频预缓冲；点击播放时确保就绪并重新从零播放
     if (!this.endingVideo.src || this.endingVideo.error) {
-      this.endingVideo.src = endingVideoUrl;
+      this.warmEndingVideoIfNeeded();
     }
     this.endingVideo.muted = this.soundMuted;
     this.endingVideo.currentTime = 0;
@@ -1941,6 +1960,10 @@ export class GameUiController {
     );
   }
 
+  private syncTitlePreviewTod(level: number): void {
+    this.titleModal.dataset.previewTod = level >= 10 ? 'dusk' : level >= 7 ? 'sunset' : 'day';
+  }
+
   private syncHomeStartButton(level: number, unlocked: boolean, cleared: boolean): void {
     const isFinale = level >= TOTAL_LEVELS;
     this.titleStartBtn.classList.toggle('is-locked', !unlocked);
@@ -1958,9 +1981,7 @@ export class GameUiController {
       this.titleStartBg.src = HOME_UI_ART.btnGreenWood;
       const text = cleared
         ? L(`再玩第 ${level} 关`, `Replay Lv.${level}`)
-        : level === 1
-          ? L('开始新手课', 'Start Tutorial')
-          : L(`开始第 ${level} 关`, `Play Level ${level}`);
+        : L(`开始第 ${level} 关`, `Play Stage ${level}`);
       this.titleStartLabel.textContent = text;
       this.titleStartBtn.setAttribute('aria-label', text);
     }
@@ -2037,6 +2058,7 @@ export class GameUiController {
         this.titleLeaveTimer = null;
       }
       this.titleModal.classList.remove('is-leaving', 'hidden');
+      this.syncTitleLogoDecorations();
       this.focusDefaultTitleTargetIfGamepad();
     } else if (this.currentPhase === 'playing' && !this.titleModal.classList.contains('hidden')) {
       if (!this.titleModal.classList.contains('is-leaving')) {
@@ -2046,7 +2068,7 @@ export class GameUiController {
           this.titleLeaveTimer = null;
           this.titleModal.classList.add('hidden');
           this.titleModal.classList.remove('is-leaving');
-        }, 360);
+        }, 120);
       }
     } else {
       if (this.titleLeaveTimer !== null) {
@@ -2123,13 +2145,14 @@ export class GameUiController {
     // 活封面大字 SVG Logo（Q 版艺术字，中英无缝排版）
     const logoWrap = this.titleModal.querySelector<HTMLElement>('.title-logo-wrap');
     if (logoWrap) {
-      logoWrap.setAttribute('aria-label', en ? 'Fishy Cat' : '哈基米偷鱼吃 Fishy Cat');
+      logoWrap.setAttribute('aria-label', en ? 'Fishy Cat' : '爱吃鱼的猫 Fishy Cat');
     }
     this.titleModal.querySelectorAll<SVGTextElement>('[data-role="title-logo-text"]').forEach((t) => {
-      t.textContent = en ? 'FISHY CAT' : '哈基米偷鱼吃';
+      t.textContent = en ? 'FISHY CAT' : '爱吃鱼的猫';
       t.setAttribute('font-size', en ? '94' : '96');
       t.setAttribute('letter-spacing', en ? '4' : '5');
     });
+    this.syncTitleLogoDecorations();
 
     // 活封面角标与辅助按钮无障碍提示
     const walletBadge = this.titleModal.querySelector<HTMLElement>('[data-role="title-wallet-badge"]');
@@ -2189,9 +2212,7 @@ export class GameUiController {
     if (endingEndlessLabel) {
       endingEndlessLabel.textContent = L('开启无限模式', 'Start Endless');
     }
-    const backTip = L('返回模式选择', 'Back to Modes');
-    this.backToModesBtn.setAttribute('aria-label', backTip);
-    this.backToModesBtn.setAttribute('title', backTip);
+    this.syncBackToModesButtonLabel();
 
     const helpTip = L('查看本关规则演示', 'Watch Stage Rule Demo');
     this.hudHelpBtn.setAttribute('aria-label', helpTip);
@@ -2225,6 +2246,13 @@ export class GameUiController {
       this.lastStartCountdown = -1;
       this.update(this.lastHud);
     }
+  }
+
+  private syncBackToModesButtonLabel(): void {
+    const backTip = L('返回模式选择', 'Back to Modes');
+    this.backToModesBtn.setAttribute('aria-label', backTip);
+    this.backToModesBtn.setAttribute('title', backTip);
+    this.backToModesBtn.innerHTML = `${stallCircleIconSvg('back')}<span class="home-mode-back-label">${L('模式', 'Modes')}</span>`;
   }
 
   private getAffordableLockedCatIds(state: PlayerProgressState): CatId[] {
@@ -2450,12 +2478,61 @@ export class GameUiController {
     this.applyZeroHudState();
   }
 
+  /** 按当前中/英标题真实字框与目标字（「猫」/「C」）精确对齐猫耳、首字左上小鱼角标与末字右下小猫爪印，避免字数或字体变化后飘移。 */
+  private syncTitleLogoDecorations(): void {
+    const texts = this.titleLogoSvg?.querySelectorAll<SVGTextElement>('[data-role="title-logo-text"]');
+    const topText = texts && texts.length > 0 ? texts[texts.length - 1] : null;
+    if (!topText) return;
+    try {
+      const bb = topText.getBBox();
+      if (!Number.isFinite(bb.width) || bb.width <= 120) return;
+      const en = getLocale() === 'en';
+      const raw = topText.textContent ?? '';
+      const earsEl = this.titleLogoSvg.querySelector<SVGGElement>('[data-role="title-ears"]');
+      const fishAnchorEl = this.titleLogoSvg.querySelector<SVGGElement>('[data-role="title-fish-anchor"]');
+      const pawEl = this.titleLogoSvg.querySelector<SVGGElement>('[data-role="title-paw"]');
+
+      let earCenterX = en ? bb.x + bb.width * 0.705 : bb.x + bb.width - 48;
+      try {
+        const targetIdx = en
+          ? (() => {
+              const idx = raw.toUpperCase().lastIndexOf('CAT');
+              return idx >= 0 ? idx : Math.min(6, Math.max(0, raw.length - 1));
+            })()
+          : (() => {
+              const idx = raw.lastIndexOf('猫');
+              return idx >= 0 ? idx : Math.max(0, raw.length - 1);
+            })();
+        const cb = topText.getExtentOfChar(targetIdx);
+        if (cb && Number.isFinite(cb.width) && cb.width > 8) {
+          earCenterX = cb.x + cb.width * 0.5 + (en ? 7 : 0);
+        }
+      } catch {
+        /* 兜底使用字框估算位置 */
+      }
+
+      const earTx = Math.round(earCenterX - 112.5);
+      const earTy = Math.round(bb.y - (en ? 39 : 46));
+      earsEl?.setAttribute('transform', `translate(${earTx} ${earTy})`);
+
+      const fishX = Math.round(bb.x - (en ? 28 : 30));
+      const fishY = Math.round(bb.y + (en ? 1 : -1));
+      fishAnchorEl?.setAttribute('transform', `translate(${fishX} ${fishY})`);
+
+      const pawX = Math.round(bb.x + bb.width - (en ? 10 : 8));
+      const pawY = Math.round(bb.y + bb.height + (en ? 9 : 13));
+      pawEl?.setAttribute('transform', `translate(${pawX} ${pawY}) rotate(16)`);
+    } catch {
+      /* SVG 隐藏或未挂载时保持静态默认位置 */
+    }
+  }
+
   private applySettingsModalLocale(): void {
     const title = this.settingsModal.querySelector<HTMLElement>('[data-role="settings-title"]');
     if (title) title.textContent = L('游戏设置', 'Settings');
     const langLabel = this.settingsModal.querySelector<HTMLElement>('[data-role="settings-lang-label"]');
     if (langLabel) langLabel.textContent = L('界面语言', 'Language');
-    this.settingsLangVal.textContent = getLocale() === 'en' ? 'English' : '简体中文';
+    this.settingsLangVal.innerHTML = `${globeIconSvg('lang-globe-ico')}<span>${getLocale() === 'en' ? 'English' : '简体中文'}</span>${guideSwapSvg('#6b4118')}`;
     this.settingsLangBtn.setAttribute(
       'aria-label',
       getLocale() === 'en' ? 'Switch to Chinese' : '切换为英文',
@@ -2799,6 +2876,17 @@ export class GameUiController {
       return;
     }
 
+    this.navigateMenuDirection(scope, action, active);
+  };
+
+  private navigateMenuDirection(
+    scope: {
+      kind: 'contextlost' | 'settings' | 'pause' | 'leaderboard' | 'achievements' | 'shop' | 'ending' | 'clear' | 'over' | 'title';
+      root: HTMLElement;
+    },
+    action: 'up' | 'down' | 'left' | 'right',
+    active: HTMLElement | null,
+  ): void {
     if (scope.kind === 'shop') {
       const shopClose = this.catShop.root.querySelector<HTMLElement>('[data-qa="shop-close"]');
       if (action === 'up') {
@@ -2929,6 +3017,32 @@ export class GameUiController {
     this.moveFocusWithinScope(scope.root, action === 'right' || action === 'down' ? 1 : -1);
   };
 
+  private readonly onUiClickTap = (ev: MouseEvent): void => {
+    const target = ev.target instanceof HTMLElement ? ev.target : null;
+    if (!target) return;
+    const ctrl = target.closest<HTMLElement>(
+      'button, [role="tab"], [role="button"], .mode3d-slot, .lv3d-slot, .shop-cat-card, input[type="checkbox"]',
+    );
+    if (!ctrl || ctrl.hasAttribute('disabled') || ctrl.classList.contains('is-locked')) return;
+    const qa = ctrl.dataset.qa || '';
+    if (
+      qa === 'title-start' ||
+      qa === 'btn-sound' ||
+      qa === 'clear-next' ||
+      qa === 'clear-restart' ||
+      qa === 'over-restart' ||
+      qa === 'shop-action'
+    ) {
+      return;
+    }
+    this.handlers.onUiTap?.();
+  };
+
+  private hasKeyBindingCode(code: string): boolean {
+    const kb = this.settingsState.keyBindings;
+    return Object.values(kb).includes(code);
+  }
+
   private readonly onMenuKeyDown = (event: KeyboardEvent): void => {
     const code = normalizeKeyboardCode(event);
     if (code === 'Tab') {
@@ -2940,9 +3054,19 @@ export class GameUiController {
           const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
           const idx = active ? items.indexOf(active) : -1;
           const dir = event.shiftKey ? -1 : 1;
-          const nextIdx =
-            idx < 0 ? (dir > 0 ? 0 : items.length - 1) : (idx + dir + items.length) % items.length;
-          items[nextIdx].focus();
+          let targetEl: HTMLElement;
+          if (idx < 0 && dir > 0 && scope.kind === 'title') {
+            const preferred =
+              (scope.primaryBtn && items.includes(scope.primaryBtn) ? scope.primaryBtn : null) ??
+              scope.root.querySelector<HTMLElement>('.lv3d-slot.is-active, .mode3d-slot.is-selected');
+            targetEl = preferred && items.includes(preferred) ? preferred : items[0];
+          } else {
+            const nextIdx =
+              idx < 0 ? (dir > 0 ? 0 : items.length - 1) : (idx + dir + items.length) % items.length;
+            targetEl = items[nextIdx];
+          }
+          targetEl.focus();
+          this.handlers.onUiTap?.();
           return;
         }
       }
@@ -3032,12 +3156,67 @@ export class GameUiController {
       }
     }
 
+    if (code === 'ArrowUp' || code === 'ArrowDown' || code === 'ArrowLeft' || code === 'ArrowRight') {
+      const scope = this.getTopInteractiveScope();
+      if (scope) {
+        const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        const isHoriz = code === 'ArrowLeft' || code === 'ArrowRight';
+        const isRangeHoriz =
+          target instanceof HTMLInputElement && target.type === 'range' && isHoriz;
+        if (!isRangeHoriz) {
+          const dockEl =
+            scope.kind === 'title' ? this.titleModal.querySelector<HTMLElement>('[data-role="title-dock"]') : null;
+          const inTitleAuxBar =
+            scope.kind === 'title' &&
+            Boolean(activeEl && (this.homeCornerActions.contains(activeEl) || dockEl?.contains(activeEl)));
+          // shop 与 title 中部卡片/轮播已自带左右切换监听，仅在顶/底栏或其余弹窗由统一方向导航接管，避免连跳
+          const deferToWidgetSelf =
+            scope.kind === 'shop' || (scope.kind === 'title' && isHoriz && !inTitleAuxBar);
+          if (!deferToWidgetSelf) {
+            event.preventDefault();
+            if (scope.kind === 'title' && isHoriz && inTitleAuxBar) {
+              event.stopImmediatePropagation();
+            }
+            const navDir =
+              code === 'ArrowUp'
+                ? 'up'
+                : code === 'ArrowDown'
+                  ? 'down'
+                  : code === 'ArrowLeft'
+                    ? 'left'
+                    : 'right';
+            this.navigateMenuDirection(scope, navDir, activeEl);
+            this.handlers.onUiTap?.();
+            return;
+          }
+          this.handlers.onUiTap?.();
+        }
+      }
+    }
+
     if (target && /^(INPUT|TEXTAREA|SELECT|BUTTON|VIDEO)$/.test(target.tagName)) {
       return;
     }
 
     if (code === 'KeyM') {
       this.toggleSound(true);
+      return;
+    }
+    if (
+      code === 'KeyR' &&
+      this.currentPhase === 'playing' &&
+      !this.lastHud?.guide.active &&
+      !this.settingsVisible &&
+      !this.pauseExitVisible &&
+      !this.catShop.isVisible() &&
+      !this.leaderboard.isVisible() &&
+      !this.achievementsPanel.isVisible() &&
+      !this.endingVisible &&
+      !this.hasKeyBindingCode('KeyR')
+    ) {
+      event.preventDefault();
+      this.handlers.onUiTap?.();
+      this.handlers.onRestart();
       return;
     }
     if (
@@ -3256,24 +3435,43 @@ export class GameUiController {
     this.currentPhase = hud.phase;
     this.lastHudLevel = hud.level;
     this.lastHudMode = hud.mode;
+    if (hud.phase === 'title') {
+      this.syncTitlePreviewTod(hud.level);
+    }
 
     const cinematicCut = hud.inFinaleCutscene || Boolean(hud.bossIntroActive);
     const isPlaying = hud.phase === 'playing' && !cinematicCut;
     const isEndless = hud.mode === 'endless';
-    if (prevLevel !== hud.level || hud.bossIntroActive) {
-      if (this.toastHideTimer !== null) {
-        window.clearTimeout(this.toastHideTimer);
-        this.toastHideTimer = null;
+    const chasing = hud.chasingCount > 0;
+    const hideCalmBossAggro = Boolean(hud.isBossLevel) && hud.hate <= 0 && !chasing;
+    if (prevLevel !== hud.level || hud.bossIntroActive || cinematicCut || hud.phase !== 'playing') {
+      if (prevLevel !== hud.level || hud.bossIntroActive) {
+        if (this.toastHideTimer !== null) {
+          window.clearTimeout(this.toastHideTimer);
+          this.toastHideTimer = null;
+        }
+        if (this.toastOutTimer !== null) {
+          window.clearTimeout(this.toastOutTimer);
+          this.toastOutTimer = null;
+        }
+        this.toastEl.classList.add('hidden');
       }
-      if (this.toastOutTimer !== null) {
-        window.clearTimeout(this.toastOutTimer);
-        this.toastOutTimer = null;
+      if (this.audioCueTimer !== null) {
+        window.clearTimeout(this.audioCueTimer);
+        this.audioCueTimer = null;
       }
-      this.toastEl.classList.add('hidden');
+      this.audioCueEl.classList.add('hidden');
+      this.audioCueEl.classList.remove('is-active', 'is-active-alt');
+      if (this.hitEdgeArcTimer !== null) {
+        window.clearTimeout(this.hitEdgeArcTimer);
+        this.hitEdgeArcTimer = null;
+      }
+      this.hitEdgeArcEl.classList.add('hidden');
+      this.hitEdgeArcEl.classList.remove('is-active', 'is-active-alt');
     }
     this.hudBar.classList.toggle('hidden', hud.phase !== 'playing' || Boolean(hud.bossIntroActive));
     this.hudBar.classList.toggle('is-finale', hud.inFinaleCutscene);
-    this.hudAggroCard.classList.toggle('hidden', cinematicCut);
+    this.hudAggroCard.classList.toggle('hidden', cinematicCut || hideCalmBossAggro);
     this.controlsHint.classList.toggle('hidden', !isPlaying || hud.guide.active || hud.onWall);
     this.applyZeroHudState();
 
@@ -3396,7 +3594,14 @@ export class GameUiController {
     if (showBossBar) {
       const maxHp = Math.max(1, hud.bossMaxHp ?? 10);
       const hp = Math.max(0, Math.min(maxHp, hud.bossHp ?? maxHp));
-      this.hudBossLabel.textContent = L('鱼市总管', 'Market Boss');
+      if (hp <= Math.ceil(maxHp * 0.5)) {
+        this.warmEndingVideoIfNeeded();
+      }
+      const isStaggered = Boolean(hud.bossActive && hud.bossState === 'staggered');
+      this.hudBossBar.classList.toggle('is-staggered', isStaggered);
+      this.hudBossLabel.textContent = isStaggered
+        ? L('鱼市总管 · 击退硬直', 'Market Boss · Staggered')
+        : L('鱼市总管', 'Market Boss');
       const hpText = `${hp}/${maxHp}`;
       if (this.hudBossVal.textContent !== hpText) this.hudBossVal.textContent = hpText;
       this.hudBossFill.style.width = `${((hp / maxHp) * 100).toFixed(1)}%`;
@@ -3411,7 +3616,7 @@ export class GameUiController {
       this.lastBossHpDisplayed = hp;
     } else {
       this.lastBossHpDisplayed = -1;
-      this.hudBossBar.classList.remove('is-hit');
+      this.hudBossBar.classList.remove('is-hit', 'is-staggered');
     }
 
     // ── 局内极简实时三星进度胶囊（第 2~10 关游玩时位于顶部中央计时器/血条正下方） ──
@@ -3422,13 +3627,13 @@ export class GameUiController {
       const lost = Math.max(0, hud.fishLostCount ?? 0);
       const maxLost = Math.max(0, hud.starMaxFishLost ?? 1);
       const minRem = Math.max(0, hud.starMinRemainingSec ?? 0);
-      const maxSec = Math.max(0, hud.starMaxClearTimeSec ?? 60);
+      const maxSec = Math.max(0, hud.starMaxClearTimeSec ?? 40);
       const goalTarget = Math.max(1, isBossLevel ? hud.bossMaxHp ?? 10 : hud.targetFish);
       const goalCur = Math.min(goalTarget, isBossLevel ? hud.bossHits ?? 0 : hud.bankedFish);
       const star1Met = goalCur >= goalTarget;
       const star2Lost = lost > maxLost;
       const star3Lost = isBossLevel
-        ? hud.elapsedMs > maxSec * 1000
+        ? hud.elapsedMs >= maxSec * 1000
         : minRem > 0 && hud.timeRemaining < minRem;
 
       if (hud.elapsedMs < 220) {
@@ -3461,7 +3666,7 @@ export class GameUiController {
 
         c3.classList.toggle('is-alive', !star3Lost);
         c3.classList.toggle('is-lost', star3Lost);
-        c3.innerHTML = `${celebrationStarSvg('hud-track-star')}<span>${isBossLevel ? `≤${maxSec}s` : `≥${minRem}s`}</span>`;
+        c3.innerHTML = `${celebrationStarSvg('hud-track-star')}<span>${isBossLevel ? `<${maxSec}s` : `≥${minRem}s`}</span>`;
       }
     } else if (this.lastHudStarsKey !== '') {
       this.lastHudStarsKey = '';
@@ -3474,7 +3679,11 @@ export class GameUiController {
     let mechKey = '';
     let mechTone = '';
     if (isPlaying && !hud.inFinaleCutscene && hud.startCountdown < 0) {
-      if (hud.bossActive && hud.bossState === 'windup') {
+      if (hud.endlessBossQuakeActive) {
+        mechKey = `endless-boss-quake|${langKey}`;
+        mechHtml = `${hudIconHtml('bolt', 'mech-ico')}<span>${L('大地晃动！鱼市总管来袭', 'Quake! Market Boss Incoming')}</span>`;
+        mechTone = 'boss';
+      } else if (hud.bossActive && hud.bossState === 'windup') {
         if (hud.bossAttack === 'charge') {
           mechKey = `boss-windup-charge|${langKey}`;
           mechHtml = `${hudIconHtml('bolt', 'mech-ico')}<span>${L('总管怒吼蓄力！准备高速冲锋', 'Boss Charging! Brace for sprint!')}</span>`;
@@ -3514,11 +3723,14 @@ export class GameUiController {
         mechKey = `net-warn|${langKey}`;
         mechHtml = `${uiGlyphSvg('net', 'mech-ico')}<span>${L('鱼贩红圈撒网预警！可踩果蔬打断', 'Net Warning! Dodge or counter!')}</span>`;
         mechTone = 'warn';
-      } else if (hud.bossActive) {
+      } else if (
+        hud.bossActive &&
+        (hud.elapsedMs < 4600 || (isEndless && hud.elapsedMs >= 40000 && hud.elapsedMs < 45500))
+      ) {
         mechKey = `boss-active|${isBossLevel ? 'boss' : 'chase'}|${langKey}`;
         mechHtml = `${hudIconHtml('fish', 'mech-ico')}<span>${
           isBossLevel
-            ? L('偷鱼上墙送回扣总管血！果蔬可击退他', 'Bank fish to hurt Boss! Produce pushes him back!')
+            ? L('偷鱼上墙送回扣总管血！果蔬可击退他', 'Bank fish to hurt Boss · Produce pushes back')
             : L('鱼市总管追击中', 'Market Boss Chasing')
         }</span>`;
         mechTone = 'boss';
@@ -3550,11 +3762,11 @@ export class GameUiController {
         this.startCountdownNum.classList.toggle('is-go', hud.startCountdown === 0);
         const maxLost = Math.max(0, hud.starMaxFishLost ?? 1);
         const minRem = Math.max(0, hud.starMinRemainingSec ?? 0);
-        const maxSec = Math.max(0, hud.starMaxClearTimeSec ?? 60);
+        const maxSec = Math.max(0, hud.starMaxClearTimeSec ?? 40);
         this.startCountdownGoal.innerHTML = isEndless
           ? `${hudIconHtml('bolt', 'cd-ico')}<span>∞</span><span class="cd-sep">·</span>${hudIconHtml('fish', 'cd-ico')}${hudArrowHtml('up', 'cd-arrow')}`
           : isBossLevel
-            ? `<span>Lv.${hud.level}</span><span class="cd-sep">·</span>${hudIconHtml('fish', 'cd-ico')}<span>${L(`偷鱼扣总管 ${hud.bossMaxHp ?? 10}血`, `Drain ${hud.bossMaxHp ?? 10} Boss HP`)}</span><span class="cd-sep">·</span><span class="cd-star-req">${celebrationStarSvg('cd-star-ico')}<span>${L(`3★：丢鱼≤${maxLost} · ≤${maxSec}s`, `3★: Drop≤${maxLost} · ≤${maxSec}s`)}</span></span>`
+            ? `<span>Lv.${hud.level}</span><span class="cd-sep">·</span>${hudIconHtml('fish', 'cd-ico')}<span>${L(`偷鱼扣总管 ${hud.bossMaxHp ?? 10}血`, `Drain ${hud.bossMaxHp ?? 10} Boss HP`)}</span><span class="cd-sep">·</span><span class="cd-star-req">${celebrationStarSvg('cd-star-ico')}<span>${L(`3★：丢鱼≤${maxLost} · <${maxSec}s`, `3★: Drop≤${maxLost} · <${maxSec}s`)}</span></span>`
             : `<span>Lv.${hud.level}</span><span class="cd-sep">·</span>${hudIconHtml('fish', 'cd-ico')}<span>${L(`送回 ${hud.targetFish} 条`, `Bank ${hud.targetFish}`)}</span>${minRem > 0 ? `<span class="cd-sep">·</span><span class="cd-star-req">${celebrationStarSvg('cd-star-ico')}<span>${L(`3★：丢鱼≤${maxLost} · 剩≥${minRem}s`, `3★: Drop≤${maxLost} · ≥${minRem}s`)}</span></span>` : hud.timeLimitSec > 0 ? `<span class="cd-sep">·</span>${hudIconHtml('clock', 'cd-ico')}<span>${hud.timeLimitSec}s</span>` : ''}`;
         this.replayAnimation(this.startCountdownNum, 'pop');
       }
@@ -3587,40 +3799,50 @@ export class GameUiController {
       this.hateFill.style.width = hateText;
     }
     this.hateFill.classList.toggle('high', hud.hate >= 70);
-    const showCarry = Boolean(hud.mouthItem);
+    const showCarry = isPlaying;
     this.carryPill.classList.toggle('hidden', !showCarry);
-    if (showCarry && hud.mouthItem) {
-      const wallSafe = hud.onWall && hud.mouthFull;
+    if (showCarry) {
       const cap = Math.max(1, hud.stealCapacity ?? 3);
-      const key = `${hud.mode}|${hud.mouthItem}|${hud.carriedFish}|${cap}|${hud.breadCount}|${hud.outrageActive ? 1 : 0}|${wallSafe ? 1 : 0}|${langKey}`;
-      if (this.carryPill.dataset.carryKey !== key) {
-        this.carryPill.dataset.carryKey = key;
-        if (hud.outrageActive) {
-          this.carryPill.innerHTML = `${uiGlyphSvg('fire', 'carry-ico')}<span>${L('叼满！快上墙', 'Full — Climb!')}</span>`;
-          this.carryPill.classList.add('is-outrage');
-          this.carryPill.classList.remove('is-wall-safe', 'is-golden');
-        } else if (wallSafe) {
-          this.carryPill.innerHTML = `${uiGlyphSvg('shield', 'carry-ico')}<span>${L('墙上安全', 'Wall Safe')}</span>`;
-          this.carryPill.classList.add('is-wall-safe');
-          this.carryPill.classList.remove('is-outrage', 'is-golden');
-        } else {
-          const itemIco = hud.mouthItem === 'bread' ? uiGlyphSvg('bread', 'carry-ico') : hudIconHtml('fish', 'carry-ico');
-          const label =
-            hud.mouthItem === 'bread'
-              ? L('面包护盾', 'Bread')
-              : hud.mouthItem === 'gold'
-                ? L('金鱼 ×2', 'Gold ×2')
-                : L('嘴里', 'Mouth');
-          const capPart = hud.carriedFish > 0 ? `<span class="carry-cap">${hud.carriedFish}/${cap}</span>` : '';
-          const breadPart = hud.breadCount > 0 ? `<span class="carry-bread">${uiGlyphSvg('bread', 'carry-ico')}${hud.breadCount}</span>` : '';
-          this.carryPill.innerHTML = `${itemIco}<span>${label}</span>${capPart}${breadPart}`;
-          this.carryPill.classList.remove('is-outrage', 'is-wall-safe');
-          this.carryPill.classList.toggle('is-golden', hud.mouthItem === 'gold');
+      if (hud.mouthItem) {
+        const wallSafe = hud.onWall && hud.mouthFull;
+        const key = `${hud.mode}|${hud.mouthItem}|${hud.carriedFish}|${cap}|${hud.breadCount}|${hud.outrageActive ? 1 : 0}|${wallSafe ? 1 : 0}|${langKey}`;
+        if (this.carryPill.dataset.carryKey !== key) {
+          this.carryPill.dataset.carryKey = key;
+          this.carryPill.classList.remove('is-empty');
+          if (hud.outrageActive) {
+            this.carryPill.innerHTML = `${uiGlyphSvg('fire', 'carry-ico')}<span>${L('叼满！快上墙', 'Full — Climb!')}</span>`;
+            this.carryPill.classList.add('is-outrage');
+            this.carryPill.classList.remove('is-wall-safe', 'is-golden');
+          } else if (wallSafe) {
+            this.carryPill.innerHTML = `${uiGlyphSvg('shield', 'carry-ico')}<span>${L('墙上安全', 'Wall Safe')}</span>`;
+            this.carryPill.classList.add('is-wall-safe');
+            this.carryPill.classList.remove('is-outrage', 'is-golden');
+          } else {
+            const itemIco = hud.mouthItem === 'bread' ? uiGlyphSvg('bread', 'carry-ico') : hudIconHtml('fish', 'carry-ico');
+            const label =
+              hud.mouthItem === 'bread'
+                ? L('面包护盾', 'Bread')
+                : hud.mouthItem === 'gold'
+                  ? L('金鱼 ×2', 'Gold ×2')
+                  : L('嘴里', 'Mouth');
+            const capPart = hud.carriedFish > 0 ? `<span class="carry-cap">${hud.carriedFish}/${cap}</span>` : '';
+            const breadPart = hud.breadCount > 0 ? `<span class="carry-bread">${uiGlyphSvg('bread', 'carry-ico')}${hud.breadCount}</span>` : '';
+            this.carryPill.innerHTML = `${itemIco}<span>${label}</span>${capPart}${breadPart}`;
+            this.carryPill.classList.remove('is-outrage', 'is-wall-safe');
+            this.carryPill.classList.toggle('is-golden', hud.mouthItem === 'gold');
+          }
+        }
+      } else {
+        const emptyKey = `empty|${hud.mode}|${cap}|${langKey}`;
+        if (this.carryPill.dataset.carryKey !== emptyKey) {
+          this.carryPill.dataset.carryKey = emptyKey;
+          this.carryPill.classList.add('is-empty');
+          this.carryPill.classList.remove('is-outrage', 'is-wall-safe', 'is-golden');
+          this.carryPill.innerHTML = `${hudIconHtml('paw', 'carry-ico')}<span>${L(`空嘴 0/${cap}`, `Mouth 0/${cap}`)}</span>`;
         }
       }
     }
 
-    const chasing = hud.chasingCount > 0;
     this.hudAggroCard.classList.toggle('is-calm', hud.hate <= 0 && !chasing);
     this.chaseBox.classList.toggle('hidden', !chasing);
     if (chasing) {
@@ -3794,7 +4016,7 @@ export class GameUiController {
       this.speedFx.classList.toggle('is-active', speed > 0.04);
     }
 
-    const layoutKey = `${hud.phase}|${hud.mode}|${chasing ? 1 : 0}|${hud.mouthItem ? 1 : 0}|${hud.onWall ? 1 : 0}|${showTimer ? 1 : 0}|${showBossBar ? 1 : 0}|${hud.guide.active ? 1 : 0}|${this.catShop.isVisible() ? 1 : 0}|${this.leaderboard.isVisible() ? 1 : 0}|${this.achievementsPanel.isVisible() ? 1 : 0}|${this.pauseExitVisible ? 1 : 0}|${this.endingVisible ? 1 : 0}`;
+    const layoutKey = `${hud.phase}|${hud.mode}|${chasing ? 1 : 0}|${hideCalmBossAggro ? 1 : 0}|${hud.mouthItem ? 1 : 0}|${hud.onWall ? 1 : 0}|${showTimer ? 1 : 0}|${showBossBar ? 1 : 0}|${mechHtml ? 1 : 0}|${!this.hudStarTrack.classList.contains('hidden') ? 1 : 0}|${hud.guide.active ? 1 : 0}|${this.catShop.isVisible() ? 1 : 0}|${this.leaderboard.isVisible() ? 1 : 0}|${this.achievementsPanel.isVisible() ? 1 : 0}|${this.pauseExitVisible ? 1 : 0}|${this.endingVisible ? 1 : 0}`;
     if (layoutKey !== this.lastLayoutKey && this.lastViewportW > 0 && this.lastViewportH > 0) {
       this.lastLayoutKey = layoutKey;
       this.updateLayout(this.lastViewportW, this.lastViewportH);
@@ -3939,23 +4161,24 @@ export class GameUiController {
       const minTopLogic = -Math.floor(logical.offsetY / scale) + 24;
       const statsTopLogic = Math.max(minTopLogic, topTargetLogic);
 
-      // 竖屏顶部：左上（得分面板） + 右上（问号规则回看 + 退出按钮置于商贩怒气上方，不重叠且底边齐平）
+      // 竖屏顶部：左上（得分面板） + 右上（问号规则回看 + 退出按钮置于商贩怒气上方，严格同步左右视口安全边）
+      const statsLeftLogic = Math.max(20, Math.ceil((insets.left + 12 - logical.offsetX) / scale));
       this.hudStatsCard.style.top = `${statsTopLogic}px`;
+      this.hudStatsCard.style.left = `${statsLeftLogic}px`;
       const exitRightLogic = Math.max(20, Math.ceil((insets.right + 12 - logical.offsetX) / scale));
       this.hudTopActions.style.top = `${statsTopLogic}px`;
       this.hudTopActions.style.right = `${exitRightLogic}px`;
-      const exitHeightLogic = Math.max(56, this.hudTopActions.offsetHeight || 72);
-      const aggroTopLogic = statsTopLogic + exitHeightLogic + (this.platform === 'mobile' ? 10 : 12);
+      const exitHeightLogic = Math.max(66, this.hudTopActions.offsetHeight || 74);
+      const aggroTopLogic = statsTopLogic + exitHeightLogic + (this.platform === 'mobile' ? 22 : 16);
       this.hudAggroCard.style.top = `${aggroTopLogic}px`;
+      this.hudAggroCard.style.right = `${exitRightLogic}px`;
       const statsHeightLogic = Math.max(92, this.hudStatsCard.offsetHeight || 100);
-      if (this.platform === 'mobile') {
-        const targetAggroH = Math.round(statsTopLogic + statsHeightLogic - aggroTopLogic);
-        if (targetAggroH > 64) {
-          this.hudAggroCard.style.minHeight = `${targetAggroH}px`;
-        }
-      }
-      const aggroHeightLogic = Math.max(72, this.hudAggroCard.offsetHeight || 84);
-      let maxTopBottom = Math.max(statsTopLogic + statsHeightLogic, aggroTopLogic + aggroHeightLogic);
+      const aggroVisible = !this.hudAggroCard.classList.contains('hidden');
+      const aggroHeightLogic = aggroVisible ? Math.max(72, this.hudAggroCard.offsetHeight || 84) : 0;
+      let maxTopBottom = Math.max(
+        statsTopLogic + statsHeightLogic,
+        aggroVisible ? aggroTopLogic + aggroHeightLogic : statsTopLogic + exitHeightLogic,
+      );
 
       const centerTopEl = !this.hudBossBar.classList.contains('hidden')
         ? this.hudBossBar
@@ -3965,9 +4188,11 @@ export class GameUiController {
       if (centerTopEl) {
         const timerH = Math.max(50, centerTopEl.offsetHeight || 56);
         const timerW = Math.max(150, centerTopEl.offsetWidth || 180);
-        const statsRight = (this.hudStatsCard.offsetLeft || 20) + (this.hudStatsCard.offsetWidth || 416);
+        const statsRight = statsLeftLogic + (this.hudStatsCard.offsetWidth || 390);
         const exitLeft = logical.logicW - exitRightLogic - (this.hudTopActions.offsetWidth || 256);
-        const aggroLeft = logical.logicW - exitRightLogic - (this.hudAggroCard.offsetWidth || 416);
+        const aggroLeft = aggroVisible
+          ? logical.logicW - exitRightLogic - (this.hudAggroCard.offsetWidth || 380)
+          : Infinity;
         const timerLeft = (logical.logicW - timerW) * 0.5;
         const timerRight = timerLeft + timerW;
         const fitsCenterTop =
@@ -4044,7 +4269,10 @@ export class GameUiController {
       this.hudAggroCard.style.right = `${aggroRightLogic}px`;
 
       const statsBottom = statsTopLogic + Math.max(108, this.hudStatsCard.offsetHeight || 118);
-      const aggroBottom = aggroTopLogic + Math.max(72, this.hudAggroCard.offsetHeight || 84);
+      const aggroVisible = !this.hudAggroCard.classList.contains('hidden');
+      const aggroBottom = aggroVisible
+        ? aggroTopLogic + Math.max(72, this.hudAggroCard.offsetHeight || 84)
+        : exitTopLogic + exitHeightLogic;
       const centerLandscapeEl = !this.hudBossBar.classList.contains('hidden')
         ? this.hudBossBar
         : !this.hudTimerPill.classList.contains('hidden')
@@ -4061,58 +4289,81 @@ export class GameUiController {
       : !this.hudTimerPill.classList.contains('hidden')
         ? this.hudTimerPill
         : null;
-    let centerAnchorEl: HTMLElement | null = activeCenterEl;
-    if (!this.hudStarTrack.classList.contains('hidden')) {
-      const centerBottom = activeCenterEl
-        ? (parseFloat(activeCenterEl.style.top || '32') || 32) +
-          Math.max(52, activeCenterEl.offsetHeight || 58)
-        : 32;
-      const starTrackTop = isPortrait
-        ? Math.max(hudBottomLogic + 6, centerBottom + 6)
-        : Math.max(centerBottom + 6, 32);
-      this.hudStarTrack.style.top = `${starTrackTop}px`;
-      const starTrackH = Math.max(30, this.hudStarTrack.offsetHeight || 34);
-      hudBottomLogic = Math.max(hudBottomLogic, starTrackTop + starTrackH);
-      centerAnchorEl = this.hudStarTrack;
-    }
-    if (!this.hudMechanicPill.classList.contains('hidden')) {
-      const anchorRectTop = centerAnchorEl
-        ? parseFloat(centerAnchorEl.style.top || '32') || 32
-        : 32;
-      const anchorHeight = centerAnchorEl
-        ? Math.max(30, centerAnchorEl.offsetHeight || 58)
-        : 0;
-      const mechTop = isPortrait
-        ? hudBottomLogic + 6
-        : Math.max(anchorRectTop + anchorHeight + 6, 32);
-      this.hudMechanicPill.style.top = `${mechTop}px`;
-      hudBottomLogic = Math.max(hudBottomLogic, mechTop + 34);
+    const mechVisible = !this.hudMechanicPill.classList.contains('hidden');
+    // 竖屏弹出高优先级事件警报时临时折叠居中三星子条件条，避免中轴纵向叠 4 层压视野
+    this.hudStarTrack.classList.toggle('is-mech-suppressed', isPortrait && mechVisible);
+
+    const starTrackVisible =
+      !this.hudStarTrack.classList.contains('hidden') &&
+      !this.hudStarTrack.classList.contains('is-mech-suppressed');
+    if (starTrackVisible) {
+      if (isPortrait) {
+        const centerBottom = activeCenterEl
+          ? (parseFloat(activeCenterEl.style.top || '32') || 32) +
+            Math.max(52, activeCenterEl.offsetHeight || 58)
+          : 32;
+        const starTrackTop = Math.max(hudBottomLogic + 4, centerBottom + 4);
+        this.hudStarTrack.style.left = '';
+        this.hudStarTrack.style.transform = '';
+        this.hudStarTrack.style.top = `${starTrackTop}px`;
+        const starTrackH = Math.max(28, this.hudStarTrack.offsetHeight || 32);
+        hudBottomLogic = Math.max(hudBottomLogic, starTrackTop + starTrackH);
+      } else {
+        // 桌面/横屏态下将实时三星追踪移至左上得分牌正下方左对齐，解放中轴顶部远景视野
+        const statsLeft = parseFloat(this.hudStatsCard.style.left || '32') || 32;
+        const statsTop = parseFloat(this.hudStatsCard.style.top || '32') || 32;
+        const statsH = Math.max(108, this.hudStatsCard.offsetHeight || 118);
+        const starTrackTop = statsTop + statsH + 6;
+        this.hudStarTrack.style.left = `${statsLeft}px`;
+        this.hudStarTrack.style.transform = 'none';
+        this.hudStarTrack.style.top = `${starTrackTop}px`;
+        const starTrackH = Math.max(28, this.hudStarTrack.offsetHeight || 32);
+        hudBottomLogic = Math.max(hudBottomLogic, starTrackTop + starTrackH);
+      }
+    } else {
+      this.hudStarTrack.style.left = '';
+      this.hudStarTrack.style.transform = '';
     }
 
-    // 3. 第一关引导胶囊、飘字吐司与末 10 秒冲刺大字紧跟顶部 HUD 下沿；PC 按键提示锚定左下角安全区
+    let centerBottomLogic = activeCenterEl
+      ? (parseFloat(activeCenterEl.style.top || '32') || 32) +
+        Math.max(52, activeCenterEl.offsetHeight || 58)
+      : 32;
+    if (isPortrait && starTrackVisible) {
+      const stTop = parseFloat(this.hudStarTrack.style.top || '32') || 32;
+      centerBottomLogic = Math.max(centerBottomLogic, stTop + Math.max(28, this.hudStarTrack.offsetHeight || 32));
+    }
+    if (mechVisible) {
+      const mechTop = isPortrait
+        ? hudBottomLogic + 4
+        : Math.max(centerBottomLogic + 5, 32);
+      this.hudMechanicPill.style.top = `${mechTop}px`;
+      const mechH = Math.max(28, this.hudMechanicPill.offsetHeight || 32);
+      centerBottomLogic = mechTop + mechH;
+      hudBottomLogic = Math.max(hudBottomLogic, centerBottomLogic);
+    }
+
+    // 3. 第一关引导胶囊、飘字吐司与末 10 秒冲刺大字紧跟顶部 HUD 下沿；若中轴宽度足够则优先贴近中央锚点减少视野下压
     const subHudTop = Math.max(isPortrait ? 252 : 164, hudBottomLogic + 14);
-    // 新手引导卡片优先贴在顶部倒计时胶囊正下方（不挡小猫）；与左右 HUD 卡片横向冲突时才退回 HUD 下沿
-    let guideTop = subHudTop;
-    if (activeCenterEl) {
-      const timerTop = parseFloat(activeCenterEl.style.top || '') || 32;
-      let anchorBottom = timerTop + Math.max(52, activeCenterEl.offsetHeight || 76);
-      if (!this.hudMechanicPill.classList.contains('hidden')) {
-        const mechTop = parseFloat(this.hudMechanicPill.style.top || '') || anchorBottom;
-        anchorBottom = Math.max(anchorBottom, mechTop + Math.max(30, this.hudMechanicPill.offsetHeight || 34));
-      }
-      const size = this.guideOverlay.getBannerSize();
-      const bannerW = size.w > 0 ? size.w : 640;
-      const bannerH = size.h > 0 ? size.h : 120;
-      const candTop = anchorBottom + 10;
-      const candBottom = candTop + bannerH;
-      const bannerLeft = (logical.logicW - bannerW) * 0.5;
-      const bannerRight = bannerLeft + bannerW;
+    const fitsCenterRow = (w: number, h: number, candTop: number): boolean => {
+      const candLeft = (logical.logicW - w) * 0.5;
+      const candRight = candLeft + w;
+      const candBottom = candTop + h;
       const overlaps = (el: HTMLElement): boolean => {
         if (!el.offsetWidth || !el.offsetHeight) return false;
         const l = el.offsetLeft, r = l + el.offsetWidth, t = el.offsetTop, b = t + el.offsetHeight;
-        return r + 12 > bannerLeft && l - 12 < bannerRight && b + 8 > candTop && t - 8 < candBottom;
+        return r + 12 > candLeft && l - 12 < candRight && b + 8 > candTop && t - 8 < candBottom;
       };
-      if (![this.hudStatsCard, this.hudAggroCard, this.hudTopActions].some(overlaps)) {
+      return ![this.hudStatsCard, this.hudStarTrack, this.hudAggroCard, this.hudTopActions].some(overlaps);
+    };
+
+    let guideTop = subHudTop;
+    if (activeCenterEl) {
+      const size = this.guideOverlay.getBannerSize();
+      const bannerW = size.w > 0 ? size.w : 640;
+      const bannerH = size.h > 0 ? size.h : 120;
+      const candTop = centerBottomLogic + 10;
+      if (fitsCenterRow(bannerW, bannerH, candTop)) {
         guideTop = candTop;
       }
     }
@@ -4124,7 +4375,16 @@ export class GameUiController {
     this.controlsHint.style.left = `${bottomHintLeftLogic}px`;
     this.controlsHint.style.bottom = `${bottomHintBottomLogic}px`;
 
-    this.toastEl.style.top = `${subHudTop}px`;
+    let toastTop = subHudTop;
+    if (!isPortrait && activeCenterEl) {
+      const toastW = Math.max(320, this.toastEl.offsetWidth || 540);
+      const toastH = Math.max(40, this.toastEl.offsetHeight || 48);
+      const candToastTop = centerBottomLogic + 8;
+      if (fitsCenterRow(toastW, toastH, candToastTop)) {
+        toastTop = candToastTop;
+      }
+    }
+    this.toastEl.style.top = `${toastTop}px`;
     this.finalTenLayer.style.top = `${Math.max(isPortrait ? 380 : 210, subHudTop + 10)}px`;
 
     // 4. 活封面、猫舍与全部模态弹窗统一 0px 精准居中 + 安全区对称避让
@@ -4464,7 +4724,7 @@ export class GameUiController {
   }
 
   showDamageArc(dir: DamageDirection, heavy: boolean): void {
-    if (this.currentPhase !== 'playing') return;
+    if (this.currentPhase !== 'playing' || this.lastHud?.bossIntroActive || this.lastHud?.inFinaleCutscene) return;
     if (this.hitEdgeArcTimer !== null) {
       window.clearTimeout(this.hitEdgeArcTimer);
       this.hitEdgeArcTimer = null;
@@ -4483,6 +4743,47 @@ export class GameUiController {
       this.hitEdgeArcEl.classList.add('hidden');
       this.hitEdgeArcEl.classList.remove('is-active', 'is-active-alt');
     }, 340);
+  }
+
+  /** 为静音或听障玩家提供视野边缘声源方位视觉角标（哨声追击 / 高抛渔网预警） */
+  showAudioVisualCue(kind: AudioVisualCueKind, side: AudioVisualCueSide): void {
+    if (
+      this.currentPhase !== 'playing' ||
+      this.settingsState.zeroHud ||
+      this.lastHud?.bossIntroActive ||
+      this.lastHud?.inFinaleCutscene
+    ) {
+      return;
+    }
+    if (this.audioCueTimer !== null) {
+      window.clearTimeout(this.audioCueTimer);
+      this.audioCueTimer = null;
+    }
+    const label =
+      kind === 'net'
+        ? L('来网', 'Net!')
+        : L('吹哨', 'Alert!');
+    const arrow = side === 'left' ? '◀' : side === 'right' ? '▶' : '▾';
+    const iconSvg =
+      kind === 'net'
+        ? hudIconHtml('anger', 'audio-cue-ico')
+        : hudIconHtml('anger', 'audio-cue-ico');
+    this.audioCueEl.innerHTML =
+      side === 'right'
+        ? `${iconSvg}<span>${label}</span><span class="audio-cue-arr">${arrow}</span>`
+        : `<span class="audio-cue-arr">${arrow}</span>${iconSvg}<span>${label}</span>`;
+    const prevAnim = this.audioCueEl.classList.contains('is-active')
+      ? ' is-active'
+      : this.audioCueEl.classList.contains('is-active-alt')
+        ? ' is-active-alt'
+        : '';
+    this.audioCueEl.className = `audio-visual-cue is-${kind} is-${side}${prevAnim}`;
+    this.replayAnimation(this.audioCueEl, 'is-active');
+    this.audioCueTimer = window.setTimeout(() => {
+      this.audioCueTimer = null;
+      this.audioCueEl.classList.add('hidden');
+      this.audioCueEl.classList.remove('is-active', 'is-active-alt');
+    }, 1250);
   }
 
   showToast(toast: ToastNotice): void {
@@ -4569,11 +4870,11 @@ export class GameUiController {
     let row3Label: string;
     let row3Val: string;
     if (isBoss) {
-      const maxSec = Math.max(1, hud.starMaxClearTimeSec ?? 60);
+      const maxSec = Math.max(1, hud.starMaxClearTimeSec ?? 40);
       const usedSec = Math.max(0, hud.clearTimeMs / 1000);
       const usedStr = usedSec.toFixed(1);
       const overStr = Math.max(0.1, usedSec - maxSec).toFixed(1);
-      row3Label = L(`用时 ≤ ${maxSec}s`, `Time ≤ ${maxSec}s`);
+      row3Label = L(`用时 < ${maxSec}s`, `Time < ${maxSec}s`);
       row3Val = criteria[2]
         ? L(`耗时 ${usedStr}s`, `${usedStr}s`)
         : L(`${usedStr}s（超 ${overStr}s）`, `${usedStr}s (+${overStr}s)`);
@@ -4593,12 +4894,31 @@ export class GameUiController {
       { idx: 2, ok: criteria[1], label: row2Label, val: row2Val },
       { idx: 3, ok: criteria[2], label: row3Label, val: row3Val },
     ];
-    return rows
-      .map(
-        (r) =>
-          `<div class="clear-criteria-row ${r.ok ? 'is-met' : 'is-miss'}" data-star-row="${r.idx}">${celebrationStarSvg('crit-star-ico')}<span class="crit-label">${r.label}</span><span class="crit-val">${r.val}</span><span class="crit-badge">${r.ok ? '✓' : '✗'}</span></div>`,
-      )
-      .join('');
+    let nudgeHtml = '';
+    if ((!criteria[1] || !criteria[2]) && hud.level >= 2 && hud.level < TOTAL_LEVELS) {
+      const gaps: string[] = [];
+      if (!criteria[1]) {
+        const dropExcess = Math.max(1, lost - maxLost);
+        gaps.push(L(`少丢 ${dropExcess} 次鱼`, `${dropExcess} fewer drop${dropExcess > 1 ? 's' : ''}`));
+      }
+      if (!criteria[2]) {
+        const minRem = Math.max(0, hud.starMinRemainingSec ?? 0);
+        const remSec = Math.max(0, hud.clearTimeRemainingSec ?? hud.timeRemaining ?? 0);
+        const needFaster = Math.max(0.1, minRem - remSec).toFixed(1);
+        gaps.push(L(`再快 ${needFaster}s`, `${needFaster}s faster`));
+      }
+      if (gaps.length > 0) {
+        nudgeHtml = `<div class="clear-unlock-nudge">${celebrationStarSvg('crit-star-ico')}<span>${L(`再${gaps.join('、')}即可满 3★ 解锁第 ${hud.level + 1} 关`, `Need ${gaps.join(' & ')} for 3★ to unlock Stage ${hud.level + 1}`)}</span></div>`;
+      }
+    }
+    return (
+      rows
+        .map(
+          (r) =>
+            `<div class="clear-criteria-row ${r.ok ? 'is-met' : 'is-miss'}" data-star-row="${r.idx}">${celebrationStarSvg('crit-star-ico')}<span class="crit-label">${r.label}</span><span class="crit-val">${r.val}</span><span class="crit-badge">${r.ok ? '✓' : '✗'}</span></div>`,
+        )
+        .join('') + nudgeHtml
+    );
   }
 
   private startClearCelebration(hud: HudSnapshot): void {
@@ -4613,85 +4933,35 @@ export class GameUiController {
     this.clearCard.classList.remove('stage-stars', 'stage-reward', 'stage-actions', 'is-settled');
     for (const slot of this.clearStarEls) {
       slot.classList.remove('is-lit', 'is-popped');
+      slot.style.animationDelay = '';
     }
+    this.clearCard.classList.add('stage-stars', 'stage-reward', 'stage-actions', 'is-settled');
     this.clearCriteriaBox
       .querySelectorAll<HTMLElement>('.clear-criteria-row')
-      .forEach((row) => row.classList.remove('is-revealed'));
-    this.clearRewardVal.textContent = '+0';
+      .forEach((row) => row.classList.add('is-revealed'));
 
-    const reduceMotion =
-      this.settingsState.reduceFlashing ||
-      (typeof window.matchMedia === 'function' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-    if (reduceMotion) {
-      this.finishClearCelebrationImmediately();
-      return;
-    }
-
-    this.clearCard.classList.add('stage-stars');
-    const starDelays = [180, 390, 600];
     const litIndices = [0, 1, 2].filter((idx) => this.clearStarCriteria[idx]);
     if (litIndices.length === 0) litIndices.push(0);
 
+    // 首帧即点亮全部达成星与奖励，绝不呈现「条件全打勾但顶部仍缺两星」的自相矛盾画面
     litIndices.forEach((slotIdx, step) => {
+      const slot = this.clearStarEls[slotIdx];
+      if (slot) {
+        slot.style.animationDelay = '0ms';
+        slot.classList.add('is-lit', 'is-popped');
+      }
       const popPitch = Math.min(3, step + 1) as 1 | 2 | 3;
-      const rowNum = slotIdx + 1;
       const t = window.setTimeout(() => {
-        const slot = this.clearStarEls[slotIdx];
-        if (slot) {
-          slot.classList.add('is-lit', 'is-popped');
-        }
-        this.clearCriteriaBox
-          .querySelector<HTMLElement>(`[data-star-row="${rowNum}"]`)
-          ?.classList.add('is-revealed');
         this.handlers.onPlayStarPop?.(popPitch);
-      }, starDelays[step]);
+      }, step * 80);
       this.clearAnimTimers.push(t);
     });
 
-    const rewardStartDelay = starDelays[litIndices.length - 1] + 220;
-    const rewardTimer = window.setTimeout(() => {
-      this.clearCriteriaBox
-        .querySelectorAll<HTMLElement>('.clear-criteria-row')
-        .forEach((row) => row.classList.add('is-revealed'));
-      this.clearCard.classList.add('stage-reward');
-      const target = this.clearTargetRewardFish;
-      if (target <= 0) {
-        this.clearRewardVal.textContent = '+0';
-        return;
-      }
-      const durationMs = 420;
-      const startAt = performance.now();
-      let lastShown = -1;
-      const step = (now: number): void => {
-        const p = Math.min(1, (now - startAt) / durationMs);
-        const eased = 1 - Math.pow(1 - p, 3);
-        const val = Math.round(target * eased);
-        if (val !== lastShown) {
-          lastShown = val;
-          this.clearRewardVal.textContent = `+${val}`;
-          this.handlers.onPlayRewardTick?.(p);
-        }
-        if (p < 1) {
-          this.clearRewardRaf = window.requestAnimationFrame(step);
-        } else {
-          this.clearRewardRaf = 0;
-          this.clearRewardVal.textContent = `+${target}`;
-        }
-      };
-      this.clearRewardRaf = window.requestAnimationFrame(step);
-    }, rewardStartDelay);
-    this.clearAnimTimers.push(rewardTimer);
-
-    const actionsDelay = rewardStartDelay + 340;
-    const actionsTimer = window.setTimeout(() => {
-      this.clearCard.classList.add('stage-actions', 'is-settled');
-      this.clearAnimDone = true;
-      if (isElementVisibleForFocus(this.clearNextBtn)) {
-        this.clearNextBtn.focus();
-      }
-    }, actionsDelay);
-    this.clearAnimTimers.push(actionsTimer);
+    this.clearRewardVal.textContent = `+${this.clearTargetRewardFish}`;
+    this.clearAnimDone = true;
+    if (isElementVisibleForFocus(this.clearNextBtn)) {
+      this.clearNextBtn.focus();
+    }
   }
 
   private finishClearCelebrationImmediately(): void {
@@ -4766,6 +5036,12 @@ export class GameUiController {
       }
       this.hitEdgeArcEl.classList.add('hidden');
       this.hitEdgeArcEl.classList.remove('is-active', 'is-active-alt');
+      if (this.audioCueTimer !== null) {
+        window.clearTimeout(this.audioCueTimer);
+        this.audioCueTimer = null;
+      }
+      this.audioCueEl.classList.add('hidden');
+      this.audioCueEl.classList.remove('is-active', 'is-active-alt');
     }
     if (next !== 'playing' && this.pauseExitVisible) {
       this.closePauseExitModal(false);
@@ -4867,6 +5143,7 @@ export class GameUiController {
     window.removeEventListener('fishycat-gamepad-pause', this.onGamepadPause);
     window.removeEventListener('fishycat-gamepad-disconnect', this.onGamepadDisconnect);
     window.removeEventListener('fishycat-gamepad-nav', this.onGamepadNav as EventListener);
+    this.uiStage.root.removeEventListener('click', this.onUiClickTap);
     if (this.achievementTimer !== null) window.clearTimeout(this.achievementTimer);
     if (this.achievementOutTimer !== null) window.clearTimeout(this.achievementOutTimer);
     if (this.toastHideTimer !== null) {
@@ -4877,6 +5154,7 @@ export class GameUiController {
     if (this.overRevealTimer !== null) window.clearTimeout(this.overRevealTimer);
     if (this.titleLeaveTimer !== null) window.clearTimeout(this.titleLeaveTimer);
     if (this.hitEdgeArcTimer !== null) window.clearTimeout(this.hitEdgeArcTimer);
+    if (this.audioCueTimer !== null) window.clearTimeout(this.audioCueTimer);
     this.clearFinaleVeilFadeTimer();
     this.endingVideo.pause();
     this.finaleWhiteVeil.remove();
@@ -4888,6 +5166,7 @@ export class GameUiController {
     this.controlsHint.remove();
     this.guideOverlay.dispose();
     this.hitEdgeArcEl.remove();
+    this.audioCueEl.remove();
     this.toastEl.remove();
     this.achievementToastEl.remove();
     this.titleModal.remove();
