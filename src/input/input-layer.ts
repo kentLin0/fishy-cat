@@ -26,6 +26,7 @@ import {
   DEFAULT_KEY_BINDINGS,
   formatKeyCodeLabel,
   type KeyBindingMap,
+  type TouchControlsMode,
 } from '../settings';
 
 export type ActiveInputDevice = 'touch' | 'keyboard' | 'xbox' | 'playstation';
@@ -134,6 +135,8 @@ export interface GameInput {
       | 'dropWall',
   ): ControlLogicalRect | null;
   setControlsVisible(visible: boolean): void;
+  isTouchUiVisible?(): boolean;
+  setTouchControlsMode?(mode: TouchControlsMode): void;
   /** 轻松跑酷模式下开启墙上全屏四向滑动手势（与虚拟十字键完美兼容） */
   setWallSwipeEnabled(enabled: boolean): void;
   setKeyBindings(bindings: KeyBindingMap): void;
@@ -329,6 +332,12 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
   }
 
   let controls: HTMLElement | null = null;
+  let touchMode: TouchControlsMode = 'auto';
+  let touchUiActive = false;
+  let touchControlsBuilt = false;
+  let touchListenersBound = false;
+  let controlsVisibleFlag = true;
+  let wallSwipeDesired = false;
   let wallSwipeEnabled = false;
   let wallSwipeZone: HTMLDivElement | null = null;
   let swipePointerId: number | null = null;
@@ -336,6 +345,23 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
   let swipeStartY = 0;
   let swipeTriggered = false;
   let swipeHeldAction: string | null = null;
+
+  const desiredActionLabels = new Map<string, string>();
+  const desiredActionBadges = new Map<string, string | null>();
+  const desiredActionVisible = new Map<string, boolean>();
+  const desiredAxisVisible = new Map<string, boolean>();
+
+  const computeTouchUiShouldActivate = (): boolean => {
+    if (touchMode === 'on') return true;
+    if (touchMode === 'off') return false;
+    if (platform === 'mobile') return true;
+    if (typeof window !== 'undefined') {
+      const vw = container.clientWidth || window.innerWidth;
+      const vh = container.clientHeight || window.innerHeight;
+      if (vw > 0 && vw <= 600 && vh > vw) return true;
+    }
+    return false;
+  };
 
   const clearSwipeGesture = (): void => {
     swipePointerId = null;
@@ -363,7 +389,7 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
   };
 
   const updateMobileButtonLayout = (): void => {
-    if (platform !== 'mobile') return;
+    if (!touchUiActive) return;
     for (const axis of mobileAxes.values()) axis.updateLayout();
     if (mobileButtons.size === 0) return;
     const logical = ui.logical;
@@ -516,7 +542,9 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
     }
   };
 
-  if (platform === 'mobile') {
+  const ensureTouchControlsBuilt = (): void => {
+    if (touchControlsBuilt) return;
+    touchControlsBuilt = true;
     const root = document.createElement('div');
     root.id = 'touch-controls';
 
@@ -1085,10 +1113,44 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
 
     ui.layer('hud').appendChild(root);
     controls = root;
-    window.addEventListener('blur', onWindowBlur);
-    document.addEventListener('visibilitychange', onVisibilityChange);
+    if (!touchListenersBound) {
+      touchListenersBound = true;
+      window.addEventListener('blur', onWindowBlur);
+      document.addEventListener('visibilitychange', onVisibilityChange);
+    }
+    for (const [a, v] of desiredActionVisible) mobileButtons.get(a)?.setVisible(v);
+    for (const [a, l] of desiredActionLabels) mobileButtons.get(a)?.setLabel(l);
+    for (const [a, b] of desiredActionBadges) mobileButtons.get(a)?.setBadge(b);
+    for (const [ax, v] of desiredAxisVisible) mobileAxes.get(ax)?.setVisible(v);
     updateMobileButtonLayout();
-  }
+  };
+
+  const syncTouchUiVisibility = (): void => {
+    touchUiActive = computeTouchUiShouldActivate();
+    container.dataset.touchUi = touchUiActive ? '1' : '0';
+    if (touchUiActive) {
+      ensureTouchControlsBuilt();
+    }
+    if (controls) {
+      const showNow = touchUiActive && controlsVisibleFlag;
+      controls.style.display = showNow ? '' : 'none';
+      if (!showNow) {
+        clearMobileTouchStates();
+      }
+    }
+    wallSwipeEnabled = Boolean(wallSwipeDesired) && touchUiActive;
+    if (wallSwipeZone) {
+      wallSwipeZone.classList.toggle('is-hidden', !wallSwipeEnabled);
+      wallSwipeZone.style.pointerEvents = wallSwipeEnabled ? 'auto' : 'none';
+    }
+    if (!wallSwipeEnabled) {
+      clearSwipeGesture();
+    }
+    if (touchUiActive && controlsVisibleFlag) {
+      updateMobileButtonLayout();
+    }
+  };
+  syncTouchUiVisibility();
 
   const actionInput = createActionInput({
     keyboard: keyboard ?? undefined,
@@ -1286,14 +1348,17 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
     feedLookDelta: (dx, dy, look = DEFAULT_LOOK) => lookPads.get(look)?.feedDelta(dx, dy),
     setActionButtonVisible(action, visible) {
       if (isUnknownAction('setActionButtonVisible', action)) return;
+      desiredActionVisible.set(action, visible);
       mobileButtons.get(action)?.setVisible(visible);
     },
     setActionLabel(action, label) {
       if (isUnknownAction('setActionLabel', action)) return;
+      desiredActionLabels.set(action, label);
       mobileButtons.get(action)?.setLabel(label);
     },
     setActionBadge(action, iconHtml) {
       if (isUnknownAction('setActionBadge', action)) return;
+      desiredActionBadges.set(action, iconHtml);
       mobileButtons.get(action)?.setBadge(iconHtml);
     },
     setActionHighlighted(action, highlighted) {
@@ -1309,13 +1374,14 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
       mobileButtons.get(action)?.setGuideDimmed(dimmed);
     },
     setAxisControlVisible(axis, visible) {
+      desiredAxisVisible.set(axis, visible);
       mobileAxes.get(axis)?.setVisible(visible);
     },
     setAxisGuideHighlight(axis, dir) {
       mobileAxes.get(axis)?.setGuideHighlight(dir);
     },
     getControlLogicalRect(target) {
-      if (platform !== 'mobile' || !controls || controls.style.display === 'none') return null;
+      if (!touchUiActive || !controls || controls.style.display === 'none') return null;
       if (target === 'move' || target === 'moveLeft' || target === 'moveRight') {
         const sub = target === 'moveLeft' ? 'left' : target === 'moveRight' ? 'right' : undefined;
         return mobileAxes.get('move')?.getLogicalRect(sub) ?? null;
@@ -1323,9 +1389,11 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
       return mobileButtons.get(target)?.getLogicalRect() ?? null;
     },
     setControlsVisible(visible) {
+      controlsVisibleFlag = Boolean(visible);
       if (controls) {
-        controls.style.display = visible ? '' : 'none';
-        if (!visible) {
+        const showNow = touchUiActive && controlsVisibleFlag;
+        controls.style.display = showNow ? '' : 'none';
+        if (!showNow) {
           clearMobileTouchStates();
         }
       }
@@ -1335,8 +1403,16 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
         actionInput.reset();
       }
     },
+    isTouchUiVisible() {
+      return touchUiActive;
+    },
+    setTouchControlsMode(mode) {
+      touchMode = mode === 'on' || mode === 'off' ? mode : 'auto';
+      syncTouchUiVisibility();
+    },
     setWallSwipeEnabled(enabled) {
-      wallSwipeEnabled = Boolean(enabled) && platform === 'mobile';
+      wallSwipeDesired = Boolean(enabled);
+      wallSwipeEnabled = wallSwipeDesired && touchUiActive;
       if (wallSwipeZone) {
         wallSwipeZone.classList.toggle('is-hidden', !wallSwipeEnabled);
         wallSwipeZone.style.pointerEvents = wallSwipeEnabled ? 'auto' : 'none';
@@ -1413,13 +1489,14 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
       }
     },
     updateLayout() {
-      updateMobileButtonLayout();
+      syncTouchUiVisibility();
     },
     dispose() {
       window.removeEventListener('pointerdown', onAnyPointerToKb);
       deviceListeners.clear();
       window.removeEventListener('gamepaddisconnected', onGamepadDisconnected);
-      if (platform === 'mobile') {
+      if (touchListenersBound) {
+        touchListenersBound = false;
         window.removeEventListener('blur', onWindowBlur);
         document.removeEventListener('visibilitychange', onVisibilityChange);
       }

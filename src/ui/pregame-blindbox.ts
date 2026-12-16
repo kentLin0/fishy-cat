@@ -230,8 +230,8 @@ export class PregameBlindboxOverlay {
     this.subEl.textContent =
       this.drawnCards.length > 0
         ? L(
-            `已抽出 3 张秘籍！点击其中 1 张（或按 1 / 2 / 3）带入【${targetCtx}】`,
-            `Revealed 3 cards! Click 1 card (or press 1 / 2 / 3) for ${targetCtx}!`,
+            `已抽出 3 张秘籍！点选任意 1 张（再点 1 次或点底部绿钮带入【${targetCtx}】）`,
+            `Revealed 3 cards! Click to select, click again or Go for ${targetCtx}!`,
           )
         : this.isRestart
           ? L(
@@ -519,17 +519,24 @@ export class PregameBlindboxOverlay {
           </div>
         </div>
       `;
+      let wasSelectedBeforePointerDown = false;
+      slot.addEventListener('pointerdown', () => {
+        wasSelectedBeforePointerDown = this.selectedIndex === idx;
+      });
       slot.addEventListener('pointerenter', () => {
         // 仅悬停视觉高亮，不再在点击不同卡瞬间悄悄改写选定状态后又立刻启动；清晰区分悬停与确认
       });
       slot.addEventListener('focus', () => {
-        if (this.selectedIndex !== idx) {
+        if (slot.matches(':focus-visible') && this.selectedIndex !== idx) {
           this.selectedIndex = idx;
           this.syncSelectedUi();
         }
       });
-      slot.addEventListener('click', () => {
-        if (this.selectedIndex !== idx) {
+      slot.addEventListener('click', (event) => {
+        const isPointerClick = event.detail > 0;
+        const armed = wasSelectedBeforePointerDown;
+        wasSelectedBeforePointerDown = false;
+        if (this.selectedIndex !== idx || (isPointerClick && !armed)) {
           this.setSelectedIndex(idx);
           return;
         }

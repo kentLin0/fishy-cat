@@ -11,6 +11,8 @@ import vendorBossUrl from './assets/models/vendor-boss.glb?url';
 import weaponBroomUrl from './assets/models/weapon-broom.glb?url';
 import {
   createHumanoidAutoRigPrototype,
+  disposeBakedMeshParts,
+  disposeObjectWithMaterials,
   instantiateHumanoidAutoRig,
   type HumanoidAutoRigConfig,
   type HumanoidAutoRigPrototype,
@@ -190,7 +192,9 @@ function yieldFrames(frames = 1): Promise<void> {
 let vendorBakeQueue: Promise<void> = Promise.resolve();
 function enqueueVendorBake<T>(task: () => T): Promise<T> {
   const run = vendorBakeQueue.then(async () => {
+    await waitIfBackgroundPreloadPaused();
     await yieldFrames(1);
+    await waitIfBackgroundPreloadPaused();
     const result = task();
     await yieldFrames(2);
     return result;
@@ -224,6 +228,21 @@ function getLoader(): GLTFLoader {
 
 /** 释放空闲中的模型加载器引用（可选清理钩子） */
 export function disposeVendorGlbLoader(): void {
+  sharedLoader = null;
+}
+
+/** 释放全部已缓存商贩/总管及扫把 GLB 原型的几何体、材质与贴图显存，并清空原型与 Promise 缓存。 */
+export function clearVendorGlbPrototypeCache(): void {
+  for (const proto of vendorCache.values()) {
+    disposeBakedMeshParts(proto.parts);
+  }
+  vendorCache.clear();
+  vendorPromises.clear();
+  if (broomCache) {
+    disposeObjectWithMaterials(broomCache.prototype);
+    broomCache = null;
+  }
+  broomPromise = null;
   sharedLoader = null;
 }
 
@@ -404,21 +423,27 @@ function buildNormalizedBroomPrototype(gltf: GLTF, maxAnisotropy: number): Prepa
   return { prototype };
 }
 
-function loadVendorOne(id: VendorGlbId, maxAnisotropy: number): Promise<boolean> {
+function loadVendorOne(id: VendorGlbId, maxAnisotropy: number, urgent = false): Promise<boolean> {
   if (vendorCache.has(id)) return Promise.resolve(true);
   const existing = vendorPromises.get(id);
   if (existing) return existing;
 
   const spec = VENDOR_SPECS[id];
   const p = loadGltfWithRetry(getLoader(), spec.url)
-    .then((gltf) =>
-      enqueueVendorBake(() => {
+    .then((gltf) => {
+      if (urgent) {
         if (!vendorCache.has(id)) {
           vendorCache.set(id, createHumanoidAutoRigPrototype(gltf.scene, spec.rig, maxAnisotropy));
         }
         return true;
-      }),
-    )
+      }
+      return enqueueVendorBake(() => {
+        if (!vendorCache.has(id)) {
+          vendorCache.set(id, createHumanoidAutoRigPrototype(gltf.scene, spec.rig, maxAnisotropy));
+        }
+        return true;
+      });
+    })
     .catch((err) => {
       console.warn(`[vendor-glb] 加载商贩 ${id} 失败，保留程序化模型兜底:`, err);
       return false;
@@ -444,11 +469,13 @@ export function preloadBroomGlb(maxAnisotropy = 4): Promise<boolean> {
 }
 
 /**
- * 首屏核心预加载：串行加载「卖鱼大叔 -> 木柄扫把」，仅占用 1 条 HTTP 连接，避免拖慢弱网开屏。
+ * 首屏核心并发预加载：同时拉取「卖鱼大叔 + 木柄扫把」并即刻烘焙大叔原型，大幅压缩冷启等待。
  */
 export async function preloadCoreVendorGlbs(maxAnisotropy = 4): Promise<boolean> {
-  const fishOk = await loadVendorOne('fish', maxAnisotropy);
-  const broomOk = await preloadBroomGlb(maxAnisotropy);
+  const [fishOk, broomOk] = await Promise.all([
+    loadVendorOne('fish', maxAnisotropy, true),
+    preloadBroomGlb(maxAnisotropy),
+  ]);
   return fishOk || broomOk;
 }
 

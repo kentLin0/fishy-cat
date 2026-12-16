@@ -262,10 +262,10 @@ export class WallRhythmHud {
       text = this.response;
       state = 'hit';
     } else if (time < WALL_CUE_GO_AT) {
-      text = 'Ready';
+      text = L('准备', 'Ready');
       state = 'ready';
     } else if (time < WALL_CUE_END) {
-      text = 'GO';
+      text = L('开始！', 'GO!');
       state = 'go';
     } else if (next?.special === 'cross' && time >= next.time - 0.68) {
       const dir = next.key === 'right' ? '→' : '←';

@@ -111,18 +111,21 @@ export function preloadChalkMuralImages(): Promise<void> {
 
 const ATLAS_COLS = 3;
 const ATLAS_ROWS = 2;
-const ATLAS_CELL = 512;
-const ATLAS_PAD = 4;
-const ATLAS_WIDTH = ATLAS_COLS * ATLAS_CELL;
-const ATLAS_HEIGHT = ATLAS_ROWS * ATLAS_CELL;
+const ATLAS_CELL_W = 640;
+const ATLAS_CELL_H = 512;
+const ATLAS_DRAW_SIZE = 496;
+const ATLAS_PAD_X = 72;
+const ATLAS_PAD_Y = 8;
+const ATLAS_WIDTH = 2048;
+const ATLAS_HEIGHT = 1024;
 
 function computeAtlasUvRect(idx: number): ChalkMuralUvRect {
   const col = idx % ATLAS_COLS;
   const row = Math.floor(idx / ATLAS_COLS);
-  const px0 = col * ATLAS_CELL + ATLAS_PAD;
-  const px1 = col * ATLAS_CELL + ATLAS_CELL - ATLAS_PAD;
-  const pyTop = row * ATLAS_CELL + ATLAS_PAD;
-  const pyBot = row * ATLAS_CELL + ATLAS_CELL - ATLAS_PAD;
+  const px0 = col * ATLAS_CELL_W + ATLAS_PAD_X;
+  const px1 = px0 + ATLAS_DRAW_SIZE;
+  const pyTop = row * ATLAS_CELL_H + ATLAS_PAD_Y;
+  const pyBot = pyTop + ATLAS_DRAW_SIZE;
   return {
     u0: px0 / ATLAS_WIDTH,
     u1: px1 / ATLAS_WIDTH,
@@ -132,10 +135,31 @@ function computeAtlasUvRect(idx: number): ChalkMuralUvRect {
 }
 
 /**
- * 加载并管理房屋外墙彩色粉笔画 1536×1024 图集材质库（支持无 DOM Node 单测并防异步销毁泄漏）。
+ * 利用 Canvas2D 硬件贴图边缘复制为每张粉笔画四边延拓 4px 隔色 Gutter，零 CPU Readback 即可防止 Mipmap 跨格黑晕或渗色。
+ */
+function blitChalkSlotWithGutter(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  dx: number,
+  dy: number,
+): void {
+  ctx.drawImage(img, dx, dy, ATLAS_DRAW_SIZE, ATLAS_DRAW_SIZE);
+  const iw = img.naturalWidth || img.width || 0;
+  const ih = img.naturalHeight || img.height || 0;
+  if (iw <= 2 || ih <= 2) return;
+  const g = 4;
+  // 左 / 右 / 上 / 下 1px 原图边缘延拓至 4px Gutter（在已有垫边区内部安全绘出，零跨格重叠）
+  ctx.drawImage(img, 0, 0, 1, ih, dx - g, dy, g, ATLAS_DRAW_SIZE);
+  ctx.drawImage(img, iw - 1, 0, 1, ih, dx + ATLAS_DRAW_SIZE, dy, g, ATLAS_DRAW_SIZE);
+  ctx.drawImage(img, 0, 0, iw, 1, dx, dy - g, ATLAS_DRAW_SIZE, g);
+  ctx.drawImage(img, 0, ih - 1, iw, 1, dx, dy + ATLAS_DRAW_SIZE, ATLAS_DRAW_SIZE, g);
+}
+
+/**
+ * 加载并管理房屋外墙彩色粉笔画 2048×1024 POT 图集材质库（支持无 DOM Node 单测并防异步销毁泄漏）。
  */
 export function createChalkMuralLibrary(anisotropy = 1): ChalkMuralLibrary {
-  const maxAniso = Math.min(16, Math.max(1, anisotropy));
+  const maxAniso = Math.min(4, Math.max(1, anisotropy));
   const textures: THREE.Texture[] = [];
   const atlasMaterial = new THREE.MeshStandardMaterial({
     color: '#ffffff',
@@ -215,13 +239,9 @@ export function createChalkMuralLibrary(anisotropy = 1): ChalkMuralLibrary {
         if (atlasCtx && atlasTex) {
           const col = idx % ATLAS_COLS;
           const row = Math.floor(idx / ATLAS_COLS);
-          atlasCtx.drawImage(
-            img,
-            col * ATLAS_CELL + ATLAS_PAD,
-            row * ATLAS_CELL + ATLAS_PAD,
-            ATLAS_CELL - ATLAS_PAD * 2,
-            ATLAS_CELL - ATLAS_PAD * 2,
-          );
+          const dx = col * ATLAS_CELL_W + ATLAS_PAD_X;
+          const dy = row * ATLAS_CELL_H + ATLAS_PAD_Y;
+          blitChalkSlotWithGutter(atlasCtx, img, dx, dy);
           atlasTex.needsUpdate = true;
           atlasMaterial.opacity = 0.97;
           atlasMaterial.visible = true;

@@ -60,9 +60,9 @@ export interface ProceduralTextureOptions {
 }
 
 export function createProceduralTextures(options: ProceduralTextureOptions = {}): ProceduralTextureSet {
-  const aniso = Math.min(16, Math.max(1, options.anisotropy ?? 1));
-  // 1. 暖沙土乡街小路（512px 多尺度柔沙石粒与温和车辙，破除机械重复感）
-  const [roadC, roadCtx] = makeCanvas(512, 2);
+  const aniso = Math.min(4, Math.max(1, options.anisotropy ?? 1));
+  // 1. 暖沙土乡街小路（512px 多尺度柔沙石粒与温和车辙，直接与 608×512 地表槽位 1:1 匹配以消减首屏 75% 光栅开销）
+  const [roadC, roadCtx] = makeCanvas(512, 1);
   const roadGrad = roadCtx.createLinearGradient(0, 0, 512, 0);
   roadGrad.addColorStop(0, '#d7c292');
   roadGrad.addColorStop(0.11, '#e5d1a3');
@@ -129,8 +129,8 @@ export function createProceduralTextures(options: ProceduralTextureOptions = {})
   }
   // 1b. 中心沙路仅作离屏画布，最终横向合入 streetSurfaceAtlas
 
-  // 2. 商贩侧暖米石砖人行道（直接烘焙立体斜角高光与砖缝阴影，免实时 bumpMap 开销）
-  const [walkC, walkCtx] = makeCanvas(256, 4);
+  // 2. 商贩侧暖米石砖人行道（直接烘焙立体斜角高光与砖缝阴影，2× 分辨率对齐 512px 地表图集）
+  const [walkC, walkCtx] = makeCanvas(256, 2);
   walkCtx.fillStyle = '#d9ccb0';
   walkCtx.fillRect(0, 0, 256, 256);
   for (let r = 0; r < 4; r++) {
@@ -184,8 +184,8 @@ export function createProceduralTextures(options: ProceduralTextureOptions = {})
   }
   // 2b. 米砖人行道仅作离屏画布，最终横向合入 streetSurfaceAtlas
 
-  // 3. 日光草地与柔和有机笔触花丛（512px 多层水彩草影 + 加密横向重复消除宽幅拉伸与点阵感）
-  const [grassC, grassCtx] = makeCanvas(512, 2);
+  // 3. 日光草地与柔和有机笔触花丛（512px 无倍增冗余绘制，加快首屏光栅就绪）
+  const [grassC, grassCtx] = makeCanvas(512, 1);
   grassCtx.fillStyle = '#8cb44a';
   grassCtx.fillRect(0, 0, 512, 512);
   const drawTiledDisc = (x: number, y: number, r: number, col: string): void => {
@@ -313,7 +313,7 @@ export function createProceduralTextures(options: ProceduralTextureOptions = {})
   const whiteWall = finalizeTexture(wallC, 3, 1, false, aniso);
 
   // 5. 柔灰青压顶瓦片
-  const [wallTileC, wallTileCtx] = makeCanvas(128, 4);
+  const [wallTileC, wallTileCtx] = makeCanvas(128, 2);
   wallTileCtx.fillStyle = '#607680';
   wallTileCtx.fillRect(0, 0, 128, 128);
   for (let y = 0; y < 128; y += 32) {
@@ -322,11 +322,19 @@ export function createProceduralTextures(options: ProceduralTextureOptions = {})
     wallTileCtx.fillStyle = 'rgba(34, 48, 56, 0.16)';
     wallTileCtx.fillRect(0, y + 25, 128, 7);
   }
-  // 5b. 3 合 1 水平街道地表图集（1536×512：Slot 0=沙路 road, Slot 1=人行道 sidewalk, Slot 2=青瓦压顶 wallTile）
-  const [streetAtlasC, streetAtlasCtx] = makeCanvas(1536, 1, 512);
-  streetAtlasCtx.drawImage(roadC, 0, 0, 512, 512);
-  streetAtlasCtx.drawImage(walkC, 512, 0, 512, 512);
-  streetAtlasCtx.drawImage(wallTileC, 1024, 0, 512, 512);
+  // 5b. 3 合 1 水平街道地表 POT 图集（2048×512：3 槽 × 640px，含左右各 16px 边缘复制 Gutter 防 Mipmap 跨槽渗色）
+  const [streetAtlasC, streetAtlasCtx] = makeCanvas(2048, 1, 512);
+  const blitStreetSlotWithGutter = (src: HTMLCanvasElement, slotIdx: number): void => {
+    const x0 = slotIdx * 640;
+    streetAtlasCtx.drawImage(src, x0 + 16, 0, 608, 512);
+    streetAtlasCtx.drawImage(src, 0, 0, 1, src.height, x0, 0, 16, 512);
+    streetAtlasCtx.drawImage(src, src.width - 1, 0, 1, src.height, x0 + 624, 0, 16, 512);
+  };
+  blitStreetSlotWithGutter(roadC, 0);
+  blitStreetSlotWithGutter(walkC, 1);
+  blitStreetSlotWithGutter(wallTileC, 2);
+  // 填充尾部 1920..2048 冗余带宽为压顶瓦基色，防止线性采样边缘黑纹
+  streetAtlasCtx.drawImage(wallTileC, wallTileC.width - 1, 0, 1, wallTileC.height, 1920, 0, 128, 512);
   const streetSurfaceAtlas = finalizeTexture(streetAtlasC, 1, 1, true, aniso);
   streetSurfaceAtlas.wrapS = THREE.ClampToEdgeWrapping;
   streetSurfaceAtlas.wrapT = THREE.RepeatWrapping;
@@ -347,8 +355,8 @@ export function createProceduralTextures(options: ProceduralTextureOptions = {})
   }
   const roofTileGray = finalizeTexture(roofC, 2, 2, false, aniso);
 
-  // 7. 商贩与民房 5 色布棚图集（128×640 纵向 5 色带，靠几何体 UV 映射共用单材质单纹理零裂桶）
-  const [awnAtlasC, awnAtlasCtx] = makeCanvas(128, 2, 640);
+  // 7. 商贩与民房 5 色布棚 POT 图集（128×1024：纵向 5 条 192px 色带，上下各 16px 延拓 Gutter + 160px 有效带）
+  const [awnAtlasC, awnAtlasCtx] = makeCanvas(128, 1, 1024);
   const awningBands: ReadonlyArray<{ main: string; light: string; seam: string }> = [
     { main: '#dc6e56', light: '#fbf6ea', seam: 'rgba(84, 52, 38, 0.06)' },   // 0: 暖珊瑚红
     { main: '#5f94ad', light: '#faf6eb', seam: 'rgba(42, 62, 74, 0.06)' },   // 1: 莫兰迪湖蓝
@@ -358,13 +366,14 @@ export function createProceduralTextures(options: ProceduralTextureOptions = {})
   ];
   for (let b = 0; b < awningBands.length; b++) {
     const band = awningBands[b];
-    const y0 = b * 128;
+    const y0 = b * 192;
+    const bandHeight = b === awningBands.length - 1 ? 1024 - y0 : 192;
     for (let i = 0; i < 4; i++) {
       awnAtlasCtx.fillStyle = i % 2 === 0 ? band.main : band.light;
-      awnAtlasCtx.fillRect(i * 32, y0, 32, 128);
+      awnAtlasCtx.fillRect(i * 32, y0, 32, bandHeight);
     }
     awnAtlasCtx.fillStyle = band.seam;
-    for (let y = 8; y < 128; y += 16) {
+    for (let y = 24; y < 176; y += 18) {
       awnAtlasCtx.fillRect(0, y0 + y, 128, 2);
     }
   }

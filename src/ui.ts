@@ -38,6 +38,7 @@ import {
   type AccessibilityAndAudioSettings,
   type KeyBindingMap,
   type RemappableAction,
+  type TouchControlsMode,
 } from './settings';
 import type {
   AudioVisualCueKind,
@@ -445,6 +446,8 @@ export class GameUiController {
   private readonly settingsModal: HTMLDivElement;
   private readonly settingsLangBtn: HTMLButtonElement;
   private readonly settingsLangVal: HTMLSpanElement;
+  private readonly settingsTouchModeBtn: HTMLButtonElement;
+  private readonly settingsTouchModeVal: HTMLSpanElement;
   private readonly settingsMasterSoundToggle: HTMLInputElement;
   private readonly settingsBgmRange: HTMLInputElement;
   private readonly settingsSfxRange: HTMLInputElement;
@@ -869,9 +872,6 @@ export class GameUiController {
                 <stop offset="72%" stop-color="#ffffff" stop-opacity="1"/>
                 <stop offset="100%" stop-color="#7ce0ff" stop-opacity="0"/>
               </linearGradient>
-              <filter id="hajimiLogoShadow" x="-10%" y="-14%" width="120%" height="140%">
-                <feDropShadow dx="0" dy="9" stdDeviation="6" flood-color="#5c3b1e" flood-opacity="0.3"/>
-              </filter>
             </defs>
             <g class="title-bolt-fx">
               <path d="M88 134 L212 100 L196 115 L364 80 L346 96 L526 60 L512 74 L626 50"
@@ -879,26 +879,25 @@ export class GameUiController {
               <path d="M104 130 L214 101 L201 113 L364 81 L350 94 L524 62 L513 73 L614 52"
                     fill="none" stroke="#ffffff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" opacity=".95"/>
             </g>
-            <g class="title-ears" data-role="title-ears" transform="translate(450 -6)" filter="url(#hajimiLogoShadow)">
+            <g class="title-ears" data-role="title-ears" transform="translate(450 -6)">
               <image href="${HOME_UI_ART.titleEars}" x="64.5" y="13" width="96" height="53" preserveAspectRatio="xMidYMid meet" />
             </g>
             <g data-role="title-fish-anchor" transform="translate(93 39)">
-              <g class="title-fish-badge" filter="url(#hajimiLogoShadow)">
+              <g class="title-fish-badge">
                 <image href="${HOME_UI_ART.titleFish}" x="-40" y="-26" width="78" height="49" preserveAspectRatio="xMidYMid meet" />
               </g>
             </g>
-            <g filter="url(#hajimiLogoShadow)">
-              <text data-role="title-logo-text" x="356" y="138" text-anchor="middle" font-size="96" font-weight="700" letter-spacing="5"
+            <g>
+              <text data-role="title-logo-text" x="356" y="138" text-anchor="middle" font-size="96" font-weight="400" letter-spacing="5"
                     fill="#633818" stroke="#633818" stroke-width="28" stroke-linejoin="round" paint-order="stroke"
+                    text-rendering="geometricPrecision"
                     font-family="'Fredoka','ZCOOL KuaiLe','Arial Rounded MT Bold','PingFang SC','Microsoft YaHei',sans-serif">爱吃鱼的猫</text>
-              <text data-role="title-logo-text" x="356" y="135" text-anchor="middle" font-size="96" font-weight="700" letter-spacing="5"
-                    fill="#fffdf6" stroke="#fffdf6" stroke-width="16" stroke-linejoin="round" paint-order="stroke"
-                    font-family="'Fredoka','ZCOOL KuaiLe','Arial Rounded MT Bold','PingFang SC','Microsoft YaHei',sans-serif">爱吃鱼的猫</text>
-              <text data-role="title-logo-text" x="356" y="135" text-anchor="middle" font-size="96" font-weight="700" letter-spacing="5"
-                    fill="url(#hajimiFillGrad)"
+              <text data-role="title-logo-text" x="356" y="135" text-anchor="middle" font-size="96" font-weight="400" letter-spacing="5"
+                    fill="url(#hajimiFillGrad)" stroke="#fffdf6" stroke-width="14" stroke-linejoin="round" paint-order="stroke fill"
+                    text-rendering="geometricPrecision"
                     font-family="'Fredoka','ZCOOL KuaiLe','Arial Rounded MT Bold','PingFang SC','Microsoft YaHei',sans-serif">爱吃鱼的猫</text>
             </g>
-            <g data-role="title-paw" opacity=".98" transform="translate(580 171) rotate(16)" filter="url(#hajimiLogoShadow)">
+            <g data-role="title-paw" opacity=".98" transform="translate(580 171) rotate(16)">
               <image href="${HOME_UI_ART.titlePaw}" x="-18" y="-16" width="36" height="32" preserveAspectRatio="xMidYMid meet" />
             </g>
           </svg>
@@ -1671,6 +1670,15 @@ export class GameUiController {
             </span>
             <input class="settings-switch" type="checkbox" data-qa="settings-easy-parkour" />
           </label>
+          <div class="settings-row">
+            <span class="settings-label-wrap">
+              <span class="settings-label" data-role="settings-touch-mode-label">屏幕触控按键</span>
+              <span class="settings-desc" data-role="settings-touch-mode-desc">自动模式下将在触屏设备或窄竖屏视口展示虚拟按键</span>
+            </span>
+            <button type="button" class="settings-lang-pill" data-qa="settings-touch-mode-toggle">
+              <span data-role="settings-touch-mode-val">自动</span>
+            </button>
+          </div>
           <label class="settings-row" data-role="settings-deadzone-row">
             <span class="settings-label-wrap">
               <span class="settings-label" data-role="settings-deadzone-label">手柄摇杆死区</span>
@@ -1718,6 +1726,8 @@ export class GameUiController {
     this.modalLayer.append(this.settingsModal);
     this.settingsLangBtn = this.settingsModal.querySelector<HTMLButtonElement>('[data-qa="settings-lang-toggle"]')!;
     this.settingsLangVal = this.settingsModal.querySelector<HTMLSpanElement>('[data-role="settings-lang-val"]')!;
+    this.settingsTouchModeBtn = this.settingsModal.querySelector<HTMLButtonElement>('[data-qa="settings-touch-mode-toggle"]')!;
+    this.settingsTouchModeVal = this.settingsModal.querySelector<HTMLSpanElement>('[data-role="settings-touch-mode-val"]')!;
     this.settingsMasterSoundToggle = this.settingsModal.querySelector<HTMLInputElement>('[data-qa="settings-master-sound"]')!;
     this.settingsBgmRange = this.settingsModal.querySelector<HTMLInputElement>('[data-qa="settings-bgm"]')!;
     this.settingsSfxRange = this.settingsModal.querySelector<HTMLInputElement>('[data-qa="settings-sfx"]')!;
@@ -1782,6 +1792,7 @@ export class GameUiController {
         zeroHud: this.settingsZeroHudToggle.checked,
         easyParkourMode: this.settingsEasyParkourToggle.checked,
         easyParkourUserSet: true,
+        touchControlsMode: this.settingsState.touchControlsMode ?? 'auto',
         gamepadDeadzone: Math.max(0.1, Math.min(0.35, Number(this.settingsDeadzoneRange.value) / 100 || 0.2)),
         keyBindings: { ...this.settingsState.keyBindings },
       };
@@ -1792,12 +1803,21 @@ export class GameUiController {
       this.input.setGamepadDeadzone(this.settingsState.gamepadDeadzone);
       this.input.setKeyBindings(this.settingsState.keyBindings);
       this.input.setWallSwipeEnabled?.(this.settingsState.easyParkourMode);
+      this.input.setTouchControlsMode?.(this.settingsState.touchControlsMode);
+      this.guideOverlay.refreshLayout();
       this.syncSettingsDisplayValues();
       saveGameSettings(this.settingsState);
       this.handlers.onSettingsChange?.(this.settingsState);
       this.applyZeroHudState();
       this.refreshControlsHint();
     };
+    this.settingsTouchModeBtn.addEventListener('click', () => {
+      const order: TouchControlsMode[] = ['auto', 'on', 'off'];
+      const cur = this.settingsState.touchControlsMode ?? 'auto';
+      const next = order[(order.indexOf(cur) + 1) % order.length];
+      this.settingsState = { ...this.settingsState, touchControlsMode: next };
+      emitSettingsUpdate(false);
+    });
     this.settingsBgmRange.addEventListener('input', () => emitSettingsUpdate(true));
     this.settingsSfxRange.addEventListener('input', () => emitSettingsUpdate(true));
     this.settingsFlashToggle.addEventListener('change', () => emitSettingsUpdate(false));
@@ -1836,6 +1856,7 @@ export class GameUiController {
     });
     this.input.setGamepadDeadzone(this.settingsState.gamepadDeadzone);
     this.input.setKeyBindings(this.settingsState.keyBindings);
+    this.input.setTouchControlsMode?.(this.settingsState.touchControlsMode ?? 'auto');
     this.syncSettingsControls();
 
     // ── WebGL 上下文丢失恢复弹窗 ──
@@ -2421,6 +2442,20 @@ export class GameUiController {
       : L('鲜鱼库存', 'Fish Stash');
 
     const kb = this.settingsState.keyBindings;
+    const tMode = this.settingsState.touchControlsMode ?? 'auto';
+    this.settingsTouchModeVal.textContent =
+      tMode === 'on'
+        ? L('开启', 'On')
+        : tMode === 'off'
+          ? L('关闭', 'Off')
+          : L('自动', 'Auto');
+    this.settingsTouchModeBtn.setAttribute(
+      'aria-label',
+      L(
+        `切换屏幕触控按键（当前：${this.settingsTouchModeVal.textContent}）`,
+        `Toggle Touch Controls (Current: ${this.settingsTouchModeVal.textContent})`,
+      ),
+    );
     const dict: Record<string, string> = {
       'hud-hate': L('商贩怒气', 'Vendor Heat'),
       'hud-escape': L('追兵距离', 'Chase gap'),
@@ -2471,6 +2506,7 @@ export class GameUiController {
     this.titleModal.querySelectorAll<SVGTextElement>('[data-role="title-logo-text"]').forEach((t) => {
       t.textContent = en ? 'FISHY CAT' : '爱吃鱼的猫';
       t.setAttribute('font-size', en ? '94' : '96');
+      t.setAttribute('font-weight', en ? '700' : '400');
       t.setAttribute('letter-spacing', en ? '4' : '5');
     });
     this.syncTitleLogoDecorations();
@@ -3002,6 +3038,20 @@ export class GameUiController {
       return;
     }
     const kb = this.settingsState.keyBindings;
+    const tMode = this.settingsState.touchControlsMode ?? 'auto';
+    this.settingsTouchModeVal.textContent =
+      tMode === 'on'
+        ? L('开启', 'On')
+        : tMode === 'off'
+          ? L('关闭', 'Off')
+          : L('自动', 'Auto');
+    this.settingsTouchModeBtn.setAttribute(
+      'aria-label',
+      L(
+        `切换屏幕触控按键（当前：${this.settingsTouchModeVal.textContent}）`,
+        `Toggle Touch Controls (Current: ${this.settingsTouchModeVal.textContent})`,
+      ),
+    );
     const leftLbl = formatKeyCodeLabel(kb.moveLeft);
     const rightLbl = formatKeyCodeLabel(kb.moveRight);
     const hopLbl = formatKeyCodeLabel(kb.hopTable);
@@ -3511,6 +3561,20 @@ export class GameUiController {
     this.settingsOffsetVal.textContent = offset > 0 ? `+${offset} ms` : `${offset} ms`;
     this.settingsDeadzoneVal.textContent = `${Math.round((this.settingsState.gamepadDeadzone ?? 0.2) * 100)}%`;
     const kb = this.settingsState.keyBindings;
+    const tMode = this.settingsState.touchControlsMode ?? 'auto';
+    this.settingsTouchModeVal.textContent =
+      tMode === 'on'
+        ? L('开启', 'On')
+        : tMode === 'off'
+          ? L('关闭', 'Off')
+          : L('自动', 'Auto');
+    this.settingsTouchModeBtn.setAttribute(
+      'aria-label',
+      L(
+        `切换屏幕触控按键（当前：${this.settingsTouchModeVal.textContent}）`,
+        `Toggle Touch Controls (Current: ${this.settingsTouchModeVal.textContent})`,
+      ),
+    );
     for (const action of ['moveLeft', 'moveRight', 'hopTable', 'jumpWall', 'dropWall'] as RemappableAction[]) {
       const btn = this.settingsBindBtns[action];
       const keyEl = btn.querySelector<HTMLElement>(`[data-role="settings-bind-${action}-val"]`);
@@ -3703,6 +3767,15 @@ export class GameUiController {
       parkourDesc.textContent = L(
         '贴近鱼摊自动顺鱼 + 墙上全屏四向滑屏（移动端默认开启）',
         'Auto-snatch nearby fish + full-screen wall swipe (default on mobile)',
+      );
+    }
+    const touchModeLabel = this.settingsModal.querySelector<HTMLElement>('[data-role="settings-touch-mode-label"]');
+    if (touchModeLabel) touchModeLabel.textContent = L('屏幕触控按键', 'Touch Controls');
+    const touchModeDesc = this.settingsModal.querySelector<HTMLElement>('[data-role="settings-touch-mode-desc"]');
+    if (touchModeDesc) {
+      touchModeDesc.textContent = L(
+        '自动模式下将在触屏设备或窄竖屏视口展示虚拟按键',
+        'Show soft-clay virtual buttons automatically on touch or narrow portrait screens',
       );
     }
     const zeroLabel = this.settingsModal.querySelector<HTMLElement>('[data-role="settings-zerohud-label"]');
@@ -4315,6 +4388,20 @@ export class GameUiController {
 
   private hasKeyBindingCode(code: string): boolean {
     const kb = this.settingsState.keyBindings;
+    const tMode = this.settingsState.touchControlsMode ?? 'auto';
+    this.settingsTouchModeVal.textContent =
+      tMode === 'on'
+        ? L('开启', 'On')
+        : tMode === 'off'
+          ? L('关闭', 'Off')
+          : L('自动', 'Auto');
+    this.settingsTouchModeBtn.setAttribute(
+      'aria-label',
+      L(
+        `切换屏幕触控按键（当前：${this.settingsTouchModeVal.textContent}）`,
+        `Toggle Touch Controls (Current: ${this.settingsTouchModeVal.textContent})`,
+      ),
+    );
     return Object.values(kb).includes(code);
   }
 

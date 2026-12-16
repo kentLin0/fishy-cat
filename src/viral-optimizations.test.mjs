@@ -22,6 +22,9 @@ const built = await build({
       "export { ALL_LEVELS, computeLevelClearStars } from './levels.ts';",
       "export * from './run-rules.ts';",
       "export { PregameBlindboxOverlay } from './ui/pregame-blindbox.ts';",
+      "export { createProceduralTextures } from './textures.ts';",
+      "export { GeometryTracker, createMaterialLibrary, createStreetSurfaceBox, createAwningBoxGeometry } from './geometry.ts';",
+      "export { createChalkMuralLibrary } from './chalk-murals.ts';",
     ].join(' '),
     resolveDir: fileURLToPath(new URL('.', import.meta.url)),
     loader: 'ts',
@@ -31,9 +34,26 @@ const built = await build({
   platform: 'node',
   format: 'esm',
   loader: {
+    '.ts': 'ts',
     '.webp': 'dataurl',
     '.png': 'dataurl',
+    '.glb': 'empty',
   },
+  plugins: [
+    {
+      name: 'stub-glb-assets',
+      setup(b) {
+        b.onResolve({ filter: /\.glb(\?.*)?$/ }, (args) => ({
+          path: args.path,
+          namespace: 'stub-glb',
+        }));
+        b.onLoad({ filter: /.*/, namespace: 'stub-glb' }, (args) => ({
+          contents: `export default ${JSON.stringify(args.path)};`,
+          loader: 'js',
+        }));
+      },
+    },
+  ],
 });
 
 const mod = await import(
@@ -721,12 +741,28 @@ test('盲盒防双扣与选卡确认分离：真实实例化 PregameBlindboxOver
       arr.push(fn);
       this.listeners.set(type, arr);
     }
-    click() {
+    click(detail = 0) {
       if (this.disabled) return;
-      const ev = { target: this, preventDefault() {}, stopPropagation() {} };
+      const ev = { target: this, detail, preventDefault() {}, stopPropagation() {} };
       for (const fn of this.listeners.get('click') ?? []) {
         fn(ev);
       }
+    }
+    dispatch(type, extra = {}) {
+      const ev = { target: this, preventDefault() {}, stopPropagation() {}, ...extra };
+      for (const fn of this.listeners.get(type) ?? []) {
+        fn(ev);
+      }
+    }
+    matches(selector) {
+      if (selector === ':focus-visible') return Boolean(this.focusVisible);
+      return false;
+    }
+    pointerClick() {
+      this.focusVisible = false;
+      this.dispatch('pointerdown');
+      this.focus();
+      this.click(1);
     }
     focus() {
       activeEl = this;
@@ -841,6 +877,33 @@ test('盲盒防双扣与选卡确认分离：真实实例化 PregameBlindboxOver
     overlayNoSync.root.querySelector('[data-qa="blindbox-draw-fish"]').click();
     assert.match(overlayNoSync.root.querySelector('[data-role="blindbox-balance"]').textContent, /\b45\b/);
     overlayNoSync.dispose();
+
+    // 场景 3（V8 回归1）：真实鼠标点击时序 pointerdown -> focus(非:focus-visible) -> click(detail=1) 点第 2 卡只选中绝不跳确认发车
+    const confirmedMouseRuns = [];
+    const parent3 = new MiniDomElement('div');
+    docBody.append(parent3);
+    const overlayMouse = new mod.PregameBlindboxOverlay(parent3, {
+      onSpendFish: () => true,
+      onConfirmRun: (cards) => confirmedMouseRuns.push(cards),
+      onCancel: () => {},
+    });
+    overlayMouse.open({
+      contextZh: '第 2 关 · 街巷初探',
+      contextEn: 'Lv.2 Alley Start',
+      fishBalance: 50,
+      adSupported: false,
+    });
+    overlayMouse.root.querySelector('[data-qa="blindbox-draw-fish"]').pointerClick();
+    const card2 = overlayMouse.root.querySelector('[data-qa="blindbox-pick-1"]');
+    assert.ok(card2, '应存在盲盒第 2 张卡');
+    card2.pointerClick();
+    assert.equal(confirmedMouseRuns.length, 0, '首次真实鼠标点击未选中卡绝不可直接发车');
+    assert.equal(overlayMouse.isVisible(), true);
+    assert.equal(card2.classList.contains('is-selected'), true);
+    card2.pointerClick();
+    assert.equal(confirmedMouseRuns.length, 1, '再次鼠标点击已选中卡才携单卡发车');
+    assert.equal(confirmedMouseRuns[0].length, 1);
+    overlayMouse.dispose();
   } finally {
     for (const k of globalKeys) {
       const desc = savedDescriptors[k];
@@ -1042,4 +1105,158 @@ test('第 10 关锁定 10 血与 35s 三星，全墙头支持随时点击/按 S 
       `${relPath} 严禁残留原生 Unicode Emoji，须统一使用手绘/矢量图标键`,
     );
   }
+});
+
+test('V8 回归2：wallReadyToBank 与 resolveWallDownAction 窗口严格对齐且第1关前4拍绝不抢拍亮绿', async () => {
+  const fsMod = await import('node:fs');
+  const pathMod = await import('node:path');
+  const gameSrc = fsMod.readFileSync(pathMod.resolve(fileURLToPath(new URL('./game.ts', import.meta.url))), 'utf8');
+
+  assert.match(
+    gameSrc,
+    /const wallReadyToBank = Boolean\([\s\S]*resolveWallDownAction\(\{[\s\S]*\}\) === 'bank'/,
+    'game.ts 中 wallReadyToBank 必须直接委托 resolveWallDownAction === "bank"',
+  );
+
+  // 普通墙第 4 拍刚刚击中并推进 cursor -> 4（down@2.4s），但 pressTime=1.8s 尚未进入第 5 拍提前窗口 (2.4 - 0.25 = 2.15s)
+  assert.equal(
+    mod.resolveWallDownAction({
+      missCount: 0,
+      cursor: 4,
+      noteCount: 5,
+      currentNoteKey: 'down',
+      currentNoteTime: 2.4,
+      pressTime: 1.8,
+      earlyWindowSec: 0.25,
+      ropeActive: false,
+    }),
+    'early_keep_fish',
+    'cursor 刚到末拍但尚未进入末拍判定提前窗口时，必须保持提前下墙不得误示存鱼',
+  );
+  assert.equal(
+    mod.resolveWallDownAction({
+      missCount: 0,
+      cursor: 4,
+      noteCount: 5,
+      currentNoteKey: 'down',
+      currentNoteTime: 2.4,
+      pressTime: 2.16,
+      earlyWindowSec: 0.25,
+      ropeActive: false,
+    }),
+    'bank',
+    '进入末拍提前窗口后才返回 bank 并允许亮绿存鱼',
+  );
+});
+
+test('V8 回归3：街道/布棚图集与几何UV全部符合标准POT尺寸且严格落在槽位Gutter内侧', () => {
+  const prevDoc = globalThis.document;
+  const createdCanvases = [];
+  const makeGrad = () => ({ addColorStop() {} });
+  const makeCtx = () => ({
+    fillStyle: '#000',
+    strokeStyle: '#000',
+    lineWidth: 1,
+    lineCap: 'round',
+    globalAlpha: 1,
+    scale() {},
+    fillRect() {},
+    clearRect() {},
+    beginPath() {},
+    closePath() {},
+    moveTo() {},
+    lineTo() {},
+    arc() {},
+    ellipse() {},
+    roundRect() {},
+    fill() {},
+    stroke() {},
+    drawImage() {},
+    createLinearGradient: makeGrad,
+    createRadialGradient: makeGrad,
+  });
+
+  try {
+    globalThis.document = {
+      createElement(tag) {
+        if (tag === 'canvas') {
+          const c = { width: 0, height: 0, getContext: () => makeCtx() };
+          createdCanvases.push(c);
+          return c;
+        }
+        return {};
+      },
+    };
+    const textures = mod.createProceduralTextures({ anisotropy: 4 });
+    const isPow2 = (n) => n > 0 && (n & (n - 1)) === 0;
+    assert.equal(textures.streetSurfaceAtlas.image.width, 2048);
+    assert.equal(textures.streetSurfaceAtlas.image.height, 512);
+    assert.equal(isPow2(textures.streetSurfaceAtlas.image.width), true);
+    assert.equal(isPow2(textures.streetSurfaceAtlas.image.height), true);
+
+    assert.equal(textures.awningAtlas.image.width, 128);
+    assert.equal(textures.awningAtlas.image.height, 1024);
+    assert.equal(isPow2(textures.awningAtlas.image.width), true);
+    assert.equal(isPow2(textures.awningAtlas.image.height), true);
+
+    const geo = new mod.GeometryTracker();
+    for (const slot of [0, 1, 2]) {
+      const box = mod.createStreetSurfaceBox(geo, 4, 0.1, 20, slot, 2);
+      const uv = box.getAttribute('uv');
+      const slotMin = (slot * 640 + 16) / 2048;
+      const slotMax = (slot * 640 + 624) / 2048;
+      for (let i = 0; i < uv.count; i++) {
+        const u = uv.getX(i);
+        assert.ok(u >= slotMin - 1e-6 && u <= slotMax + 1e-6, `street slot ${slot} u=${u} 越界 [${slotMin}, ${slotMax}]`);
+      }
+    }
+    for (let band = 0; band < 5; band++) {
+      const awn = mod.createAwningBoxGeometry(geo, 1.5, 0.1, 3.0, band);
+      const uv = awn.getAttribute('uv');
+      const bandVMin = 1 - (band * 192 + 176) / 1024;
+      const bandVMax = 1 - (band * 192 + 16) / 1024;
+      for (let i = 0; i < uv.count; i++) {
+        const v = uv.getY(i);
+        assert.ok(v >= bandVMin - 1e-6 && v <= bandVMax + 1e-6, `awning band ${band} v=${v} 越界 [${bandVMin}, ${bandVMax}]`);
+      }
+    }
+    geo.dispose();
+    textures.dispose();
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+  }
+});
+
+test('V8 回归4：音频全量资产文件头合法、总线含双级压限+软削波且主入口接线前后台静音/暂停', async () => {
+  const fsMod = await import('node:fs');
+  const pathMod = await import('node:path');
+  const audioDir = pathMod.resolve(fileURLToPath(new URL('./assets/audio', import.meta.url)));
+  const files = fsMod.readdirSync(audioDir);
+  assert.ok(files.length >= 20, 'audio 资源目录应包含全套音效与节奏音轨');
+
+  for (const name of files) {
+    const buf = fsMod.readFileSync(pathMod.join(audioDir, name));
+    assert.ok(buf.length > 1024, `${name} 文件过小 (${buf.length} bytes)`);
+    if (name.endsWith('.wav')) {
+      assert.equal(buf.slice(0, 4).toString('ascii'), 'RIFF', `${name} 应含有效 RIFF WAV 头`);
+      assert.equal(buf.slice(8, 12).toString('ascii'), 'WAVE', `${name} 应含有效 WAVE 标识`);
+    } else if (name.endsWith('.mp3')) {
+      const isId3 = buf.slice(0, 3).toString('ascii') === 'ID3';
+      const isMpegSync = buf[0] === 0xff && (buf[1] & 0xe0) === 0xe0;
+      assert.ok(isId3 || isMpegSync, `${name} 应含有效 ID3 或 MPEG 帧同步头`);
+    }
+  }
+
+  const audioSrc = fsMod.readFileSync(pathMod.resolve(fileURLToPath(new URL('./audio.ts', import.meta.url))), 'utf8');
+  assert.match(audioSrc, /glue\.threshold\.value\s*=\s*-10/);
+  assert.match(audioSrc, /glue\.ratio\.value\s*=\s*3/);
+  assert.match(audioSrc, /limiter\.threshold\.value\s*=\s*-1\.2/);
+  assert.match(audioSrc, /limiter\.ratio\.value\s*=\s*20/);
+  assert.match(audioSrc, /createWaveShaper/);
+
+  const mainSrc = fsMod.readFileSync(pathMod.resolve(fileURLToPath(new URL('./main.ts', import.meta.url))), 'utf8');
+  assert.match(mainSrc, /onHostMute/);
+  assert.match(mainSrc, /onHostPause/);
+  assert.match(mainSrc, /visibilitychange/);
 });

@@ -8,6 +8,7 @@ import blackModelUrl from './assets/models/cat-black.glb?url';
 import cloudModelUrl from './assets/models/cat-cloud.glb?url';
 import {
   createQuadrupedCatAutoRigPrototype,
+  disposeBakedMeshParts,
   instantiateQuadrupedCatAutoRig,
   type QuadrupedCatAutoRigPrototype,
 } from './auto-rig';
@@ -125,6 +126,15 @@ export function ensureCatGlbReady(
 
 export function isYuziGlbReady(): boolean {
   return isCatGlbReady('yuzi');
+}
+
+/** 释放全部已缓存猫咪 GLB 自动蒙皮原型的几何体、材质与贴图显存，并清空原型缓存表。 */
+export function clearCatGlbPrototypeCache(): void {
+  for (const proto of prototypes.values()) {
+    disposeBakedMeshParts(proto.parts);
+  }
+  prototypes.clear();
+  loadPromises.clear();
 }
 
 const YUZI_GLB_POSE: CatPoseMetrics = {

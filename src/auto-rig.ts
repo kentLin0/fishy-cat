@@ -71,7 +71,7 @@ export function bakeSceneToNormalizedParts(
     .multiply(mRotate)
     .multiply(mTranslateToOrigin);
 
-  const aniso = Math.max(1, Math.min(options.maxAnisotropy ?? 4, 8));
+  const aniso = Math.max(1, Math.min(options.maxAnisotropy ?? 4, 4));
   const roughnessFloor = options.roughnessFloor ?? 0.8;
   const metalnessCap = options.metalnessCap ?? 0.15;
 
@@ -1184,4 +1184,59 @@ export function instantiateQuadrupedCatAutoRig(
     mouthLocal: proto.mouthLocal.clone(),
     pelvisRestY: proto.pelvisRestY,
   };
+}
+
+const MATERIAL_TEXTURE_SLOTS = [
+  'map',
+  'normalMap',
+  'roughnessMap',
+  'metalnessMap',
+  'emissiveMap',
+  'aoMap',
+  'alphaMap',
+] as const;
+
+/** 释放单个材质及其附着的 PBR 贴图显存资源（幂等去重纹理）。 */
+export function disposeMaterialWithTextures(
+  mat: THREE.Material | THREE.Material[] | null | undefined,
+  seenTextures = new Set<THREE.Texture>(),
+  seenMaterials = new Set<THREE.Material>(),
+): void {
+  if (!mat) return;
+  const list = Array.isArray(mat) ? mat : [mat];
+  for (const item of list) {
+    if (!item || seenMaterials.has(item)) continue;
+    seenMaterials.add(item);
+    const record = item as unknown as Record<string, unknown>;
+    for (const slot of MATERIAL_TEXTURE_SLOTS) {
+      const tex = record[slot];
+      if (tex instanceof THREE.Texture && !seenTextures.has(tex)) {
+        seenTextures.add(tex);
+        tex.dispose();
+      }
+    }
+    item.dispose();
+  }
+}
+
+/** 释放已烘焙原型分片数组关联的全部几何体、材质与纹理资源。 */
+export function disposeBakedMeshParts(parts: readonly BakedMeshPart[]): void {
+  const seenTextures = new Set<THREE.Texture>();
+  const seenMaterials = new Set<THREE.Material>();
+  for (const part of parts) {
+    part.geometry.dispose();
+    disposeMaterialWithTextures(part.material, seenTextures, seenMaterials);
+  }
+}
+
+/** 递归释放静态 GLB 原型节点树中的所有网格几何、材质与贴图。 */
+export function disposeObjectWithMaterials(root: THREE.Object3D | null | undefined): void {
+  if (!root) return;
+  const seenTextures = new Set<THREE.Texture>();
+  const seenMaterials = new Set<THREE.Material>();
+  root.traverse((obj) => {
+    if (!(obj instanceof THREE.Mesh)) return;
+    obj.geometry?.dispose();
+    disposeMaterialWithTextures(obj.material, seenTextures, seenMaterials);
+  });
 }

@@ -204,7 +204,8 @@ export class GuideOverlay {
       this.dotsHost.innerHTML = dotsHtml;
     }
 
-    const keySig = this.getKeySig();
+    const useTouchUi = this.isTouchUiMode();
+    const keySig = `${useTouchUi ? 'touch' : 'pc'}|${this.getKeySig()}`;
     const stepKey = `${state.step}|${state.steerDir ?? ''}|${state.wallKey ?? ''}|${state.wallSpecial ?? ''}|${state.waitingForInput ? '1' : '0'}|${state.highlightTarget ?? ''}|${keySig}`;
     if (stepKey !== this.lastStepKey) {
       this.lastStepKey = stepKey;
@@ -220,13 +221,17 @@ export class GuideOverlay {
       }
     }
 
-    if (this.platform === 'mobile') {
+    if (useTouchUi) {
       this.pcDeck.classList.add('hidden');
       this.renderMobileHand(state);
     } else {
       this.mobilePointer.classList.add('hidden');
       if (stepKey !== this.lastDeckKey) { this.lastDeckKey = stepKey; this.renderPcKeyDeck(state); }
     }
+  }
+
+  private isTouchUiMode(): boolean {
+    return this.input.isTouchUiVisible?.() ?? this.platform === 'mobile';
   }
 
   /** 语言或键位/输入设备切换后刷新无障碍标签与立体键帽 */
@@ -246,9 +251,11 @@ export class GuideOverlay {
   /** 视口或按钮排版刷新时，重新把手指精确对齐到虚拟按钮/键帽 */
   refreshLayout(): void {
     if (!this.lastState.active) return;
-    if (this.platform === 'mobile') {
+    if (this.isTouchUiMode()) {
+      this.pcDeck.classList.add('hidden');
       this.renderMobileHand(this.lastState);
     } else {
+      this.mobilePointer.classList.add('hidden');
       this.renderPcKeyDeck(this.lastState);
     }
   }
@@ -257,7 +264,7 @@ export class GuideOverlay {
   private renderIconCue(state: GuidePromptState): string {
     if (state.step === 'wall_beat' && state.wallKey) {
       const k = state.wallKey;
-      const mobile = this.platform === 'mobile';
+      const mobile = this.isTouchUiMode();
       const glyph = k === 'left' ? '←' : k === 'right' ? '→' : k === 'up' ? '↑' : '↓';
       const badgeLabel = mobile
         ? glyph
@@ -304,8 +311,9 @@ export class GuideOverlay {
       return `<div class="gc-wall-cue"><span class="${badgeCls}">${badgeLabel}</span><span class="gc-wall-text"><strong>${actionText}</strong>${subHint}</span></div>`;
     }
     if (state.step === 'chain_choice') {
-      const wallBadge = this.platform === 'mobile' ? L('跳墙', 'Wall') : this.getBadge('jumpWall');
-      const actionText = this.platform === 'mobile'
+      const mobile = this.isTouchUiMode();
+      const wallBadge = mobile ? L('跳墙', 'Wall') : this.getBadge('jumpWall');
+      const actionText = mobile
         ? L('点击「跳墙」跳上围墙送鱼！', 'Tap Wall to climb & bank!')
         : L(`按 ${wallBadge} 跳上围墙送鱼！`, `Press ${wallBadge} to climb the wall & bank!`);
       const nextArrow = state.steerDir === 'left' ? this.getBadge('moveLeft') : state.steerDir === 'right' ? this.getBadge('moveRight') : '';
@@ -316,7 +324,7 @@ export class GuideOverlay {
     }
     if (state.step === 'steer_to_fish') {
       if (state.highlightTarget === 'hopTable') {
-        const hopBadge = this.platform === 'mobile' ? L('跳摊', 'Hop') : this.getBadge('hopTable');
+        const hopBadge = this.isTouchUiMode() ? L('跳摊', 'Hop') : this.getBadge('hopTable');
         return `<div class="gc-wall-cue"><span class="gc-wall-badge is-up is-waiting">${hopBadge}</span><span class="gc-wall-text"><strong>${L(`已靠近鱼摊 · 按 ${hopBadge} 跳摊偷鱼`, `At stall · Tap ${hopBadge} to hop & steal`)}</strong></span></div>`;
       }
       return state.steerDir === 'right'

@@ -97,19 +97,30 @@ test('浏览器环境下支持并发预取解码、失败自动重试与二次�
   }
 
   const drawCalls = [];
-  const createMockCanvas = () => ({
-    width: 0,
-    height: 0,
-    getContext(kind) {
-      if (kind !== '2d') return null;
-      return {
-        clearRect() {},
-        drawImage(img, x, y, w, h) {
-          drawCalls.push({ src: img?.src, x, y, w, h });
-        },
-      };
-    },
-  });
+  const gutterCalls = [];
+  const createdCanvases = [];
+  const createMockCanvas = () => {
+    const c = {
+      width: 0,
+      height: 0,
+      getContext(kind) {
+        if (kind !== '2d') return null;
+        return {
+          clearRect() {},
+          drawImage(...args) {
+            if (args.length <= 5) {
+              const [img, x, y, w, h] = args;
+              drawCalls.push({ src: img?.src, x, y, w, h });
+            } else {
+              gutterCalls.push(args);
+            }
+          },
+        };
+      },
+    };
+    createdCanvases.push(c);
+    return c;
+  };
 
   try {
     globalThis.document = {
@@ -125,8 +136,11 @@ test('浏览器环境下支持并发预取解码、失败自动重试与二次�
     await libA.ready;
 
     assert.equal(libA.entries.length, 6);
-    assert.equal(libA.textures.length, 1, '6 张粉笔画应合批为 1 张 1536×1024 图集贴图');
+    assert.equal(libA.textures.length, 1, '6 张粉笔画应合批为 1 张 2048×1024 POT 图集贴图');
+    assert.equal(createdCanvases[0]?.width, 2048);
+    assert.equal(createdCanvases[0]?.height, 1024);
     assert.equal(drawCalls.length, 6, '每张壁画应合绘进图集画布');
+    assert.equal(gutterCalls.length, 24, '6 张壁画四周各应硬件延拓 4 条 4px Gutter 防渗色');
     assert.equal(libA.atlasMaterial.visible, true);
     assert.equal(libA.atlasMaterial.opacity, 0.97);
     assert.equal(libA.textures[0].anisotropy, 4);

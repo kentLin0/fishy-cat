@@ -158,6 +158,8 @@ import {
   WallElectricArcSystem,
   CatLightningArcSystem,
   OutrageAggroRing,
+  CharacterShadowProxyPool,
+  type HumanoidShadowProxySlot,
   type MaterialLibrary,
   type CatRig,
   type FinaleCatDoorRig,
@@ -493,7 +495,7 @@ const TIME_OF_DAY_PRESETS: Record<TimeOfDayKey, TimeOfDayPreset> = {
     fogFar: 134,
     hemiSky: '#fffef8',
     hemiGround: '#a6b38f',
-    hemiIntensity: 1.06,
+    hemiIntensity: 1.22,
     sunColor: '#fff5dc',
     sunIntensity: 2.68,
     sunOffset: [-17, 21, 14],
@@ -511,7 +513,7 @@ const TIME_OF_DAY_PRESETS: Record<TimeOfDayKey, TimeOfDayPreset> = {
     fogFar: 132,
     hemiSky: '#fffdf5',
     hemiGround: '#a89872',
-    hemiIntensity: 1.04,
+    hemiIntensity: 1.20,
     sunColor: '#fff6e5',
     sunIntensity: 2.78,
     sunOffset: [-13, 24, 15],
@@ -529,7 +531,7 @@ const TIME_OF_DAY_PRESETS: Record<TimeOfDayKey, TimeOfDayPreset> = {
     fogFar: 120,
     hemiSky: '#ffd9a8',
     hemiGround: '#8c624a',
-    hemiIntensity: 0.96,
+    hemiIntensity: 1.12,
     sunColor: '#ffaf60',
     sunIntensity: 2.48,
     sunOffset: [-20, 16, 13],
@@ -547,7 +549,7 @@ const TIME_OF_DAY_PRESETS: Record<TimeOfDayKey, TimeOfDayPreset> = {
     fogFar: 114,
     hemiSky: '#9a8eb8',
     hemiGround: '#6e5038',
-    hemiIntensity: 0.68,
+    hemiIntensity: 0.84,
     sunColor: '#ffe0b2',
     sunIntensity: 1.52,
     sunOffset: [-14, 22, 16],
@@ -608,7 +610,7 @@ export class CatGoingOutGame {
   private readonly sunTarget: THREE.Object3D;
   private readonly sunBaseOffset = new THREE.Vector3(-13, 24, 15);
   private readonly shadowSpan = SHADOW_AND_CULLING_POLICY.shadowSpan;
-  private shadowMapSize = 1536;
+  private shadowMapSize = 1024;
   private readonly lightForward = new THREE.Vector3();
   private readonly lightRight = new THREE.Vector3();
   private readonly lightUp = new THREE.Vector3();
@@ -618,6 +620,15 @@ export class CatGoingOutGame {
   private readonly todSkyCol = new THREE.Color();
   private readonly projVec = new THREE.Vector3();
   private readonly tmpColor = new THREE.Color();
+  private readonly vendorShadowProxyPool = new CharacterShadowProxyPool(32);
+  private readonly vendorShadowProxySlots: HumanoidShadowProxySlot[] = Array.from({ length: 32 }, () => ({
+    x: 0,
+    y: 0,
+    z: 0,
+    yaw: 0,
+    scaleXZ: 1,
+    scaleY: 1,
+  }));
 
   private readonly segments: Array<{ group: THREE.Group; z: number }> = [];
   private readonly muralRunSeed: number;
@@ -1256,6 +1267,7 @@ export class CatGoingOutGame {
     this.scene.add(this.wallElectricArcs.root);
     this.outrageRing = new OutrageAggroRing();
     this.scene.add(this.outrageRing.root);
+    this.scene.add(this.vendorShadowProxyPool.mesh);
 
     // 四大新机制预分配对象池（全程零动态分配，平时隐藏不耗 Draw Calls）
     this.mechMats = createStageMechanicMaterials();
@@ -1335,6 +1347,13 @@ export class CatGoingOutGame {
       return false;
     }
     return true;
+  }
+
+  /** 确保开局前全量 9 段循环街景全部建造完成，严防首帧异步建段遗漏。 */
+  ensureAllSegmentsBuilt(): void {
+    while (this.buildNextStreetSegments(WORLD_METRICS.SEGMENT_COUNT)) {
+      /* 同步补齐余下街段 */
+    }
   }
 
   private clearStallModels(): void {
@@ -1927,8 +1946,15 @@ export class CatGoingOutGame {
       }
     }
 
+    const proxyPoolReady =
+      this.vendorShadowProxyPool.mesh.visible &&
+      this.vendorShadowProxyPool.mesh.castShadow &&
+      this.vendorShadowProxyPool.mesh.count > 0;
     const vendorMissingShadow = (rig: VendorRig): boolean => {
       if (!rig.bodyGroup.visible) return true;
+      if (rig.isGlbBacked) {
+        return !(rig.bodyGroup.userData.shadowProxyActive === true && proxyPoolReady);
+      }
       if (rig.shadowMeshes && rig.shadowMeshes.length > 0) {
         return rig.shadowMeshes.some((m) => !m.castShadow);
       }
@@ -1996,9 +2022,14 @@ export class CatGoingOutGame {
     };
   }
 
-  /** 自适应画质触发降档时同步将阴影贴图降至 1024 并安全重建 shadow.map */
+  /** 为高光/金属材质按需挂载暖阳天空环境反射贴图（零全屏哑光 IBL 开销）。 */
+  applySkyEnvironment(envMap: THREE.Texture | null, intensity = 0.42): void {
+    this.mats.applyEnvironmentMap(envMap, intensity);
+  }
+
+  /** 自适应画质触发降档时同步将阴影贴图降至 768 并安全重建 shadow.map */
   setShadowQualityTier(low: boolean): void {
-    const nextSize = low ? 1024 : 1536;
+    const nextSize = low ? 768 : 1024;
     if (this.shadowMapSize === nextSize) return;
     this.shadowMapSize = nextSize;
     this.sunLight.shadow.mapSize.set(nextSize, nextSize);
@@ -3464,6 +3495,9 @@ export class CatGoingOutGame {
   }
 
   private resetWorld(nextPhase: GamePhase, preserveCamera = false): void {
+    if (nextPhase === 'playing' && this.segments.length < WORLD_METRICS.SEGMENT_COUNT) {
+      this.ensureAllSegmentsBuilt();
+    }
     const cfg = this.currentLevelConfig;
     this.resetChasers();
     this.phase = nextPhase;
@@ -4169,7 +4203,7 @@ export class CatGoingOutGame {
     const dropHint = inputProbe.getWallDropPromptKey?.();
     const initialDevice = inputProbe.getActiveDevice?.() ?? 'keyboard';
     const hud = new WallRhythmHud(
-      this.input.platform === 'mobile',
+      this.input.isTouchUiVisible?.() ?? this.input.platform === 'mobile',
       tickSeconds,
       tutorialMode,
       (key, stamp) => {
@@ -4240,7 +4274,7 @@ export class CatGoingOutGame {
     this.transitionDuration = 0.26;
     this.transStartX = this.catX;
     this.transStartY = this.catY;
-    this.transEndX = sign * WORLD_METRICS.WALL_CENTER_X + this.snakeOffset;
+    this.transEndX = sign * (WORLD_METRICS.WALL_CENTER_X - 0.16) + this.snakeOffset;
     this.transEndY = WORLD_METRICS.WALL_TOP_Y;
     this.transArcHeight = 1.35;
 
@@ -6215,6 +6249,28 @@ export class CatGoingOutGame {
       this.isEndlessMode() ? Math.round(this.elapsedMs) : 0,
     );
 
+    const wallRun = this.wallRun;
+    const wallNoteAtDown = wallRun ? wallRun.notes[wallRun.cursor] : undefined;
+    const wallPressTime = wallRun
+      ? wallRun.tutorialMode || wallRun.guidePauseKind !== 'none'
+        ? wallRun.time
+        : this.audio.wallTime() - this.wallAudioOffsetSec
+      : 0;
+    const wallReadyToBank = Boolean(
+      this.onWall &&
+        !this.electricWallDashActive &&
+        wallRun &&
+        resolveWallDownAction({
+          missCount: wallRun.missCount,
+          cursor: wallRun.cursor,
+          noteCount: wallRun.notes.length,
+          currentNoteKey: wallNoteAtDown?.key,
+          currentNoteTime: wallNoteAtDown?.time,
+          pressTime: wallPressTime,
+          earlyWindowSec: wallRun.tutorialMode ? WALL_TUTORIAL_EARLY_WINDOW : this.effectiveWallWindow(),
+          ropeActive: wallRun.ropePhase === 'holding' || wallRun.ropeCrossing,
+        }) === 'bank',
+    );
     this.callbacks.onHudUpdate({
       phase: this.phase,
       mode: this.gameMode,
@@ -6314,13 +6370,7 @@ export class CatGoingOutGame {
       electricWallCharges: this.electricWallCharges,
       electricWallDashActive: this.electricWallDashActive,
       electricWallDashRemainingSec: Number(Math.max(0, this.electricWallDashTimer).toFixed(2)),
-      wallReadyToBank: Boolean(
-        this.onWall &&
-          !this.electricWallDashActive &&
-          this.wallRun &&
-          this.wallRun.missCount === 0 &&
-          this.wallRun.cursor >= Math.max(0, this.wallRun.notes.length - 1),
-      ),
+      wallReadyToBank,
       wallGraceShieldCount: this.wallGraceShieldCount,
       isDailySpecial: Boolean(this.dailySpecial),
       dailyDateKey: this.dailySpecial?.dateKey,
@@ -7295,11 +7345,11 @@ export class CatGoingOutGame {
           this.snakeTargetOffset,
           Math.min(1, dt * snakeFollow),
         );
-        // 四足踩拍保留左右道 ±0.44m 安全槽位；换侧穿越中心线与近杆段自动沿蛇形波隙弧线绕柱，严禁穿栏
+        // 四足跑墙时默认向街道内侧偏置 0.16m 踩稳青瓦檐道、完全避开 ±6.58m 中心铁栏杆立柱；
+        // 进入高频闪电蛇行冲刺（snakeMorph >= 0.05）后平滑回中线并沿蛇形曲线绕柱穿梭
         const centerLock = THREE.MathUtils.smoothstep(this.snakeMorph, 0.05, 0.45);
-        const barAvoidWeight = Math.max(0, 1 - Math.abs(this.snakeOffset) / 0.38) * (1 - centerLock);
-        const safeBarClearOffset = snakeWeaveX(this.catZ, 0.38) * barAvoidWeight;
-        const desiredX = baseWallX + this.snakeOffset * (1 - centerLock) + safeBarClearOffset;
+        const inwardSafeBias = -sign * 0.16 * (1 - centerLock);
+        const desiredX = baseWallX + inwardSafeBias + this.snakeOffset * (1 - centerLock);
         const vx = (desiredX - this.catX) / Math.max(dt, 0.008);
         this.catX = desiredX;
         const height = this.currentWallJumpHeight(this.wallRun);
@@ -9956,7 +10006,8 @@ export class CatGoingOutGame {
       segShadowDz,
       buntingFarDz,
     } = windows;
-    const applyDetail = (rig: VendorRig, forceActive: boolean, allowShadow = true): void => {
+    let proxySlotCount = 0;
+    const applyDetail = (rig: VendorRig, forceActive: boolean, allowShadow = true, isBoss = false): void => {
       const dz = camZ - rig.root.position.z;
       const inDrawRange = forceActive || (dz >= -10 && dz <= maxVendorDz);
       if (rig.bodyGroup.visible !== inDrawRange) {
@@ -9967,6 +10018,38 @@ export class CatGoingOutGame {
       }
       const shouldCast =
         allowShadow && rig.root.visible && inDrawRange && (forceActive || (dz >= -10 && dz <= maxShadowDz));
+      if (rig.isGlbBacked) {
+        // 高面 SkinnedMesh 改由单一实例化人形阴影代理池投射太阳斜影，关闭高面蒙皮 Shadow Pass（砍 6.7 万蒙皮面）
+        if (rig.bodyGroup.userData.shadowEnabled !== false) {
+          rig.bodyGroup.userData.shadowEnabled = false;
+          if (rig.shadowMeshes && rig.shadowMeshes.length > 0) {
+            for (const mesh of rig.shadowMeshes) {
+              mesh.castShadow = false;
+            }
+          } else {
+            rig.bodyGroup.traverse((node) => {
+              const mesh = node as THREE.Mesh;
+              if (mesh.isMesh) mesh.castShadow = false;
+            });
+          }
+        }
+        rig.bodyGroup.userData.shadowProxyActive = shouldCast;
+        if (shouldCast && proxySlotCount < this.vendorShadowProxySlots.length) {
+          const slot = this.vendorShadowProxySlots[proxySlotCount++];
+          const sx = Math.abs(rig.root.scale.x || 1);
+          const sy = Math.abs(rig.root.scale.y || 1);
+          const bx = Math.abs(rig.bodyGroup.scale.x || 1);
+          const by = Math.abs(rig.bodyGroup.scale.y || 1);
+          slot.x = rig.root.position.x + rig.bodyGroup.position.x * sx;
+          slot.y = Math.max(0, rig.root.position.y + rig.bodyGroup.position.y * sy);
+          slot.z = rig.root.position.z + rig.bodyGroup.position.z * sx;
+          slot.yaw = rig.root.rotation.y + rig.bodyGroup.rotation.y;
+          slot.scaleXZ = sx * bx * (isBoss ? 1.18 : 1.0);
+          slot.scaleY = sy * by * (isBoss ? 1.12 : 1.0);
+        }
+        return;
+      }
+      rig.bodyGroup.userData.shadowProxyActive = false;
       if (rig.bodyGroup.userData.shadowEnabled !== shouldCast) {
         rig.bodyGroup.userData.shadowEnabled = shouldCast;
         if (rig.shadowMeshes && rig.shadowMeshes.length > 0) {
@@ -10039,7 +10122,7 @@ export class CatGoingOutGame {
       applyDetail(p.rig, this.coverShowcase, this.coverShowcase || (dz >= -10 && dz <= maxShadowDz));
     }
     if ((this.bossActive || this.bossIntroActive) && this.bossRig) {
-      applyDetail(this.bossRig, true, true);
+      applyDetail(this.bossRig, true, true, true);
     }
     for (let i = 0; i < this.chasers.length; i++) {
       const c = this.chasers[i];
@@ -10047,6 +10130,7 @@ export class CatGoingOutGame {
       const dz = camZ - c.view.rig.root.position.z;
       applyDetail(c.view.rig, true, dz >= -10 && dz <= maxShadowDz);
     }
+    this.vendorShadowProxyPool.updateFromSlots(this.vendorShadowProxySlots, proxySlotCount);
     const segLen = WORLD_METRICS.SEGMENT_LENGTH;
     for (let i = 0; i < this.segments.length; i++) {
       const seg = this.segments[i];
@@ -12185,6 +12269,7 @@ export class CatGoingOutGame {
     this.wallElectricArcs.dispose();
     this.catLightningArcs.dispose();
     this.outrageRing.dispose();
+    this.vendorShadowProxyPool.dispose();
     this.catFootHaloMat.dispose();
     this.catFootHaloTex.dispose();
     this.mechMats.dispose();

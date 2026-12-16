@@ -271,7 +271,16 @@ export function preloadGameVisualAssets({
     return { promise, weightBytes: 85_000 };
   });
   if (document.fonts) {
-    items.push({ promise: document.fonts.ready, weightBytes: 60_000 });
+    // 若中文/大型字体仍在下载，给 600ms 宽限窗口后即允许揭幕并由 CSS font-display: swap 异步替换，避免 709KB woff2 拖慢英文/冷启首屏
+    items.push({
+      promise: Promise.race([
+        document.fonts.ready,
+        new Promise<void>((resolve) => {
+          window.setTimeout(resolve, 600);
+        }),
+      ]),
+      weightBytes: 60_000,
+    });
   }
   for (const extra of extraTasks) {
     items.push({ promise: extra, weightBytes: 250_000 });

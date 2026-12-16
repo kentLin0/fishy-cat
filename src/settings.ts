@@ -3,6 +3,7 @@
  */
 
 export type RemappableAction = 'moveLeft' | 'moveRight' | 'hopTable' | 'jumpWall' | 'dropWall';
+export type TouchControlsMode = 'auto' | 'on' | 'off';
 
 export interface KeyBindingMap {
   moveLeft: string;
@@ -110,6 +111,8 @@ export interface AccessibilityAndAudioSettings {
   easyParkourMode: boolean;
   /** 记录用户是否主动改过轻松跑酷开关，未手动修改前随平台自动取默认值 */
   easyParkourUserSet: boolean;
+  /** 屏幕虚拟触控按钮模式：auto（真触屏或<=600px窄竖屏开启）/ on / off */
+  touchControlsMode: TouchControlsMode;
   /** 自定义 PC 主按键映射（方向键作为辅助保底始终可用） */
   keyBindings: KeyBindingMap;
 }
@@ -137,6 +140,7 @@ export function getDefaultSettings(): AccessibilityAndAudioSettings {
     gamepadDeadzone: 0.2,
     easyParkourMode: false,
     easyParkourUserSet: false,
+    touchControlsMode: 'auto',
     keyBindings: { ...DEFAULT_KEY_BINDINGS },
   };
 }
@@ -182,6 +186,10 @@ function sanitizeKeyBindings(raw: unknown): KeyBindingMap {
   return result;
 }
 
+function sanitizeTouchControlsMode(v: unknown, fallback: TouchControlsMode): TouchControlsMode {
+  return v === 'auto' || v === 'on' || v === 'off' ? v : fallback;
+}
+
 export function loadGameSettings(): AccessibilityAndAudioSettings {
   const defaults = getDefaultSettings();
   try {
@@ -199,6 +207,7 @@ export function loadGameSettings(): AccessibilityAndAudioSettings {
       gamepadDeadzone: clampDeadzone(parsed.gamepadDeadzone, defaults.gamepadDeadzone),
       easyParkourMode: typeof parsed.easyParkourMode === 'boolean' ? parsed.easyParkourMode : defaults.easyParkourMode,
       easyParkourUserSet: typeof parsed.easyParkourUserSet === 'boolean' ? parsed.easyParkourUserSet : false,
+      touchControlsMode: sanitizeTouchControlsMode(parsed.touchControlsMode, defaults.touchControlsMode),
       keyBindings: sanitizeKeyBindings(parsed.keyBindings),
     };
   } catch {
