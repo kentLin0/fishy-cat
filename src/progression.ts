@@ -7,6 +7,18 @@ import {
 } from './cats';
 import { ACHIEVEMENTS } from './achievements';
 import { TOTAL_LEVELS } from './levels';
+import {
+  ALL_SHOP_TALENT_IDS,
+  createDefaultTalentLevels,
+  getNextTalentCost,
+  getTalentCumulativeSpent,
+  MAX_SHOP_TALENT_LEVEL,
+  mergeTalentLevels,
+  normalizeTalentLevels,
+  serializeTalentLevels,
+  type ShopTalentId,
+  type ShopTalentLevels,
+} from './shop-talents';
 import type {
   CloudSaveAdapter,
   PlatformBridge,
@@ -43,8 +55,22 @@ export interface PlayerProgressState {
   unlockedCats: CatId[];
   /** 当前出战角色 */
   selectedCat: CatId;
+  /** 猫舍 4 项永久小天赋等级 (0..5) */
+  talents: ShopTalentLevels;
+  /** 「偷鱼养家」暖光猫窝温情回忆点亮格数 (0..10) */
+  familyMemoriesCount: number;
+  /** 每日菜市场特供历史最高净鱼数（key 为 YYYY-MM-DD，保留最近 14 天） */
+  dailyBestFish: Record<string, number>;
   /** 最近一次存档写入/读取来源（仅 'cloud' 才算云同步成功） */
   lastSyncSource: SaveSource | 'none';
+}
+
+export interface UpgradeTalentResult {
+  ok: boolean;
+  reason?: 'max_level' | 'insufficient_fish';
+  talentId: ShopTalentId;
+  level: number;
+  needed?: number;
 }
 
 export interface LevelClearRecord {
@@ -71,6 +97,8 @@ export interface RedeemResult {
 const LEGACY_LOCAL_CACHE_KEY = 'craft_cat_going_out_progress_v1';
 const LOCAL_CACHE_KEY = 'craft_cat_going_out_progress_v2';
 const ACHIEVEMENTS_CACHE_KEY = 'fishy_hajimi_achievements_v1';
+const AD_REWARD_LEDGER_KEY = 'fishy_cat_ad_reward_ledger_v1';
+const MAX_AD_LEDGER_ENTRIES = 200;
 const SAVE_SLOT_KEY = 'player_progress_v1';
 const SAVE_SLOT_LABEL = '爱吃鱼的猫进度';
 
@@ -135,20 +163,77 @@ function computeTotalClearMs(times: Record<number, number>): number {
 }
 
 /** 无花费记录时使用历史最低价格，不能随商店涨价追溯扣费。 */
-function minimumSpentFor(unlocked: readonly CatId[]): number {
+function minimumSpentFor(unlocked: readonly CatId[], talents?: ShopTalentLevels): number {
   let sum = 0;
   for (const id of unlocked) {
     const def = getCatDefinition(id);
     if (!def.defaultUnlocked && def.listedInShop) sum += id === 'yuyuan' ? 50 : def.price;
   }
+  if (talents) {
+    sum += getTalentCumulativeSpent(talents);
+  }
   return sum;
 }
 
-function restoreSpent(rawSpent: unknown, unlocked: readonly CatId[], total: number, balance: number, divisor = 1): number {
+function parseDailyBestMap(raw: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  const pairs: Array<[string, unknown]> =
+    typeof raw === 'string'
+      ? raw.split(',').map((chunk) => {
+          const idx = chunk.indexOf(':');
+          return idx >= 0 ? [chunk.slice(0, idx), chunk.slice(idx + 1)] : ['', ''];
+        })
+      : raw && typeof raw === 'object' && !Array.isArray(raw)
+        ? Object.entries(raw)
+        : [];
+  for (const [k, v] of pairs) {
+    const key = k.trim();
+    const score = safeInt(v);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(key) && score > 0) {
+      out[key] = Math.max(out[key] ?? 0, score);
+    }
+  }
+  return trimDailyBestMap(out);
+}
+
+function trimDailyBestMap(map: Record<string, number>): Record<string, number> {
+  const keys = Object.keys(map).sort();
+  if (keys.length <= 14) return { ...map };
+  const kept: Record<string, number> = {};
+  for (const k of keys.slice(keys.length - 14)) {
+    kept[k] = map[k];
+  }
+  return kept;
+}
+
+function serializeDailyBestMap(map: Record<string, number>): string {
+  return Object.entries(trimDailyBestMap(map))
+    .map(([k, v]) => `${k}:${v}`)
+    .join(',');
+}
+
+function mergeDailyBestMaps(a: Record<string, number>, b: Record<string, number>): Record<string, number> {
+  const merged = { ...a };
+  for (const [k, v] of Object.entries(b)) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(k) && v > 0) {
+      merged[k] = Math.max(merged[k] ?? 0, v);
+    }
+  }
+  return trimDailyBestMap(merged);
+}
+
+function restoreSpent(
+  rawSpent: unknown,
+  unlocked: readonly CatId[],
+  total: number,
+  balance: number,
+  divisor = 1,
+  talents?: ShopTalentLevels,
+): number {
   const recorded = safeInt(rawSpent, -1);
   if (recorded >= 0) return Math.floor(recorded / divisor);
   const inferred = total >= 0 && balance >= 0 ? total - balance : 0;
-  return Math.max(minimumSpentFor(unlocked), inferred);
+  return Math.max(minimumSpentFor(unlocked, talents), inferred);
 }
 
 function clampLevelSelection(level: number, highestCleared: number): number {
@@ -172,6 +257,9 @@ function buildDefaultState(): PlayerProgressState {
     endlessBestTimeMs: 0,
     unlockedCats: [DEFAULT_CAT_ID],
     selectedCat: DEFAULT_CAT_ID,
+    talents: createDefaultTalentLevels(),
+    familyMemoriesCount: 0,
+    dailyBestFish: {},
     lastSyncSource: 'none',
   };
 }
@@ -187,6 +275,8 @@ export class PlayerProgression {
   private readonly saveAdapter: CloudSaveAdapter;
   private readonly listeners = new Set<(state: PlayerProgressState) => void>();
   private readonly unlockedAchievements = new Set<string>();
+  private readonly adRewardLedger: string[] = [];
+  private readonly adRewardSet = new Set<string>();
   private unsubState: (() => void) | null = null;
   private state: PlayerProgressState;
   private cloudSyncedOnce = false;
@@ -198,8 +288,87 @@ export class PlayerProgression {
     this.saveAdapter.setDebounceMs(200);
     this.state = this.loadLocalCache();
     this.loadAchievementsCache();
+    this.loadAdRewardLedger();
     this.syncAchievementRewardCats();
     this.startCloudBootstrap();
+  }
+
+  private loadAdRewardLedger(): void {
+    try {
+      const raw = window.localStorage.getItem(AD_REWARD_LEDGER_KEY);
+      if (!raw) return;
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (typeof item === 'string' && item && !this.adRewardSet.has(item)) {
+            this.adRewardSet.add(item);
+            this.adRewardLedger.push(item);
+          }
+        }
+      }
+    } catch {
+      /* 忽略本地存储读取异常 */
+    }
+  }
+
+  private persistAdRewardLedger(): boolean {
+    try {
+      window.localStorage.setItem(AD_REWARD_LEDGER_KEY, JSON.stringify(this.adRewardLedger));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  hasGrantedAdReward(idempotencyKey: string): boolean {
+    const key = idempotencyKey.trim();
+    if (!key) return false;
+    return this.adRewardSet.has(key);
+  }
+
+  /** 记录一次无数值入账的幂等奖励（如广告复活），先落盘账本防止重复回调重放。 */
+  markAdRewardGranted(idempotencyKey: string): boolean {
+    const key = idempotencyKey.trim();
+    if (!key || this.adRewardSet.has(key)) return false;
+    this.adRewardSet.add(key);
+    this.adRewardLedger.push(key);
+    let evicted: string | undefined;
+    if (this.adRewardLedger.length > MAX_AD_LEDGER_ENTRIES) {
+      evicted = this.adRewardLedger.shift();
+      if (evicted) this.adRewardSet.delete(evicted);
+    }
+    if (!this.persistAdRewardLedger()) {
+      this.adRewardLedger.pop();
+      this.adRewardSet.delete(key);
+      if (evicted) {
+        this.adRewardLedger.unshift(evicted);
+        this.adRewardSet.add(evicted);
+      }
+      return false;
+    }
+    return true;
+  }
+
+  /** 激励视频看完整后幂等发放鲜鱼：先持久化账本与进度，再触发 UI 更新与云端同步。 */
+  grantAdRewardFish(idempotencyKey: string, amount: number): boolean {
+    const safeAmount = safeInt(amount);
+    if (safeAmount <= 0) return false;
+    if (!this.markAdRewardGranted(idempotencyKey)) return false;
+
+    const prevBalance = this.state.fishBalance;
+    const prevTotal = this.state.totalFishEarned;
+    this.state.fishBalance += safeAmount;
+    this.state.totalFishEarned += safeAmount;
+    try {
+      window.localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(this.buildLocalCachePayload()));
+    } catch {
+      this.state.fishBalance = prevBalance;
+      this.state.totalFishEarned = prevTotal;
+      return false;
+    }
+    this.emit();
+    void this.persistToSaveManager(true);
+    return true;
   }
 
   private loadAchievementsCache(): void {
@@ -284,6 +453,8 @@ export class PlayerProgression {
       levelBestTimesMs: { ...this.state.levelBestTimesMs },
       levelBestStars: { ...this.state.levelBestStars },
       unlockedCats: [...this.state.unlockedCats],
+      talents: { ...this.state.talents },
+      dailyBestFish: { ...this.state.dailyBestFish },
     };
   }
 
@@ -367,10 +538,12 @@ export class PlayerProgression {
         [cleared]: clampedStars,
       };
     }
-    // 除第 10 关外，仅当本局拿满 3★ 才推进解锁下一关；老存档已解锁关卡绝不倒退。
-    const unlockedNextHere = cleared === TOTAL_LEVELS || clampedStars >= 3;
-    if (unlockedNextHere && cleared > this.state.highestLevelCleared) {
+    // 只要通关（>= 1★）即推进解锁下一关，同时保留各关最高星级与老存档不倒退。
+    if (cleared > this.state.highestLevelCleared) {
       this.state.highestLevelCleared = cleared;
+    }
+    if (cleared > this.state.familyMemoriesCount) {
+      this.state.familyMemoriesCount = Math.min(TOTAL_LEVELS, cleared);
     }
     const nextTarget =
       cleared < TOTAL_LEVELS && this.state.highestLevelCleared >= cleared ? cleared + 1 : cleared;
@@ -487,6 +660,79 @@ export class PlayerProgression {
     return true;
   }
 
+  /** 消耗鲜鱼升级猫舍 4 项永久小天赋 */
+  upgradeTalent(talentId: ShopTalentId): UpgradeTalentResult {
+    const current = this.state.talents[talentId] ?? 0;
+    const cost = getNextTalentCost(current);
+    if (cost === null || current >= MAX_SHOP_TALENT_LEVEL) {
+      return { ok: false, reason: 'max_level', talentId, level: current };
+    }
+    if (this.state.fishBalance < cost) {
+      return {
+        ok: false,
+        reason: 'insufficient_fish',
+        talentId,
+        level: current,
+        needed: cost - this.state.fishBalance,
+      };
+    }
+    const nextLevel = current + 1;
+    this.state.fishBalance -= cost;
+    this.state.fishSpent += cost;
+    this.state.talents = {
+      ...this.state.talents,
+      [talentId]: nextLevel,
+    };
+    this.persistLocalCache();
+    this.emit();
+    void this.persistToSaveManager(true);
+    return { ok: true, talentId, level: nextLevel };
+  }
+
+  /** 原子扣减鲜鱼余额（如开局大吉盲盒花 5 条鱼抽 3 张临时能力卡） */
+  spendFish(amount: number): boolean {
+    const cost = safeInt(amount);
+    if (cost <= 0) return false;
+    if (this.state.fishBalance < cost) return false;
+    this.state.fishBalance -= cost;
+    this.state.fishSpent += cost;
+    this.persistLocalCache();
+    this.emit();
+    void this.persistToSaveManager(true);
+    return true;
+  }
+
+  /** 解锁「偷鱼养家」暖光猫窝回忆（例如第 1 关首次存鱼立即解锁 1/10），仅首次推进返回 true */
+  unlockFamilyMemory(step: number): boolean {
+    const target = Math.max(0, Math.min(TOTAL_LEVELS, Math.floor(step)));
+    if (target <= this.state.familyMemoriesCount) return false;
+    this.state.familyMemoriesCount = target;
+    this.persistLocalCache();
+    this.emit();
+    void this.persistToSaveManager(false);
+    return true;
+  }
+
+  /** 记录每日菜市场特供单局成绩（按 YYYY-MM-DD 保存最高净鱼数） */
+  recordDailySpecialRun(dateKey: string, runFish: number): { isNewRecord: boolean; bestFish: number } {
+    const safeFish = Math.max(0, Math.floor(runFish));
+    const prev = this.state.dailyBestFish[dateKey] ?? 0;
+    const isNewRecord = safeFish > prev && safeFish > 0;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dateKey) && safeFish > prev) {
+      this.state.dailyBestFish = trimDailyBestMap({
+        ...this.state.dailyBestFish,
+        [dateKey]: safeFish,
+      });
+      this.persistLocalCache();
+      this.emit();
+      void this.persistToSaveManager(true);
+    }
+    return {
+      isNewRecord,
+      bestFish: this.state.dailyBestFish[dateKey] ?? Math.max(prev, safeFish),
+    };
+  }
+
   /** 启动后异步拉取云端存档；迟到 active 时再补拉一次并重建状态 */
   private startCloudBootstrap(): void {
     const pullCloud = async (): Promise<void> => {
@@ -505,6 +751,9 @@ export class PlayerProgression {
           merged.highestLevelCleared > remote.highestLevelCleared ||
           merged.unlockedCats.length > remote.unlockedCats.length ||
           merged.fishSpent > remote.fishSpent ||
+          merged.familyMemoriesCount > remote.familyMemoriesCount ||
+          serializeTalentLevels(merged.talents) !== serializeTalentLevels(remote.talents) ||
+          serializeDailyBestMap(merged.dailyBestFish) !== serializeDailyBestMap(remote.dailyBestFish) ||
           serializeLevelRecords(merged.levelBestFish) !== serializeLevelRecords(remote.levelBestFish) ||
           serializeLevelRecords(merged.levelBestTimesMs) !== serializeLevelRecords(remote.levelBestTimesMs) ||
           serializeLevelRecords(merged.levelBestStars) !== serializeLevelRecords(remote.levelBestStars);
@@ -520,7 +769,9 @@ export class PlayerProgression {
           this.state.totalFishEarned > 0 ||
           this.state.endlessBestFish > 0 ||
           this.state.highestLevelCleared > 0 ||
-          this.state.unlockedCats.length > 1
+          this.state.familyMemoriesCount > 0 ||
+          this.state.unlockedCats.length > 1 ||
+          ALL_SHOP_TALENT_IDS.some((id) => this.state.talents[id] > 0)
         ) {
           void this.persistToSaveManager(true);
         }
@@ -555,11 +806,15 @@ export class PlayerProgression {
       level_best_stars: serializeLevelRecords(state.levelBestStars),
       unlocked_cats: state.unlockedCats.join(','),
       selected_cat: state.selectedCat,
+      talent_levels: serializeTalentLevels(state.talents),
+      family_memories: state.familyMemoriesCount,
+      daily_best_fish: serializeDailyBestMap(state.dailyBestFish),
     };
   }
 
   private parseFields(fields: SaveFieldsMap): PlayerProgressState {
     const unlocked = normalizeUnlocked(fields.unlocked_cats);
+    const talents = normalizeTalentLevels(fields.talent_levels);
     const hasNewFishFields = fields.total_fish !== undefined || fields.fish_balance !== undefined;
     const rawBalance = hasNewFishFields
       ? safeInt(fields.fish_balance, 0)
@@ -568,9 +823,9 @@ export class PlayerProgression {
       ? safeInt(fields.total_fish, 0)
       : Math.floor(safeInt(fields.total_points, 0) / 10);
     const fishSpent = hasNewFishFields
-      ? restoreSpent(fields.fish_spent, unlocked, safeInt(fields.total_fish, -1), safeInt(fields.fish_balance, -1))
+      ? restoreSpent(fields.fish_spent, unlocked, safeInt(fields.total_fish, -1), safeInt(fields.fish_balance, -1), 1, talents)
       : restoreSpent(fields.points_spent, unlocked,
-        Math.floor(safeInt(fields.total_points, -10) / 10), Math.floor(safeInt(fields.points_balance, -10) / 10), 10);
+        Math.floor(safeInt(fields.total_points, -10) / 10), Math.floor(safeInt(fields.points_balance, -10) / 10), 10, talents);
     const totalFishEarned = Math.max(rawTotal, rawBalance + fishSpent);
     const fishBalance = Math.max(0, totalFishEarned - fishSpent);
     const bestFish = hasNewFishFields
@@ -583,6 +838,11 @@ export class PlayerProgression {
       safeInt(fields.current_level, highestLevelCleared + 1),
       highestLevelCleared,
     );
+    const familyMemoriesCount = Math.min(
+      TOTAL_LEVELS,
+      Math.max(highestLevelCleared, safeInt(fields.family_memories, 0)),
+    );
+    const dailyBestFish = parseDailyBestMap(fields.daily_best_fish);
     const levelBestTimesMs = parseLevelRecords(fields.level_best_ms, 500, Math.min);
     const rawStars = parseLevelRecords(fields.level_best_stars, 1, Math.max);
     const levelBestStars: Record<number, number> = {};
@@ -608,6 +868,9 @@ export class PlayerProgression {
       endlessBestTimeMs,
       unlockedCats: unlocked,
       selectedCat,
+      talents,
+      familyMemoriesCount,
+      dailyBestFish,
       lastSyncSource: 'cloud',
     };
   }
@@ -615,12 +878,17 @@ export class PlayerProgression {
   /** 安全合并本地与云端两份进度，保证不丢鲜鱼、不丢通关进度与最快纪录、不丢无限模式最高纪录与已解锁猫咪 */
   private mergeStates(local: PlayerProgressState, remote: PlayerProgressState): PlayerProgressState {
     const unlocked = Array.from(new Set<CatId>([DEFAULT_CAT_ID, ...local.unlockedCats, ...remote.unlockedCats]));
+    const talents = mergeTalentLevels(local.talents, remote.talents);
     const totalFishEarned = Math.max(local.totalFishEarned, remote.totalFishEarned);
-    // 两端各自解锁不同的猫时，补足历史最低花费，但不超过两端记录的花费之和。
-    const hasLocalOnly = local.unlockedCats.some(id => !remote.unlockedCats.includes(id));
-    const hasRemoteOnly = remote.unlockedCats.some(id => !local.unlockedCats.includes(id));
+    // 两端各自解锁不同的猫或升级不同天赋时，补足历史最低花费，但不超过两端记录的花费之和。
+    const hasLocalOnly =
+      local.unlockedCats.some(id => !remote.unlockedCats.includes(id)) ||
+      ALL_SHOP_TALENT_IDS.some(id => local.talents[id] > remote.talents[id]);
+    const hasRemoteOnly =
+      remote.unlockedCats.some(id => !local.unlockedCats.includes(id)) ||
+      ALL_SHOP_TALENT_IDS.some(id => remote.talents[id] > local.talents[id]);
     const unionMinimum = hasLocalOnly && hasRemoteOnly
-      ? Math.min(minimumSpentFor(unlocked), local.fishSpent + remote.fishSpent)
+      ? Math.min(minimumSpentFor(unlocked, talents), local.fishSpent + remote.fishSpent)
       : 0;
     const fishSpent = Math.max(unionMinimum, local.fishSpent, remote.fishSpent);
     const fishBalance = Math.max(0, totalFishEarned - fishSpent);
@@ -664,6 +932,12 @@ export class PlayerProgression {
       endlessBestTimeMs,
       unlockedCats: unlocked,
       selectedCat,
+      talents,
+      familyMemoriesCount: Math.min(
+        TOTAL_LEVELS,
+        Math.max(highestLevelCleared, local.familyMemoriesCount, remote.familyMemoriesCount),
+      ),
+      dailyBestFish: mergeDailyBestMaps(local.dailyBestFish, remote.dailyBestFish),
       lastSyncSource: remote.lastSyncSource,
     };
   }
@@ -716,10 +990,11 @@ export class PlayerProgression {
       if (raw) {
         const parsed = JSON.parse(raw) as Record<string, unknown>;
         const unlocked = normalizeUnlocked(parsed.unlockedCats);
+        const talents = normalizeTalentLevels(parsed.talents);
         const rawBalance = safeInt(parsed.fishBalance, 0);
         const rawTotal = safeInt(parsed.totalFishEarned, 0);
         const fishSpent = restoreSpent(parsed.fishSpent, unlocked,
-          safeInt(parsed.totalFishEarned, -1), safeInt(parsed.fishBalance, -1));
+          safeInt(parsed.totalFishEarned, -1), safeInt(parsed.fishBalance, -1), 1, talents);
         const totalFishEarned = Math.max(rawTotal, rawBalance + fishSpent);
         const fishBalance = Math.max(0, totalFishEarned - fishSpent);
         const bestFish = safeInt(parsed.bestFish, 0);
@@ -757,6 +1032,12 @@ export class PlayerProgression {
           endlessBestTimeMs,
           unlockedCats: unlocked,
           selectedCat,
+          talents,
+          familyMemoriesCount: Math.min(
+            TOTAL_LEVELS,
+            Math.max(highestLevelCleared, safeInt(parsed.familyMemoriesCount, 0)),
+          ),
+          dailyBestFish: parseDailyBestMap(parsed.dailyBestFish),
           lastSyncSource: 'local',
         };
       }
@@ -794,6 +1075,9 @@ export class PlayerProgression {
         endlessBestTimeMs: 0,
         unlockedCats: unlocked,
         selectedCat,
+        talents: createDefaultTalentLevels(),
+        familyMemoriesCount: 0,
+        dailyBestFish: {},
         lastSyncSource: 'local',
       };
     } catch {
@@ -801,26 +1085,30 @@ export class PlayerProgression {
     }
   }
 
+  private buildLocalCachePayload(): Record<string, unknown> {
+    return {
+      fishBalance: this.state.fishBalance,
+      totalFishEarned: this.state.totalFishEarned,
+      fishSpent: this.state.fishSpent,
+      bestFish: this.state.bestFish,
+      highestLevelCleared: this.state.highestLevelCleared,
+      currentLevel: this.state.currentLevel,
+      levelBestFish: this.state.levelBestFish,
+      levelBestTimesMs: this.state.levelBestTimesMs,
+      levelBestStars: this.state.levelBestStars,
+      endlessBestFish: this.state.endlessBestFish,
+      endlessBestTimeMs: this.state.endlessBestTimeMs,
+      unlockedCats: this.state.unlockedCats,
+      selectedCat: this.state.selectedCat,
+      talents: this.state.talents,
+      familyMemoriesCount: this.state.familyMemoriesCount,
+      dailyBestFish: this.state.dailyBestFish,
+    };
+  }
+
   private persistLocalCache(): void {
     try {
-      window.localStorage.setItem(
-        LOCAL_CACHE_KEY,
-        JSON.stringify({
-          fishBalance: this.state.fishBalance,
-          totalFishEarned: this.state.totalFishEarned,
-          fishSpent: this.state.fishSpent,
-          bestFish: this.state.bestFish,
-          highestLevelCleared: this.state.highestLevelCleared,
-          currentLevel: this.state.currentLevel,
-          levelBestFish: this.state.levelBestFish,
-          levelBestTimesMs: this.state.levelBestTimesMs,
-          levelBestStars: this.state.levelBestStars,
-          endlessBestFish: this.state.endlessBestFish,
-          endlessBestTimeMs: this.state.endlessBestTimeMs,
-          unlockedCats: this.state.unlockedCats,
-          selectedCat: this.state.selectedCat,
-        }),
-      );
+      window.localStorage.setItem(LOCAL_CACHE_KEY, JSON.stringify(this.buildLocalCachePayload()));
     } catch {
       // 忽略无痕/受限存储异常
     }

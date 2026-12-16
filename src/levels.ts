@@ -87,22 +87,22 @@ const EASY_STALL_PATTERN: readonly StallKind[] = [
   'fish', 'fish', 'fruit', 'fish', 'bakery', 'fish', 'fish',
 ];
 
-/** 第 3～4 关：四类摊位均衡混排 */
-const STANDARD_STALL_PATTERN: readonly StallKind[] = [
-  'fish', 'fruit', 'fish', 'veggie', 'bakery', 'fish', 'fish',
-  'fruit', 'veggie', 'fish', 'bakery', 'fruit', 'fish', 'veggie',
+/** 第 3～4 关：八鱼六杂过渡混排，四类摊位齐全同时避免前中期长段断鱼卡手 */
+const EARLY_MID_STALL_PATTERN: readonly StallKind[] = [
+  'fish', 'fruit', 'fish', 'veggie', 'fish', 'bakery', 'fish',
+  'fish', 'fruit', 'fish', 'veggie', 'fish', 'bakery', 'fish',
 ];
 
-/** 第 5～7 关：错摊比例略升，更考验辨摊与抢鱼节奏 */
+/** 第 5～7 关：半数鱼摊穿插多品干扰，兼顾辨摊与连偷手感 */
 const CHALLENGING_STALL_PATTERN: readonly StallKind[] = [
-  'fish', 'fruit', 'veggie', 'fish', 'fish', 'bakery', 'fruit',
-  'veggie', 'fish', 'bakery', 'fish', 'fruit', 'fish', 'veggie',
+  'fish', 'fruit', 'veggie', 'fish', 'bakery', 'fish', 'fish',
+  'fruit', 'veggie', 'fish', 'bakery', 'fish', 'fruit', 'fish',
 ];
 
-/** 第 8～9 关：闹市密集错摊，配合双倍大金鱼冲刺 */
+/** 第 8～9 关：闹市高密混排（7/14 鱼摊），配合双倍大金鱼冲刺 */
 const MASTER_STALL_PATTERN: readonly StallKind[] = [
   'fish', 'fruit', 'veggie', 'bakery', 'fish', 'fish', 'fruit',
-  'veggie', 'bakery', 'fish', 'fruit', 'fish', 'veggie', 'fish',
+  'fish', 'veggie', 'bakery', 'fish', 'fruit', 'fish', 'fish',
 ];
 
 /** 第 10 关终极 Boss 战：偷鱼送回扣血为主，配合水果蔬菜击退总管与面包护身 */
@@ -140,7 +140,7 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     subtitle: '认准菱形鱼牌连偷，追兵太近时用滚橙拉开距离再上墙。',
     featureTag: '滚橙脱身 · 面包护身',
     icon: 'orange',
-    targetFish: 2,
+    targetFish: 4,
     timeLimitSec: STAGE_TIME_LIMIT_SEC,
     hasStartCountdown: true,
     isTutorial: false,
@@ -154,7 +154,7 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     hasGoldenFish: false,
     hasEndingVideo: false,
     stallPattern: EASY_STALL_PATTERN,
-    starRules: { maxFishLost: 0, minRemainingSec: 44, maxClearTimeSec: 0 },
+    starRules: { maxFishLost: 0, minRemainingSec: 40, maxClearTimeSec: 0 },
   },
   {
     level: 3,
@@ -162,7 +162,7 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     subtitle: '拾取街头发光猫薄荷可 4 秒狂奔撞飞追兵，掠过鱼摊直接顺走鲜鱼！',
     featureTag: '猫薄荷狂奔 · 四摊混排',
     icon: 'fish',
-    targetFish: 3,
+    targetFish: 5,
     timeLimitSec: STAGE_TIME_LIMIT_SEC,
     hasStartCountdown: true,
     isTutorial: false,
@@ -175,8 +175,8 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     baitRingScale: 1.0,
     hasGoldenFish: false,
     hasEndingVideo: false,
-    stallPattern: STANDARD_STALL_PATTERN,
-    starRules: { maxFishLost: 0, minRemainingSec: 38, maxClearTimeSec: 0 },
+    stallPattern: EARLY_MID_STALL_PATTERN,
+    starRules: { maxFishLost: 0, minRemainingSec: 34, maxClearTimeSec: 0 },
   },
   {
     level: 4,
@@ -184,7 +184,7 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     subtitle: '双人窄道前会刷出猫薄荷花盆助你破局撞飞阿姨，也能趁隙上墙送鱼。',
     featureTag: '暴走追兵 · 薄荷破窄道',
     icon: 'bolt',
-    targetFish: 3,
+    targetFish: 6,
     timeLimitSec: STAGE_TIME_LIMIT_SEC,
     hasStartCountdown: true,
     isTutorial: false,
@@ -197,8 +197,8 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     baitRingScale: 0.96,
     hasGoldenFish: false,
     hasEndingVideo: false,
-    stallPattern: STANDARD_STALL_PATTERN,
-    starRules: { maxFishLost: 0, minRemainingSec: 36, maxClearTimeSec: 0 },
+    stallPattern: EARLY_MID_STALL_PATTERN,
+    starRules: { maxFishLost: 0, minRemainingSec: 33, maxClearTimeSec: 0 },
   },
   {
     level: 5,
@@ -206,7 +206,7 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     subtitle: '踩准 ↑ 越过横栏，末拍 ↓ 送鱼；窄道前善用猫薄荷无伤冲刺，金鱼算两条。',
     featureTag: '白墙障碍 · 双倍大金鱼',
     icon: 'barrier',
-    targetFish: 4,
+    targetFish: 7,
     timeLimitSec: STAGE_TIME_LIMIT_SEC,
     hasStartCountdown: true,
     isTutorial: false,
@@ -220,7 +220,7 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     hasGoldenFish: true,
     hasEndingVideo: false,
     stallPattern: CHALLENGING_STALL_PATTERN,
-    starRules: { maxFishLost: 1, minRemainingSec: 35, maxClearTimeSec: 0 },
+    starRules: { maxFishLost: 0, minRemainingSec: 31, maxClearTimeSec: 0 },
   },
   {
     level: 6,
@@ -228,7 +228,7 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     subtitle: '墙头新开跨街晾衣绳！踩准跨绳音符飞渡对侧围墙，清除电弧并抖落小鱼干。',
     featureTag: '跨街晾衣绳 · 紧凑摊位',
     icon: 'houses',
-    targetFish: 4,
+    targetFish: 8,
     timeLimitSec: STAGE_TIME_LIMIT_SEC,
     hasStartCountdown: true,
     isTutorial: false,
@@ -242,7 +242,7 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     hasGoldenFish: true,
     hasEndingVideo: false,
     stallPattern: CHALLENGING_STALL_PATTERN,
-    starRules: { maxFishLost: 1, minRemainingSec: 33, maxClearTimeSec: 0 },
+    starRules: { maxFishLost: 0, minRemainingSec: 30, maxClearTimeSec: 0 },
   },
   {
     level: 7,
@@ -250,7 +250,7 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     subtitle: '第 7 关起鱼贩会高抛撒红圈大网！看清空中抛网弧线并绕开，或踩果蔬反制打断！',
     featureTag: '鱼贩高抛撒网 · 晾衣绳跨街',
     icon: 'eyes',
-    targetFish: 5,
+    targetFish: 9,
     timeLimitSec: STAGE_TIME_LIMIT_SEC,
     hasStartCountdown: true,
     isTutorial: false,
@@ -264,7 +264,7 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     hasGoldenFish: true,
     hasEndingVideo: false,
     stallPattern: CHALLENGING_STALL_PATTERN,
-    starRules: { maxFishLost: 1, minRemainingSec: 31, maxClearTimeSec: 0 },
+    starRules: { maxFishLost: 0, minRemainingSec: 28, maxClearTimeSec: 0 },
   },
   {
     level: 8,
@@ -272,7 +272,7 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     subtitle: '高空晾衣绳中段垂下醒目大床单，踏绳跨街时记得踩准金色 ↑ 凌空翻越！',
     featureTag: '绳上跃床单 · 高频墙障',
     icon: 'storm',
-    targetFish: 5,
+    targetFish: 10,
     timeLimitSec: STAGE_TIME_LIMIT_SEC,
     hasStartCountdown: true,
     isTutorial: false,
@@ -286,7 +286,7 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     hasGoldenFish: true,
     hasEndingVideo: false,
     stallPattern: MASTER_STALL_PATTERN,
-    starRules: { maxFishLost: 1, minRemainingSec: 29, maxClearTimeSec: 0 },
+    starRules: { maxFishLost: 0, minRemainingSec: 26, maxClearTimeSec: 0 },
   },
   {
     level: 9,
@@ -294,12 +294,12 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     subtitle: '高密高压连环抛网围堵！趁鱼贩蓄力撒网时踩水果或蔬菜摊反制打断拿赏金！',
     featureTag: '高压连环抛网 · 果蔬反制',
     icon: 'fire',
-    targetFish: 6,
+    targetFish: 12,
     timeLimitSec: STAGE_TIME_LIMIT_SEC,
     hasStartCountdown: true,
     isTutorial: false,
-    baseSpeed: 14.2,
-    vendorBaseSpeed: 16.5,
+    baseSpeed: 14.6,
+    vendorBaseSpeed: 16.8,
     stallSpacing: 14.0,
     patrolCount: 3,
     patrolSpeedScale: 1.4,
@@ -308,7 +308,7 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     hasGoldenFish: true,
     hasEndingVideo: false,
     stallPattern: MASTER_STALL_PATTERN,
-    starRules: { maxFishLost: 1, minRemainingSec: 27, maxClearTimeSec: 0 },
+    starRules: { maxFishLost: 0, minRemainingSec: 25, maxClearTimeSec: 0 },
   },
   {
     level: 10,
@@ -332,7 +332,7 @@ export const ALL_LEVELS: readonly LevelConfig[] = [
     hasGoldenFish: true,
     hasEndingVideo: true,
     stallPattern: BOSS_STALL_PATTERN,
-    starRules: { maxFishLost: 1, minRemainingSec: 0, maxClearTimeSec: 40 },
+    starRules: { maxFishLost: 0, minRemainingSec: 0, maxClearTimeSec: 35 },
   },
 ];
 
@@ -450,9 +450,9 @@ export function computeLevelClearStars(opts: {
           isBossLevel: Boolean(opts.isBossLevel),
           timeLimitSec: opts.timeLimitSec ?? (opts.isBossLevel ? 0 : STAGE_TIME_LIMIT_SEC),
           starRules: {
-            maxFishLost: opts.isBossLevel ? 1 : 0,
+            maxFishLost: 0,
             minRemainingSec: opts.isBossLevel ? 0 : 44,
-            maxClearTimeSec: opts.isBossLevel ? 40 : 0,
+            maxClearTimeSec: opts.isBossLevel ? 35 : 0,
           },
         });
   return evaluateLevelClearStars({

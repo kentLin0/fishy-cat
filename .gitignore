@@ -1,6 +1,8 @@
 # 依赖与构建产物
 node_modules/
 dist/
+dist-233/
+dist-taptap/
 release/
 *.zip
 .vite/

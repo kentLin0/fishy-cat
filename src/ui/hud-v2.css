@@ -95,7 +95,23 @@
   color: #523722;
 }
 
-/* 真·纯净无 HUD 模式（H 键/设置开关）：隐藏全部屏幕上 HUD 与非必要提示，保留清晰街景视野 */
+/* 真·纯净无 HUD 模式 & 抽卡/肉鸽弹窗激活时：彻底隐去屏幕全部局内 HUD 与追兵距离角标，绝不压卡/穿帮 */
+[data-layer='hud'].is-overlay-masked .hud-stats,
+[data-layer='hud'].is-overlay-masked .hud-timer-pill,
+[data-layer='hud'].is-overlay-masked .hud-boss-bar,
+[data-layer='hud'].is-overlay-masked .hud-star-track,
+[data-layer='hud'].is-overlay-masked .hud-mechanic-pill,
+[data-layer='hud'].is-overlay-masked .hud-aggro,
+[data-layer='hud'].is-overlay-masked .controls-hint,
+[data-layer='hud'].is-overlay-masked .hud-top-actions,
+[data-layer='hud'].is-overlay-masked .start-countdown-layer,
+[data-layer='hud'].is-overlay-masked .final-ten-layer,
+[data-layer='hud'].is-overlay-masked .wall-rhythm,
+[data-layer='hud'].is-overlay-masked .audio-visual-cue,
+[data-layer='hud'].is-overlay-masked [data-role='offscreen-chasers'],
+[data-layer='hud'].is-overlay-masked .vendor-bark-bubble,
+[data-layer='hud'].is-overlay-masked .family-inrun-toast,
+[data-layer='hud'].is-overlay-masked [data-role='hud-buff-strip'],
 [data-layer='hud'].is-zero-hud .hud-stats,
 [data-layer='hud'].is-zero-hud .hud-timer-pill,
 [data-layer='hud'].is-zero-hud .hud-boss-bar,
@@ -109,10 +125,15 @@
 [data-layer='hud'].is-zero-hud .wall-rhythm:not(.wall-rhythm-tutorial),
 [data-layer='hud'].is-zero-hud .audio-visual-cue,
 [data-layer='hud'].is-zero-hud [data-role='offscreen-chasers'],
+[data-layer='hud'].is-zero-hud .vendor-bark-bubble,
+[data-layer='hud'].is-zero-hud .family-inrun-toast,
+[data-layer='hud'].is-zero-hud [data-role='hud-buff-strip'],
 [data-clean-view='1'] .cat-toast,
 [data-clean-view='1'] .achievement-toast,
 [data-clean-view='1'] .hit-edge-arc,
 [data-clean-view='1'] .audio-visual-cue,
+[data-clean-view='1'] .vendor-bark-bubble,
+[data-clean-view='1'] .family-inrun-toast,
 [data-clean-view='1'] .fx-danger,
 [data-clean-view='1'] .fx-speed,
 [data-clean-view='1'] .bank-flight-fish {
@@ -1110,8 +1131,8 @@
 
 /* ── 11. 局内暂停退出确认弹窗（市井 3D 软黏土木摊 + 顶部小橘猫，极简鱼数与存留后果，同时保留 settingsModal 复用基础类） ── */
 .pause-exit-wrap {
-  --modal-scrim-bg: rgba(46, 32, 16, 0.54);
-  --modal-scrim-blur: none;
+  --modal-scrim-bg: radial-gradient(circle at 50% 48%, rgba(64, 42, 18, 0.34) 0%, rgba(36, 22, 10, 0.52) 100%);
+  --modal-scrim-blur: blur(5px);
 }
 
 /* 保留给 settingsModal 复用的基础头/按钮样式 */
@@ -1582,14 +1603,13 @@
 #game .pause-wood-btn:focus-visible::after {
   content: '';
   position: absolute;
-  top: 19%;
-  bottom: 4%;
-  left: 2%;
-  right: 2%;
+  top: 15%;
+  bottom: 0;
+  left: 0;
+  right: 0;
   border-radius: 999px;
-  outline: 4px solid #5b3b24;
-  outline-offset: 5px;
-  box-shadow: 0 0 0 8px rgba(255, 248, 224, 0.92);
+  border: 4px solid #5b3b24;
+  box-shadow: 0 0 0 4px rgba(255, 248, 224, 0.94);
   pointer-events: none;
 }
 
@@ -1875,6 +1895,14 @@
   box-shadow: 0 0 0 3px rgba(126, 224, 255, 0.85), 0 6px 16px rgba(24, 48, 72, 0.28);
 }
 
+.cat-hud .hud-boss-bar.is-invincible {
+  box-shadow: 0 0 0 3.5px rgba(255, 214, 72, 0.95), 0 0 18px rgba(255, 184, 28, 0.65);
+}
+
+.cat-hud .hud-boss-bar.is-invincible .hud-boss-fill {
+  background: linear-gradient(90deg, #e59a16 0%, #ffc93c 55%, #fff2a6 100%);
+}
+
 .hud-boss-head {
   display: flex;
   align-items: center;
@@ -1984,8 +2012,17 @@
 }
 
 .audio-visual-cue .audio-cue-arr {
-  font-size: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   line-height: 1;
+}
+
+.audio-cue-arr-svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+  flex: none;
 }
 
 .audio-visual-cue.is-active {
@@ -2008,4 +2045,148 @@
   14% { opacity: 1; scale: 1.03; }
   78% { opacity: 0.96; scale: 1; }
   100% { opacity: 0; scale: 0.94; }
+}
+
+/* ── 14. 局内 3D 追兵头顶市井气泡（零重排 transform 投影定位） ── */
+.vendor-bark-bubble {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 22;
+  max-width: min(230px, 56vw);
+  padding: 6px 12px;
+  border-radius: 16px;
+  border: 2.5px solid #7d481f;
+  background: linear-gradient(180deg, #fffdf4 0%, #fcebd0 100%);
+  box-shadow: 0 5px 12px rgba(64, 34, 10, 0.24);
+  color: #4f2a0e;
+  font-family: var(--ui-font-art);
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1.28;
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 150ms ease;
+  will-change: transform, opacity;
+  transform: translate3d(var(--bx, -9999px), var(--by, -9999px), 0) translate(-50%, calc(-100% - 8px));
+}
+
+.vendor-bark-bubble::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -8px;
+  width: 12px;
+  height: 12px;
+  background: #fcebd0;
+  border-right: 2.5px solid #7d481f;
+  border-bottom: 2.5px solid #7d481f;
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.vendor-bark-bubble.is-visible {
+  opacity: 0.96;
+}
+
+/* ── 15. 局内左上角增益胶囊条（护盾 / 飞檐 / 秘籍 / 进化 / 特供 / Fever） ── */
+.hud-buff-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.hud-buff-strip.hidden {
+  display: none;
+}
+
+.hud-buff-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1.5px solid #cfa05e;
+  background: rgba(255, 250, 234, 0.94);
+  color: #5b3314;
+  font-family: var(--ui-font-art);
+  font-size: 15.5px;
+  font-weight: 800;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.hud-buff-ico {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+#ui-stage[data-orientation='portrait'] .hud-buff-chip {
+  font-size: 17px;
+  padding: 4px 11px;
+  gap: 6px;
+}
+
+.hud-buff-chip.is-armor { border-color: #6ab58d; background: #e8f8ee; color: #1f5f42; }
+.hud-buff-chip.is-wall { border-color: #6ca6df; background: #eaf4ff; color: #19518a; }
+.hud-buff-chip.is-cards { border-color: #d99b38; background: #fff4d8; color: #7e490a; }
+.hud-buff-chip.is-evo { border-color: #e6b822; background: linear-gradient(180deg, #fff6bf, #ffdf66); color: #713e04; }
+.hud-buff-chip.is-daily { border-color: #db7f3b; background: #ffeedf; color: #8c3d0c; }
+.hud-buff-chip.is-easy { border-color: #74b49b; background: #ebf8f3; color: #24634e; }
+.hud-buff-chip.is-fever { border-color: #e04f33; background: linear-gradient(180deg, #ffe2d6, #ffc0a8); color: #8f1d09; }
+
+/* ── 16. 局内 1.6s 暖光猫窝喂鱼浮层提示（避开顶部倒计时与局内机制胶囊） ── */
+.family-inrun-toast {
+  position: absolute;
+  left: 24px;
+  bottom: 24px;
+  z-index: 30;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 2.5px solid #e69d3e;
+  background: linear-gradient(180deg, #fffdf4 0%, #ffe9c2 100%);
+  box-shadow: 0 8px 20px rgba(84, 46, 12, 0.28);
+  color: #633311;
+  font-family: var(--ui-font-art);
+  font-size: 16.5px;
+  font-weight: 800;
+  pointer-events: none;
+  white-space: nowrap;
+  animation: familyToastIn 260ms cubic-bezier(0.22, 1.3, 0.36, 1) both;
+}
+
+#ui-stage[data-orientation='portrait'] .family-inrun-toast {
+  left: 16px;
+  top: 172px;
+  bottom: auto;
+  font-size: 15px;
+  padding: 6px 13px;
+}
+
+.family-inrun-toast.hidden {
+  display: none;
+}
+
+.family-inrun-ico-img {
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+  flex: none;
+}
+
+.family-inrun-toast.is-leaving {
+  opacity: 0;
+  transform: translateY(-6px);
+  transition: opacity 220ms ease, transform 220ms ease;
+}
+
+@keyframes familyToastIn {
+  0% { opacity: 0; transform: translateY(10px) scale(0.94); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
 }

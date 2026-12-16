@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { loadGltfWithRetry } from './glb-loader-retry';
 import vendorFishUrl from './assets/models/vendor-fish.glb?url';
@@ -588,9 +589,15 @@ export function createGlbVendorRig(
       });
       broomMount.add(broomClone);
     } else {
-      const handle = new THREE.Mesh(geo.track(new THREE.CylinderGeometry(0.036, 0.036, 1.45, 8)), mats.wood);
+      const handle = new THREE.Mesh(
+        geo.shared('vendor:broom-fallback-handle', () => new THREE.CylinderGeometry(0.036, 0.036, 1.45, 8)),
+        mats.wood,
+      );
       handle.position.set(0, 0.25, 0);
-      const headBroom = new THREE.Mesh(geo.track(new THREE.ConeGeometry(0.22, 0.36, 10)), mats.broomStraw);
+      const headBroom = new THREE.Mesh(
+        geo.shared('vendor:broom-fallback-head', () => new THREE.ConeGeometry(0.22, 0.36, 10)),
+        mats.broomStraw,
+      );
       headBroom.position.set(0, 0.98, 0);
       broomMount.add(handle, headBroom);
     }
@@ -647,13 +654,16 @@ export function createGlbVendorRig(
     carryLocalY = handPos.y - 0.025;
     carry = new THREE.Group();
     carry.position.set(0, carryLocalY, poleZFinal);
-    const pole = new THREE.Mesh(geo.track(new THREE.CylinderGeometry(0.045, 0.045, 2.55, 8)), mats.wood);
+    const poleGeo = geo.shared('vendor:carry-pole', () => new THREE.CylinderGeometry(0.045, 0.045, 2.55, 8));
+    const ropeGeo = geo.shared('vendor:carry-rope', () => new THREE.CylinderGeometry(0.018, 0.018, 0.58, 6));
+    const basketGeo = geo.shared('vendor:carry-basket', () => new THREE.CylinderGeometry(0.32, 0.24, 0.36, 14));
+    const pole = new THREE.Mesh(poleGeo, mats.wood);
     pole.rotation.z = Math.PI / 2;
     carry.add(pole);
     for (const s of [-1, 1] as const) {
-      const rope = new THREE.Mesh(geo.track(new THREE.CylinderGeometry(0.018, 0.018, 0.58, 6)), mats.broomStraw);
+      const rope = new THREE.Mesh(ropeGeo, mats.broomStraw);
       rope.position.set(s * 1.14, -0.29, 0);
-      const basket = new THREE.Mesh(geo.track(new THREE.CylinderGeometry(0.32, 0.24, 0.36, 14)), mats.basinRim);
+      const basket = new THREE.Mesh(basketGeo, mats.basinRim);
       basket.position.set(s * 1.14, -0.68, 0);
       const fish = mats.marketProps.create(s > 0 ? 'gold' : 'fish', 0.76);
       fish.scale.setScalar(0.75);
@@ -665,21 +675,35 @@ export function createGlbVendorRig(
     rigged.bones.spine.add(carry);
   }
 
-  // 头顶醒目立体「!」惊觉感叹号（精巧比例 + 偏移侧上方避免挡头 + 360° 共心 BackSide 奶油白描边）
+  // 头顶醒目立体「!」惊觉感叹号（精巧比例 + 偏移侧上方避免挡头 + 360° 共心 BackSide 奶油白描边，合批复用几何体零实例冗余）
   const alertMark = new THREE.Group();
   alertMark.position.set(0.28, spec.alertY + 0.06, 0);
   alertMark.rotation.z = -0.14;
   alertMark.scale.setScalar(0.68);
   alertMark.visible = false;
-  const bar = new THREE.Mesh(geo.track(new THREE.CylinderGeometry(0.115, 0.06, 0.44, 12)), mats.alertRed);
-  bar.position.set(0, 0.36, 0);
-  const dot = new THREE.Mesh(geo.track(new THREE.SphereGeometry(0.092, 12, 12)), mats.alertRed);
-  dot.position.set(0, -0.05, 0);
-  const barRim = new THREE.Mesh(geo.track(new THREE.CylinderGeometry(0.145, 0.09, 0.5, 12)), mats.alertOutline);
-  barRim.position.set(0, 0.36, 0);
-  const dotRim = new THREE.Mesh(geo.track(new THREE.SphereGeometry(0.122, 12, 12)), mats.alertOutline);
-  dotRim.position.set(0, -0.05, 0);
-  alertMark.add(barRim, dotRim, bar, dot);
+  const alertCoreGeo = geo.shared('vendor:alert-core', () => {
+    const bar = new THREE.CylinderGeometry(0.115, 0.06, 0.44, 12);
+    bar.translate(0, 0.36, 0);
+    const dot = new THREE.SphereGeometry(0.092, 12, 12);
+    dot.translate(0, -0.05, 0);
+    const merged = mergeGeometries([bar, dot], false);
+    bar.dispose();
+    dot.dispose();
+    return merged ?? new THREE.CylinderGeometry(0.115, 0.06, 0.44, 12);
+  });
+  const alertRimGeo = geo.shared('vendor:alert-rim', () => {
+    const barRim = new THREE.CylinderGeometry(0.145, 0.09, 0.5, 12);
+    barRim.translate(0, 0.36, 0);
+    const dotRim = new THREE.SphereGeometry(0.122, 12, 12);
+    dotRim.translate(0, -0.05, 0);
+    const merged = mergeGeometries([barRim, dotRim], false);
+    barRim.dispose();
+    dotRim.dispose();
+    return merged ?? new THREE.CylinderGeometry(0.145, 0.09, 0.5, 12);
+  });
+  const alertCore = new THREE.Mesh(alertCoreGeo, mats.alertRed);
+  const alertRim = new THREE.Mesh(alertRimGeo, mats.alertOutline);
+  alertMark.add(alertRim, alertCore);
   enableShadows(alertMark, false, false);
   root.add(alertMark);
 

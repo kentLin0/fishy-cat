@@ -60,61 +60,17 @@ export function createWarmSkyEnvironment(renderer: THREE.WebGLRenderer): THREE.T
 }
 
 /**
- * 异步预编译天空 PMREM 卷积着色器并生成环境贴图，供冷启动与主线程 CPU 构段并行重叠。
+ * 异步创建暖阳天空 PMREM 环境贴图：
+ * 先让出一次事件循环避免阻塞 loading 幕布首绘，再安全通过标准公开接口 pmrem.fromScene 生成，
+ * 避免提前销毁异步 compileAsync 仍在轮询中的私有材质引发未捕获异常。
  */
 export async function createWarmSkyEnvironmentAsync(
   renderer: THREE.WebGLRenderer,
 ): Promise<THREE.Texture> {
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const { envScene, disposeScene } = buildWarmSkyScene();
-
-  type PmremInternal = THREE.PMREMGenerator & {
-    _setSize?: (cubeSize: number) => void;
-    _allocateTargets?: () => THREE.WebGLRenderTarget;
-    _ggxMaterial?: THREE.Material | null;
-    _lodMeshes?: THREE.Mesh[];
-  };
-  const internal = pmrem as PmremInternal;
-  if (
-    typeof renderer.compileAsync === 'function' &&
-    typeof internal._setSize === 'function' &&
-    typeof internal._allocateTargets === 'function'
-  ) {
-    let preTarget: THREE.WebGLRenderTarget | null = null;
-    try {
-      internal._setSize(256);
-      preTarget = internal._allocateTargets();
-      const warmScene = new THREE.Scene();
-      envScene.traverse((obj) => {
-        if (obj instanceof THREE.Mesh) {
-          warmScene.add(new THREE.Mesh(obj.geometry, obj.material));
-        }
-      });
-      if (internal._ggxMaterial && internal._lodMeshes?.[1]) {
-        warmScene.add(new THREE.Mesh(internal._lodMeshes[1].geometry, internal._ggxMaterial));
-      }
-      const prevTone = renderer.toneMapping;
-      const prevCs = renderer.outputColorSpace;
-      renderer.toneMapping = THREE.NoToneMapping;
-      renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
-      const compileTask = renderer.compileAsync(
-        warmScene,
-        new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1),
-      );
-      renderer.toneMapping = prevTone;
-      renderer.outputColorSpace = prevCs;
-      await compileTask.catch(() => {});
-    } catch {
-      /* 若内部结构差异则安全回退同步编译 */
-    } finally {
-      preTarget?.dispose();
-    }
-  }
-
-  const target = pmrem.fromScene(envScene);
-  disposeScene();
-  pmrem.dispose();
-  return target.texture;
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
+  return createWarmSkyEnvironment(renderer);
 }
 
 export interface HorizonBackdropHandle {
@@ -279,6 +235,75 @@ export function createHorizonBackdrop(geo: GeometryTracker): HorizonBackdropHand
   const skirtWalkMat = new THREE.MeshBasicMaterial({ color: skirtWalkBase, fog: true });
   const skirtRoadMat = new THREE.MeshBasicMaterial({ color: skirtRoadBase, fog: true });
 
+  // 紫夜/黄昏专属暖金满月晕光 + 稀疏柔亮星点（纯天空远景装饰，零主光污染，日间自动隐藏）
+  let moonHaloTex: THREE.CanvasTexture | null = null;
+  if (typeof document !== 'undefined') {
+    const mc = document.createElement('canvas');
+    mc.width = 128;
+    mc.height = 128;
+    const mctx = mc.getContext('2d');
+    if (mctx) {
+      const grad = mctx.createRadialGradient(64, 64, 14, 64, 64, 62);
+      grad.addColorStop(0, 'rgba(255, 245, 198, 0.96)');
+      grad.addColorStop(0.28, 'rgba(255, 224, 142, 0.62)');
+      grad.addColorStop(0.62, 'rgba(255, 194, 108, 0.18)');
+      grad.addColorStop(1, 'rgba(255, 180, 96, 0)');
+      mctx.fillStyle = grad;
+      mctx.fillRect(0, 0, 128, 128);
+    }
+    moonHaloTex = new THREE.CanvasTexture(mc);
+    moonHaloTex.colorSpace = THREE.SRGBColorSpace;
+  }
+  const moonGlowGeo = geo.track(new THREE.PlaneGeometry(18, 18));
+  const moonDiscGeo = geo.track(new THREE.CircleGeometry(3.1, 24));
+  const moonGlowMat = new THREE.MeshBasicMaterial({
+    color: '#ffe8a8',
+    map: moonHaloTex ?? undefined,
+    transparent: true,
+    opacity: 0,
+    fog: false,
+    depthWrite: false,
+  });
+  const moonDiscMat = new THREE.MeshBasicMaterial({
+    color: '#fff6d2',
+    transparent: true,
+    opacity: 0,
+    fog: false,
+    depthWrite: false,
+  });
+  const moonGlow = new THREE.Mesh(moonGlowGeo, moonGlowMat);
+  moonGlow.position.set(-31, 31.5, -17.2);
+  moonGlow.visible = false;
+  const moonDisc = new THREE.Mesh(moonDiscGeo, moonDiscMat);
+  moonDisc.position.set(-31, 31.5, -17.0);
+  moonDisc.visible = false;
+
+  const starCoords: Array<[number, number, number]> = [
+    [-58, 31, -18], [-44, 34, -19], [-18, 33, -18.5], [-4, 29, -17.8], [14, 34, -19],
+    [32, 30, -18.2], [48, 32, -18.6], [64, 27, -18.2], [-70, 25, -18.5], [-36, 22, -17.5],
+    [22, 23, -17.6], [56, 22, -18.0], [-11, 26, -18.4], [8, 27, -18.3], [-52, 24, -18.0],
+    [38, 26, -18.1], [74, 30, -18.8], [-78, 29, -18.9],
+  ];
+  const starGeo = geo.track(new THREE.BufferGeometry());
+  const starPos = new Float32Array(starCoords.length * 3);
+  starCoords.forEach(([sx, sy, sz], i) => {
+    starPos[i * 3] = sx;
+    starPos[i * 3 + 1] = sy;
+    starPos[i * 3 + 2] = sz;
+  });
+  starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+  const starMat = new THREE.PointsMaterial({
+    color: '#fff4ce',
+    size: 2.2,
+    sizeAttenuation: false,
+    transparent: true,
+    opacity: 0,
+    fog: false,
+    depthWrite: false,
+  });
+  const nightStars = new THREE.Points(starGeo, starMat);
+  nightStars.visible = false;
+
   const skirtGrass = new THREE.Mesh(skirtGrassGeo, skirtGrassMat);
   skirtGrass.position.set(0, -0.09, 76);
   const skirtWalk = new THREE.Mesh(skirtWalkGeo, skirtWalkMat);
@@ -298,7 +323,7 @@ export function createHorizonBackdrop(geo: GeometryTracker): HorizonBackdropHand
   const lighthouseLamp = new THREE.Mesh(lampGeo, lampMat);
   lighthouseLamp.position.set(25.0, 14.2, 0.3);
 
-  group.add(skirtGrass, skirtWalk, skirtRoad, hazeMesh, hillsMesh, townMesh, lighthouseLamp);
+  group.add(skirtGrass, skirtWalk, skirtRoad, hazeMesh, nightStars, moonGlow, moonDisc, hillsMesh, townMesh, lighthouseLamp);
   group.position.set(0, 0, -138);
 
   const baseSky = new THREE.Color('#f7eed8');
@@ -319,15 +344,15 @@ export function createHorizonBackdrop(geo: GeometryTracker): HorizonBackdropHand
       skirtWalkMat.color.copy(skirtWalkBase).lerp(duskGroundTint, nightW * 0.68);
       skirtRoadMat.color.copy(skirtRoadBase).lerp(duskGroundTint, nightW * 0.64);
       if (luma < 0.35) {
-        // 暮夜场景保持同色相深靛蓝，柔和融入深海夜空并保留灯塔暖灯星点
-        hillsMat.color.copy(baseSky).lerp(nightDeep, 0.25);
-        hillsMat.opacity = 0.42;
-        townMat.color.copy(baseSky).lerp(nightDeep, 0.34);
-        townMat.opacity = 0.52;
+        // 暮夜场景提亮远山与街市轮廓剪影层次，搭配远方灯塔暖灯避免街尾空黑
+        hillsMat.color.set('#34325e');
+        hillsMat.opacity = 0.62;
+        townMat.color.set('#443e6b');
+        townMat.opacity = 0.74;
         hazeMat.color.copy(baseSky);
-        hazeMat.opacity = 0.68;
+        hazeMat.opacity = 0.52;
         lampMat.color.set('#ffe27a');
-        lampMat.opacity = 0.96;
+        lampMat.opacity = 0.88;
       } else {
         // 白昼保留清淡柔和的远山青黛与海港牌楼剪影，自然消融在地平线轻雾中
         hillsMat.color.copy(baseSky).lerp(hillsTarget, 0.48);
@@ -339,12 +364,26 @@ export function createHorizonBackdrop(geo: GeometryTracker): HorizonBackdropHand
         lampMat.color.set(luma < 0.62 ? '#ffd166' : '#fff5cf');
         lampMat.opacity = luma < 0.62 ? 0.88 : 0.42;
       }
+      const showNightSky = nightW > 0.04;
+      moonGlow.visible = showNightSky;
+      moonDisc.visible = showNightSky;
+      nightStars.visible = showNightSky;
+      lighthouseLamp.visible = true;
+      if (showNightSky) {
+        moonGlowMat.opacity = 0.88 * nightW;
+        moonDiscMat.opacity = 0.94 * nightW;
+        starMat.opacity = 0.78 * nightW;
+      }
     },
     dispose() {
       hillsMat.dispose();
       townMat.dispose();
       hazeMat.dispose();
       lampMat.dispose();
+      moonGlowMat.dispose();
+      moonDiscMat.dispose();
+      starMat.dispose();
+      moonHaloTex?.dispose();
       skirtGrassMat.dispose();
       skirtWalkMat.dispose();
       skirtRoadMat.dispose();

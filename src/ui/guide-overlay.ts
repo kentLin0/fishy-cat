@@ -274,14 +274,14 @@ export class GuideOverlay {
       let subHintText = '';
       if (state.wallSpecial === 'cross') {
         actionText = state.waitingForInput
-          ? L(`⏸ 停顿 · 按住 ${hintKey} 不放滑绳`, `⏸ Paused · Hold ${hintKey} to slide`)
+          ? L(`停顿 · 按住 ${hintKey} 不放滑绳`, `Paused · Hold ${hintKey} to slide`)
           : L(`慢动作 · 准备长按 ${hintKey}`, `Slow-mo · Ready to hold ${hintKey}`);
         subHintText = state.waitingForInput
           ? L('一直按住直到长条滑完再松手', 'Hold until the bar reaches the end')
           : '';
       } else if (state.wallSpecial === 'rope_up') {
         actionText = state.waitingForInput
-          ? L(`⏸ 停顿 · 松手点 ${hintKey} 越床单`, `⏸ Paused · Release & tap ${hintKey}`)
+          ? L(`停顿 · 松手点 ${hintKey} 越床单`, `Paused · Release & tap ${hintKey}`)
           : L(`慢动作 · 准备点 ${hintKey} 跳床单`, `Slow-mo · Ready to tap ${hintKey}`);
         subHintText = state.waitingForInput
           ? L(`松开方向键，点 1 下 ${hintKey} 飞越大床单`, `Release direction and tap ${hintKey} over the sheet`)
@@ -289,12 +289,12 @@ export class GuideOverlay {
       } else {
         actionText = state.waitingForInput
           ? k === 'up'
-            ? L(`⏸ 已暂停 · 按 ${hintKey} 跳过横栏`, `⏸ Paused · Tap ${hintKey} to jump`)
+            ? L(`已停顿 · 按 ${hintKey} 跳过横栏`, `Paused · Tap ${hintKey} to jump`)
             : k === 'down'
-              ? L(`⏸ 已暂停 · 按 ${hintKey} 下墙送鱼过关`, `⏸ Paused · Tap ${hintKey} to bank & win`)
+              ? L(`已停顿 · 按 ${hintKey} 完拍送鱼过关`, `Paused · Tap ${hintKey} to bank & win`)
               : k === 'left'
-                ? L(`⏸ 已暂停 · 按 ${hintKey} 左移`, `⏸ Paused · Tap ${hintKey}`)
-                : L(`⏸ 已暂停 · 按 ${hintKey} 右移`, `⏸ Paused · Tap ${hintKey}`)
+                ? L(`已停顿 · 按 ${hintKey} 左移`, `Paused · Tap ${hintKey}`)
+                : L(`已停顿 · 按 ${hintKey} 右移`, `Paused · Tap ${hintKey}`)
           : L(`慢动作 · 准备按 ${hintKey}`, `Slow-mo · Get ready for ${hintKey}`);
         subHintText = state.waitingForInput && mobile
           ? L('点击发光箭头或下方方向键均可', 'Tap the glowing arrow or arrow keys below')
@@ -316,8 +316,8 @@ export class GuideOverlay {
     }
     if (state.step === 'steer_to_fish') {
       if (state.highlightTarget === 'hopTable') {
-        const hopBadge = this.platform === 'mobile' ? L('上桌', 'Hop') : this.getBadge('hopTable');
-        return `<div class="gc-wall-cue"><span class="gc-wall-badge is-up is-waiting">${hopBadge}</span><span class="gc-wall-text"><strong>${L(`⏸ 已靠近鱼摊 · 按 ${hopBadge} 上桌偷鱼`, `⏸ At stall · Tap ${hopBadge} to hop & steal`)}</strong></span></div>`;
+        const hopBadge = this.platform === 'mobile' ? L('跳摊', 'Hop') : this.getBadge('hopTable');
+        return `<div class="gc-wall-cue"><span class="gc-wall-badge is-up is-waiting">${hopBadge}</span><span class="gc-wall-text"><strong>${L(`已靠近鱼摊 · 按 ${hopBadge} 跳摊偷鱼`, `At stall · Tap ${hopBadge} to hop & steal`)}</strong></span></div>`;
       }
       return state.steerDir === 'right'
         ? `${hudIconHtml('cat', 'gc-ico-cat')}${renderDoubleKeyPill('right')}${hudIconHtml('fish', 'gc-ico-fish')}`
@@ -332,30 +332,24 @@ export class GuideOverlay {
       this.mobilePointer.classList.add('hidden');
       return;
     }
-    const rect: ControlLogicalRect | null = this.input.getControlLogicalRect(target);
+    const rectTarget =
+      target === 'move' ? (state.steerDir === 'right' ? 'moveRight' : 'moveLeft') : target;
+    const rect: ControlLogicalRect | null = this.input.getControlLogicalRect(rectTarget);
     if (!rect) {
       this.mobilePointer.classList.add('hidden');
       return;
     }
 
     const isWallBtn =
-      target === 'wallLeft' || target === 'wallRight' || target === 'wallUp' || target === 'dropWall';
+      rectTarget === 'wallLeft' || rectTarget === 'wallRight' || rectTarget === 'wallUp' || rectTarget === 'dropWall';
     // 墙头四向键把指尖锚在按钮右下边缘，既明确指向当前按键又不遮住按钮正中的箭头文字
     const cx = rect.x + rect.width * (isWallBtn ? 0.72 : 0.5);
     const cy = rect.y + rect.height * (isWallBtn ? 0.76 : 0.5);
     this.mobilePointer.style.left = `${cx}px`;
     this.mobilePointer.style.top = `${cy}px`;
     this.mobilePointer.classList.remove('hidden', 'mode-tap', 'mode-swipe-left', 'mode-swipe-right');
-
-    if (target === 'move') {
-      const dir = state.steerDir === 'right' ? 'right' : 'left';
-      this.mobilePointer.classList.add(dir === 'left' ? 'mode-swipe-left' : 'mode-swipe-right');
-      this.mobileSwipeTrack.classList.remove('hidden', 'dir-left', 'dir-right');
-      this.mobileSwipeTrack.classList.add(dir === 'left' ? 'dir-left' : 'dir-right');
-    } else {
-      this.mobilePointer.classList.add('mode-tap');
-      this.mobileSwipeTrack.classList.add('hidden');
-    }
+    this.mobilePointer.classList.add('mode-tap');
+    this.mobileSwipeTrack.classList.add('hidden');
   }
 
   private renderPcKeyDeck(state: GuidePromptState): void {
@@ -369,7 +363,7 @@ export class GuideOverlay {
     const spaceSub = this.pcKeySpace.querySelector<HTMLSpanElement>('[data-role="key-space-sub"]');
     this.syncDynamicKeyLabels();
     if (spaceMain) spaceMain.textContent = `${this.getBadge('hopTable')} / ${this.getBadge('jumpWall')}`;
-    if (spaceSub) spaceSub.innerHTML = `${hudArrowHtml('up', 'keycap-arrow')}${hudIconHtml('wall', 'keycap-ico')}`;
+    if (spaceSub) spaceSub.textContent = L('跳上围墙', 'Climb Wall');
 
     let activeKeyEl: HTMLDivElement | null = null;
 
@@ -387,7 +381,7 @@ export class GuideOverlay {
       this.pcKeySpace.classList.remove('hidden', 'is-key-muted');
       this.pcKeySpace.classList.add('is-key-hot');
       if (spaceMain) spaceMain.textContent = this.getBadge('jumpWall');
-      if (spaceSub) spaceSub.innerHTML = `${hudArrowHtml('up', 'keycap-arrow')}${hudIconHtml('wall', 'keycap-ico')}`;
+      if (spaceSub) spaceSub.textContent = L('跳上围墙', 'Climb Wall');
       activeKeyEl = this.pcKeySpace;
     } else {
       this.pcKeySpace.classList.add('hidden');
@@ -405,8 +399,9 @@ export class GuideOverlay {
 
     if (activeKeyEl) {
       this.pcHand.classList.remove('hidden');
-      const targetCenterX = activeKeyEl.offsetLeft + activeKeyEl.offsetWidth * 0.5;
-      const targetCenterY = activeKeyEl.offsetTop + activeKeyEl.offsetHeight * 0.62;
+      const isArrowDir = state.highlightTarget !== 'hopTable' && state.highlightTarget !== 'jumpWall';
+      const targetCenterX = activeKeyEl.offsetLeft + activeKeyEl.offsetWidth * (isArrowDir ? 0.76 : 0.72);
+      const targetCenterY = activeKeyEl.offsetTop + activeKeyEl.offsetHeight * 0.72;
       this.pcHand.style.left = `${targetCenterX}px`;
       this.pcHand.style.top = `${targetCenterY}px`;
     } else {

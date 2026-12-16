@@ -23,9 +23,9 @@ export interface CatnipState {
 
 export const STAGE_MECHANIC_TUNING = {
   CATNIP_DURATION_SEC: 4.0,
-  CATNIP_GROGGY_DURATION_SEC: 1.0,
+  CATNIP_GROGGY_DURATION_SEC: 0.8,
   CATNIP_SPEED_MULT: 1.95,
-  CATNIP_GROGGY_SPEED_MULT: 0.72,
+  CATNIP_GROGGY_SPEED_MULT: 1.0,
   CATNIP_SMASH_RADIUS: 2.0,
   CATNIP_SPAWN_SPACING: 235,
   CATNIP_PICKUP_COOLDOWN_SEC: 13.5,
@@ -64,8 +64,14 @@ export const STAGE_MECHANIC_TUNING = {
 
   ENDLESS_CATNIP_SEC: 30,
   ENDLESS_BOSS_START_SEC: 40,
-  ENDLESS_BOSS_QUAKE_INTERVAL_SEC: 0.46,
-  ENDLESS_BOSS_SPAWN_DELAY_SEC: 1.1,
+  ENDLESS_BOSS_QUAKE_INTERVAL_SEC: 0.62,
+  ENDLESS_BOSS_SPAWN_DELAY_SEC: 1.75,
+  ENDLESS_BOSS_ENTRY_DURATION_SEC: 3.6,
+  ENDLESS_BOSS_SPAWN_GRACE_SEC: 3.8,
+  ENDLESS_BOSS_FIRST_ATTACK_COOLDOWN_SEC: 5.2,
+  ENDLESS_BOSS_BASE_SPEED_ADVANTAGE: 0.55,
+  ENDLESS_BOSS_RAMP_PER_SEC: 0.012,
+  ENDLESS_BOSS_MAX_SPEED_ADVANTAGE: 2.2,
   ENDLESS_CLOTHESLINE_SEC: 60,
   ENDLESS_CLOTHESLINE_OBSTACLE_SEC: 85,
   ENDLESS_NET_SEC: 90,
@@ -82,6 +88,63 @@ export function isEndlessBossWindow(elapsedSec: number): boolean {
     return false;
   }
   return elapsedSec >= STAGE_MECHANIC_TUNING.ENDLESS_BOSS_START_SEC;
+}
+
+export interface EndlessBossSpawnLayout {
+  readonly spawnOffsetZ: number;
+  readonly holdGapZ: number;
+  readonly rubberBandThresholdZ: number;
+  readonly dustOffsetZ: number;
+}
+
+/**
+ * 依据横竖屏混合比例 portraitFactor（0=横屏，1=手机竖屏）计算无限模式总管的画面底端入场布局，
+ * 确保总管从视野最底端之外走入，并先停留在下沿安全威慑距亮相，避免半路闪现或一出现即贴背。
+ */
+export function computeEndlessBossSpawnLayout(portraitFactor: number): EndlessBossSpawnLayout {
+  const p = Math.max(0, Math.min(1, Number.isFinite(portraitFactor) ? portraitFactor : 0));
+  return {
+    spawnOffsetZ: 11.2 + (15.6 - 11.2) * p,
+    holdGapZ: 5.4 + (7.6 - 5.4) * p,
+    rubberBandThresholdZ: 6.8 + (9.2 - 6.8) * p,
+    dustOffsetZ: 6.0 + (10.4 - 6.0) * p,
+  };
+}
+
+/**
+ * 计算无限模式下总管瞬时追击速度：
+ * - 入场亮相期内禁用橡皮筋，让总管从画面最底端外平稳迈入 holdGapZ 后随行威慑，绝不刚登场就暴冲秒杀；
+ * - 入场完成后以小幅初始速度优势起步，随追击秒数平稳累加，并提供有限制的远距橡皮筋防脱节。
+ */
+export function computeEndlessBossPursuitSpeed(opts: {
+  catGroundBaseSpeed: number;
+  catCurrentSpeed: number;
+  gapZ: number;
+  holdGapZ: number;
+  rubberBandThresholdZ: number;
+  entryRemainingSec: number;
+  pursuitElapsedSec: number;
+  pursuitRamp: number;
+  stunned: boolean;
+}): number {
+  if (opts.entryRemainingSec > 0) {
+    if (opts.gapZ > opts.holdGapZ + 0.25) {
+      return (
+        Math.max(opts.catCurrentSpeed, opts.catGroundBaseSpeed) +
+        (opts.gapZ > opts.holdGapZ + 2.5 ? 2.2 : 1.15)
+      );
+    }
+    return Math.max(0, opts.catCurrentSpeed - 0.4);
+  }
+  const speedAdv = Math.min(
+    STAGE_MECHANIC_TUNING.ENDLESS_BOSS_MAX_SPEED_ADVANTAGE,
+    STAGE_MECHANIC_TUNING.ENDLESS_BOSS_BASE_SPEED_ADVANTAGE +
+      Math.max(0, opts.pursuitElapsedSec) * STAGE_MECHANIC_TUNING.ENDLESS_BOSS_RAMP_PER_SEC,
+  );
+  const rubberBand = Math.min(2.8, Math.max(0, opts.gapZ - opts.rubberBandThresholdZ) * 0.45);
+  const targetSpeed = opts.catGroundBaseSpeed + speedAdv + rubberBand + (opts.stunned ? 1.8 : 0);
+  const ramp = Math.max(0, Math.min(1, opts.pursuitRamp));
+  return opts.catCurrentSpeed * 0.85 + (targetSpeed - opts.catCurrentSpeed * 0.85) * ramp;
 }
 
 /**
@@ -174,6 +237,18 @@ export function resolveBossAttackKind(cycleIndex: number, targetOnWall: boolean)
   if (step === 1) return 'charge';
   return 'wall_slam';
 }
+
+/**
+ * 判断总管当前是否处于技能释放霸体（不被打断施法，但上墙存鱼照常扣血）状态：
+ * 覆盖三大技能（蛮牛冲撞 'charge'、封路巨网 'net'、霸王跺地冲击波 'wall_slam'）
+ * 从蓄力预警（'windup'）到招式生效收招（'strike'）的完整释放周期。
+ */
+export function isBossSkillSuperArmorState(state: BossStateKind): boolean {
+  return state === 'windup' || state === 'strike';
+}
+
+/** 兼容旧名引用 */
+export const isBossSkillInvincibleState = isBossSkillSuperArmorState;
 
 export interface SpringQuakeState {
   y: number;

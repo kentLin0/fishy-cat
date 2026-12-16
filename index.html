@@ -82,21 +82,44 @@
       box-shadow:inset 0 3px 7px rgba(98,62,20,.24),0 2px 0 rgba(255,252,242,.85);
       overflow:hidden;box-sizing:border-box;
     }
+    @keyframes ld-stripes-move{
+      0%{transform:translate3d(-28px,0,0)}
+      100%{transform:translate3d(0px,0,0)}
+    }
+    @keyframes ld-shimmer-sweep{
+      0%{transform:translate3d(-120%,0,0)}
+      100%{transform:translate3d(220%,0,0)}
+    }
+    .ld-track-rail{
+      position:relative;overflow:hidden;
+    }
+    .ld-rail-shimmer{
+      position:absolute;inset:0;width:42%;
+      background:linear-gradient(90deg,transparent 0%,rgba(255,253,240,.46) 50%,transparent 100%);
+      transform:translate3d(-120%,0,0);
+      animation:ld-shimmer-sweep 1.35s cubic-bezier(.4,0,.2,1) infinite;
+      will-change:transform;
+      pointer-events:none;
+      z-index:2;
+    }
     .ld-fill{
-      position:relative;height:100%;width:0%;border-radius:999px;
+      position:relative;height:100%;width:0%;min-width:24px;border-radius:999px;overflow:hidden;
       background:linear-gradient(90deg,#ea8a30 0%,#f7b643 58%,#ffd978 100%);
       box-shadow:inset 0 -3px 0 rgba(182,92,18,.28);
       transition:background .22s ease,box-shadow .22s ease;
     }
     .ld-fill::before{
-      content:'';position:absolute;inset:0;opacity:.22;
-      background:repeating-linear-gradient(-45deg,rgba(255,255,255,.7) 0 10px,transparent 10px 20px);
-      background-size:28px 28px;
-      animation:ld-stripes .7s linear infinite;
-      animation-play-state:paused;
+      content:'';position:absolute;left:-28px;right:-28px;top:0;bottom:0;opacity:.24;
+      background:repeating-linear-gradient(-45deg,rgba(255,255,255,.72) 0 9.9px,transparent 9.9px 19.8px);
+      transform:translate3d(-28px,0,0);
+      animation:ld-stripes-move .62s linear infinite;
+      will-change:transform;
     }
-    #app-loading.is-moving .ld-fill::before{
-      animation-play-state:running;
+    #app-loading.is-caught .ld-fill::before,
+    #app-loading.is-caught .ld-rail-shimmer,
+    #app-loading.is-failed .ld-fill::before,
+    #app-loading.is-failed .ld-rail-shimmer{
+      animation-play-state:paused;
     }
     .ld-fill::after{
       content:'';position:absolute;left:6px;right:6px;top:3px;height:5px;border-radius:999px;
@@ -120,26 +143,59 @@
       transition:transform .24s cubic-bezier(.22,1.55,.36,1);
       pointer-events:none;
     }
+    .ld-cat::before{
+      content:"";
+      position:absolute;left:50%;bottom:8%;width:68%;height:14px;z-index:0;
+      transform:translateX(-50%);border-radius:50%;
+      background:radial-gradient(ellipse at center, rgba(96,52,16,.50) 0%, rgba(96,52,16,.24) 54%, rgba(96,52,16,0) 78%);
+      animation:ld-shadow-pulse .42s ease-in-out infinite;
+      pointer-events:none;
+    }
     .ld-cat-img{
-      position:absolute;inset:0;width:100%;height:100%;
+      position:absolute;inset:0;width:100%;height:100%;z-index:1;
       object-fit:contain;object-position:center bottom;
       filter:drop-shadow(0 6px 8px rgba(84,48,14,.28));
       pointer-events:none;
     }
-    /* 单张 4 帧横排精灵图视口：与进度条位移严格联动，进度停即停帧，绝不原地空跑 */
+    @keyframes ld-shadow-pulse{
+      0%,100%{transform:translateX(-50%) scale(1,1);opacity:.92}
+      25%{transform:translateX(-50%) scale(.88,.84);opacity:.72}
+      50%{transform:translateX(-50%) scale(1,1);opacity:.92}
+      75%{transform:translateX(-50%) scale(.9,.86);opacity:.76}
+    }
+    @keyframes ld-cat-sprint-frames{
+      0%{transform:translate3d(0%,0,0)}
+      100%{transform:translate3d(-100%,0,0)}
+    }
+    @keyframes ld-cat-stride-bob{
+      0%,100%{transform:translate3d(0,0,0) scale(1,1)}
+      25%{transform:translate3d(0,-3px,0) scale(1.02,.98)}
+      50%{transform:translate3d(0,0,0) scale(.99,1.02)}
+      75%{transform:translate3d(0,-2px,0) scale(1.02,.98)}
+    }
+    /* 单张 4 帧横排精灵图视口：加载期间全程纯 CSS 合成层奔跑，等待资源停顿时仍维持活泼动态 */
     .ld-cat-run-viewport{
-      position:absolute;inset:0;overflow:hidden;
+      position:absolute;inset:0;overflow:hidden;z-index:1;
       opacity:1;
       filter:drop-shadow(0 6px 8px rgba(84,48,14,.28));
+      animation:ld-cat-stride-bob .42s ease-in-out infinite;
+      will-change:transform;
       pointer-events:none;
     }
     .ld-cat-run-sheet{
       position:absolute;left:0;top:0;width:400%;height:100%;max-width:none;
       display:block;object-fit:fill;
       transform:translate3d(0%,0,0);
+      animation:ld-cat-sprint-frames .42s steps(4,end) infinite;
       will-change:transform;
       pointer-events:none;
       user-select:none;
+    }
+    #app-loading.is-caught .ld-cat-run-viewport,
+    #app-loading.is-caught .ld-cat-run-sheet,
+    #app-loading.is-failed .ld-cat-run-viewport,
+    #app-loading.is-failed .ld-cat-run-sheet{
+      animation-play-state:paused;
     }
     .ld-cat-chomp{
       opacity:0;transform:scale(.82);
@@ -201,6 +257,10 @@
       color:#a83c2e;font-size:14px;font-weight:800;line-height:1.45;
     }
     #app-loading.is-failed .ld-err{display:block}
+    #app-loading.is-stalled .ld-err{
+      display:block;
+      background:rgba(242,166,73,.16);border-color:rgba(214,132,38,.36);color:#8c4d14;
+    }
     .ld-retry{
       margin-top:10px;padding:8px 24px;border:2.5px solid #8dcdb8;border-radius:999px;
       background:linear-gradient(180deg,#7bc2a4,#3d9179);box-shadow:0 3px 0 #296b59;
@@ -236,7 +296,7 @@
       .ld-pct{font-size:13px;padding:2px 10px}
     }
     @media (prefers-reduced-motion:reduce){
-      .ld-brand-svg,.ld-title-fish-badge,.ld-fill::before,.ld-fish-img,.ld-cat-chomp,.ld-sparks{animation:none!important}
+      .ld-brand-svg,.ld-title-fish-badge,.ld-fill::before,.ld-rail-shimmer,.ld-cat-run-viewport,.ld-cat-run-sheet,.ld-fish-img,.ld-cat-chomp,.ld-sparks{animation:none!important}
     }
   </style>
 </head>
@@ -298,6 +358,7 @@
 
           <div class="ld-track-rail">
             <div class="ld-fill" id="ld-fill"></div>
+            <div class="ld-rail-shimmer" aria-hidden="true"></div>
           </div>
         </div>
 
@@ -461,13 +522,15 @@
       var finished = false;
       var failed = false;
       var visible = true;
+      var lastProgressTs = Date.now();
+      var stallShown = false;
+      var defaultErrText = errMsg ? errMsg.textContent : '';
       var tipIdx = Math.floor(Math.random() * tips.length);
       if (tipEl) tipEl.textContent = tips[tipIdx];
       if (retryBtn) retryBtn.addEventListener('click', function () { location.reload(); });
 
       function applyRunFrame(frameIdx) {
         runFrame = ((frameIdx % 4) + 4) % 4;
-        if (runSheet) runSheet.style.transform = 'translate3d(' + (-runFrame * 25) + '%,0,0)';
         if (el) el.dataset.runFrame = String(runFrame);
       }
 
@@ -478,7 +541,8 @@
         if (pctEl) pctEl.textContent = rounded + '%';
         if (el) {
           el.classList.toggle('is-bolt', rounded >= 82 && rounded < 100);
-          el.classList.toggle('is-moving', Boolean(moving));
+          var keepMoving = !finished && !failed && !previewCaught && Boolean(moving);
+          el.classList.toggle('is-moving', keepMoving);
         }
       }
 
@@ -488,7 +552,9 @@
           animRaf = 0;
         }
         lastAnimTs = 0;
-        if (el) el.classList.remove('is-moving');
+        if (el && (finished || failed || previewCaught)) {
+          el.classList.remove('is-moving');
+        }
       }
 
       function tickRunner(now) {
@@ -502,11 +568,11 @@
         var diff = progress - visualProgress;
         if (diff <= 0.05) {
           visualProgress = progress;
-          applyVisual(visualProgress, false);
+          // 即使进度数值暂未增长，仍保持 .is-moving 与纯 CSS 奔跑/扫光动画持续运行，避免画面像卡死
+          applyVisual(visualProgress, true);
           lastAnimTs = 0;
           return;
         }
-        // 平滑追赶目标进度；位移产生真实步态步频，一旦进度追平立即停止切帧
         var step = Math.min(diff, Math.max(diff * Math.min(1, dt * 11), dt * 24));
         visualProgress += step;
         strideAccum += step;
@@ -524,6 +590,14 @@
         var clamped = Math.max(progress, Math.min(100, Math.round(p)));
         var changed = clamped > progress;
         progress = clamped;
+        if (changed) {
+          lastProgressTs = Date.now();
+          if (stallShown) {
+            stallShown = false;
+            if (el) el.classList.remove('is-stalled');
+            if (errMsg && defaultErrText) errMsg.textContent = defaultErrText;
+          }
+        }
         if (immediate) {
           stopRunnerAnim();
           visualProgress = clamped;
@@ -542,7 +616,8 @@
         render(100, isEn ? 'Got the fish! Time to run!' : '叼到鲜鱼啦，出发！', true);
         if (el) el.classList.add('is-caught');
       } else {
-        applyVisual(visualProgress, false);
+        if (el) el.classList.add('is-moving');
+        applyVisual(visualProgress, true);
         render(6);
       }
 
@@ -554,17 +629,20 @@
           if (previewPauseTicks > 0) {
             previewPauseTicks--;
             if (previewPauseTicks === 0) {
-              if (el) el.classList.remove('is-caught');
+              if (el) {
+                el.classList.remove('is-caught');
+                el.classList.add('is-moving');
+              }
               progress = 4;
               visualProgress = 4;
               strideAccum = 0;
               applyRunFrame(0);
-              applyVisual(4, false);
+              applyVisual(4, true);
               render(8, tips[0]);
             }
             return;
           }
-          // 预览模式在 36% 和 72% 短暂停顿约 1 秒，便于直观验收「进度停则猫动画帧立刻停」
+          // 预览模式在 36% 和 72% 短暂停顿约 1 秒，直观验收「进度数值停顿时小猫依然奔跑、进度条流光依旧流动」
           if (previewHoldPause > 0) {
             previewHoldPause--;
             return;
@@ -586,10 +664,27 @@
 
       var tipTimer = setInterval(function () {
         if (finished || failed || previewCaught) { clearInterval(tipTimer); return; }
-        if (stage !== 'boot') return;
+        var stalledLongEnough = Date.now() - lastProgressTs >= 3200;
+        if (stage !== 'boot' && !stalledLongEnough) return;
         tipIdx = (tipIdx + 1) % tips.length;
         if (tipEl) tipEl.textContent = tips[tipIdx];
-      }, 1500);
+      }, 1600);
+
+      var stallWatchdog = setInterval(function () {
+        if (finished || failed || previewMode || previewCaught || !visible) {
+          if (finished || failed || !visible) clearInterval(stallWatchdog);
+          return;
+        }
+        if (!stallShown && Date.now() - lastProgressTs >= 18000) {
+          stallShown = true;
+          if (errMsg) {
+            errMsg.textContent = isEn
+              ? 'Loading is taking longer than expected (' + Math.round(visualProgress) + '%). You can wait a bit or retry.'
+              : '加载等待较久（当前 ' + Math.round(visualProgress) + '%），可继续等待或点击下方重试。';
+          }
+          if (el) el.classList.add('is-stalled');
+        }
+      }, 1000);
 
       window.__APP_LOADING__ = {
         set: function (p, nextStage, nextTip) {
@@ -608,14 +703,18 @@
           if (finished || failed || previewMode || previewCaught) return;
           finished = true;
           stage = 'ready';
+          stallShown = false;
           clearInterval(trickle);
           clearInterval(tipTimer);
+          clearInterval(stallWatchdog);
           render(100, isEn ? 'Got the fish! Time to run!' : '叼到鲜鱼啦，出发！', true);
           if (!el) {
             visible = false;
             flushReadyCallbacks();
             return;
           }
+          el.classList.remove('is-stalled');
+          el.classList.remove('is-moving');
           el.classList.add('is-caught');
           setTimeout(function () {
             el.classList.add('is-leaving');
@@ -630,11 +729,17 @@
           if (finished) return;
           failed = true;
           stage = 'failed';
+          stallShown = false;
           clearInterval(trickle);
           clearInterval(tipTimer);
+          clearInterval(stallWatchdog);
           stopRunnerAnim();
           if (errMsg && msg) errMsg.textContent = msg;
-          if (el) el.classList.add('is-failed');
+          if (el) {
+            el.classList.remove('is-stalled');
+            el.classList.remove('is-moving');
+            el.classList.add('is-failed');
+          }
         },
         state: function () {
           return {
@@ -655,6 +760,21 @@
           var prefix = isEn ? 'Script error: ' : '加载脚本异常：';
           var fallback = isEn ? 'Please reload' : '请刷新重试';
           window.__APP_LOADING__.fail(prefix + (ev.message || fallback));
+        }
+      });
+
+      window.addEventListener('unhandledrejection', function (ev) {
+        if (!finished && !previewMode && !previewCaught) {
+          var reason = ev && ev.reason;
+          var detail = '';
+          if (reason && typeof reason === 'object' && typeof reason.message === 'string') {
+            detail = reason.message;
+          } else if (reason !== undefined && reason !== null) {
+            detail = String(reason);
+          }
+          var prefix = isEn ? 'Startup error: ' : '启动加载异常：';
+          var fallback = isEn ? 'Please reload' : '请刷新重试';
+          window.__APP_LOADING__.fail(prefix + (detail || fallback));
         }
       });
 

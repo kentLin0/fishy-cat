@@ -1,13 +1,13 @@
-import './skin.css';
-import { createOpenGamePlatformBridge } from './opengame';
+import { createAdapterPlatformBridge } from '@platform-adapter';
 import type { PlatformBridge } from './contracts';
 
 export * from './contracts';
 
 /**
- * 当前主仓默认平台入口（OpenGame / 独立 Web）：
- * 执行 `npm run sync:craft` 同步到 Craft 轻游壳时，该文件会被自动切换为 Craft 平台适配入口。
+ * 统一跨平台适配入口：
+ * - 编译期与类型检查期通过别名 `@platform-adapter` 静态绑定当前目标渠道适配器
+ *   （opengame / 233 / taptap）。
  */
 export function createPlatformBridge(): PlatformBridge {
-  return createOpenGamePlatformBridge();
+  return createAdapterPlatformBridge();
 }

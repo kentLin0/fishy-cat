@@ -11,6 +11,8 @@ export class RunLoot {
   get count(): number { return this.items.length; }
   /** 嘴里现有几件鱼（普通鱼、金鱼各算一件；面包不算）。 */
   get fishCount(): number { return this.items.length - this.breadCount; }
+  /** 嘴里当前是否至少叼着一条双倍大金鱼。 */
+  get hasGoldenFish(): boolean { return this.items.includes('gold'); }
   /** 嘴里叼着的食物（普通鱼、双倍金鱼、面包各计 1 件；水果和蔬菜不入嘴）是否已达容量上限。 */
   isFull(capacity: number): boolean {
     return this.items.length >= Math.max(1, capacity);
@@ -28,6 +30,15 @@ export class RunLoot {
     if (item === 'bread') this.breadCount--;
     else this.fishValue -= item === 'gold' ? 2 : 1;
     return item;
+  }
+
+  /** 吃一送一等技能卡触发时直接将奖励鲜鱼存入鱼篓，不占嘴部空间。 */
+  addDirectBankedFish(count = 1): number {
+    const add = Math.max(0, Math.floor(count));
+    if (add > 0) {
+      this.bankedFish += add;
+    }
+    return add;
   }
 
   /** 成功下墙存鱼：将嘴里的鱼存入鱼篮，并连同面包一起清空以释放全部嘴部容量。 */

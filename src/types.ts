@@ -210,12 +210,56 @@ export interface HudSnapshot {
   endlessBossQuakeActive?: boolean;
   /** 无限模式当前事件解锁阶段（0..4） */
   endlessEventStage?: 0 | 1 | 2 | 3 | 4;
+  /** 本局唯一递增序号（用于激励视频双倍领鱼/复活幂等键） */
+  runId?: number;
+  /** 本局是否已使用过激励视频复活 */
+  revivedThisRun?: boolean;
+  /** 本局翻车后是否允许发起激励视频复活 */
+  canRevive?: boolean;
+  /** 当前已激活的能力卡 / 猫王秘籍列表及叠层 */
+  activeCards?: import('./roguelike-cards').RoguelikeCardId[];
+  cardStacks?: Partial<Record<import('./roguelike-cards').RoguelikeCardId, number>>;
+  /** 无尽 / 每日肉鸽局内形态进化档位 (0 / 1 / 2) */
+  evolutionTier?: 0 | 1 | 2;
+  /** 不占嘴容量的永久/卡牌护盾层数（芋圆天生1层 + 双层护身包） */
+  armorShieldCount?: number;
+  /** 本次上墙拥有的飞檐横栏/电击免伤护身次数 */
+  wallGraceShieldCount?: number;
+  /** 是否处于每日菜市场特供模式 */
+  isDailySpecial?: boolean;
+  dailyDateKey?: string;
+  dailyThemeName?: string;
+  /** Outrage Fever 街巷传说爆发高潮演出激活态 */
+  outrageFeverActive?: boolean;
+  /** 供《菜市场通缉令》分享卡判定的当局高光埋点 */
+  goldenFishStolen?: number;
+  netCounters?: number;
+  produceHits?: number;
+  catnipKnocks?: number;
+  outrageCount?: number;
+  shockSurvivedCount?: number;
+  shockedThisRun?: boolean;
+  bestSingleHaul?: number;
+  /** 本局基础得分外的猫舍额外赏金（供 UI 展示与奖励翻倍参考） */
+  easyParkourActive?: boolean;
+  /** 「护鱼金牌」剩余免丢鱼次数 */
+  fishImmunityCharges?: number;
+  /** 「带电闪电墙」剩余带电冲刺次数 */
+  electricWallCharges?: number;
+  /** 当前是否正处于「带电闪电墙」3 秒闪电左右加速态 */
+  electricWallDashActive?: boolean;
+  /** 「带电闪电墙」当前加速剩余秒数（0..3.0） */
+  electricWallDashRemainingSec?: number;
+  /** 普通/教学墙头是否已按完前序所有拍点、到达末拍准备下墙存鱼/扣血 */
+  wallReadyToBank?: boolean;
 }
 
 export interface ToastNotice {
   id: number;
   text: string;
   tone: 'score' | 'warn' | 'danger' | 'boost';
+  /** 系统级反馈（如静音/语言/Clean View 开关/按键提醒），在机制胶囊激活时不随游戏旁白一同隐藏 */
+  system?: boolean;
 }
 
 export type DamageDirection = 'left' | 'right' | 'top' | 'bottom';
@@ -312,6 +356,18 @@ export interface GameProbeSnapshot {
     catnipPickups?: number;
     catnipKnocks?: number;
     ropeCrossing?: boolean;
+    activeCards?: import('./roguelike-cards').RoguelikeCardId[];
+    evolutionTier?: 0 | 1 | 2;
+    armorShieldCount?: number;
+    wallGraceShieldCount?: number;
+    fishImmunityCharges?: number;
+    electricWallCharges?: number;
+    electricWallDashActive?: boolean;
+    electricWallDashRemainingSec?: number;
+    isDailySpecial?: boolean;
+    dailyDateKey?: string;
+    outrageFeverActive?: boolean;
+    easyParkourActive?: boolean;
     ropeCrossCount?: number;
     hasClotheslineThisWall?: boolean;
     wallQueueSize?: number;
@@ -325,6 +381,10 @@ export interface GameProbeSnapshot {
       z: number;
       intact: boolean;
       isGoldenFish?: boolean;
+    }>;
+    upcomingPatrols?: Array<{
+      x: number;
+      z: number;
     }>;
     wallCruiseSpeed?: number;
     wallObstacles?: Array<{

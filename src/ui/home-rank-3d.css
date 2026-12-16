@@ -81,6 +81,7 @@
   object-fit: contain;
   user-select: none;
   pointer-events: none;
+  z-index: 1;
 }
 
 .home-fish-badge-val {
@@ -133,12 +134,43 @@
 }
 
 .home-wood-icon-btn img {
+  position: relative;
+  z-index: 1;
   width: 100%;
   height: 100%;
   display: block;
   object-fit: contain;
   pointer-events: none;
   user-select: none;
+}
+
+#game .home-wood-icon-btn:focus-visible {
+  outline: none;
+}
+
+#game .home-wood-icon-btn:focus-visible::before {
+  content: '';
+  position: absolute;
+  inset: -6px -6px -14px -6px;
+  border-radius: 28px;
+  border: 4px solid #3b200c;
+  background: rgba(255, 232, 140, 0.34);
+  box-shadow:
+    inset 0 0 0 2.5px #fffef6,
+    0 0 0 3.5px #ffd24a,
+    0 10px 22px rgba(32, 16, 4, 0.55);
+  pointer-events: none;
+  z-index: 0;
+}
+
+#game .home-wood-icon-btn:focus-visible::after {
+  content: '';
+  position: absolute;
+  inset: -11px -11px -19px -11px;
+  border-radius: 33px;
+  border: 2.5px solid #4a2810;
+  pointer-events: none;
+  z-index: 0;
 }
 
 .home-wood-icon-btn:hover {
@@ -167,6 +199,7 @@
   color: #6a3812;
   white-space: nowrap;
   pointer-events: none;
+  z-index: 1;
 }
 
 .home-lang-tag {
@@ -212,6 +245,7 @@
   align-items: center;
   justify-content: center;
   pointer-events: none;
+  z-index: 1;
 }
 
 .home-stage-wrap {
@@ -221,6 +255,7 @@
   align-items: center;
   justify-content: center;
   pointer-events: none;
+  z-index: 1;
 }
 
 .home-stage-wrap.hidden {
@@ -273,8 +308,10 @@
   width: 100%;
   max-width: 1280px;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: 8px;
   pointer-events: auto;
 }
 
@@ -330,10 +367,38 @@
   outline: none;
 }
 
+#game .mode3d-slot:focus-visible::before {
+  content: '';
+  position: absolute;
+  left: calc(var(--mc-frame-left, 11.2%) - 5.2%);
+  right: 5.2%;
+  top: 7.4%;
+  bottom: 6.4%;
+  border-radius: 36px;
+  border: 4px solid #4a2810;
+  box-shadow: 0 22px 34px rgba(52, 30, 8, 0.42);
+  pointer-events: none;
+  z-index: 0;
+}
+
+#game .mode3d-slot:focus-visible::after {
+  content: '';
+  position: absolute;
+  left: calc(var(--mc-frame-left, 11.2%) - 6.4%);
+  right: 4.0%;
+  top: 6.4%;
+  bottom: 5.4%;
+  border-radius: 40px;
+  border: 3px solid rgba(255, 248, 224, 0.98);
+  pointer-events: none;
+  z-index: 0;
+}
+
 .mode3d-card {
   position: relative;
   width: 100%;
   height: 100%;
+  z-index: 1;
 }
 
 .mode3d-card::before {
@@ -367,29 +432,6 @@
     0 0 30px rgba(72, 192, 255, 0.56);
 }
 
-#game .mode3d-slot:focus-visible .mode3d-card::before {
-  border-radius: 28px;
-  outline: 4px solid #5b3b24;
-  outline-offset: 14px;
-  box-shadow: 0 24px 36px rgba(62, 38, 12, 0.36);
-  transition: none;
-}
-
-#game .mode3d-slot:focus-visible .mode3d-card::after {
-  content: '';
-  position: absolute;
-  left: var(--mc-frame-left, 11.2%);
-  right: var(--mc-frame-right, 17.2%);
-  top: 14.8%;
-  bottom: 10.2%;
-  border-radius: 30px;
-  background: transparent;
-  outline: 3px solid rgba(255, 248, 224, 0.94);
-  outline-offset: 18px;
-  pointer-events: none;
-  z-index: 0;
-}
-
 .mode3d-art {
   position: relative;
   z-index: 1;
@@ -420,12 +462,15 @@
   color: var(--mc-accent-deep, #165e44);
   white-space: nowrap;
   pointer-events: none;
+  z-index: 1;
 }
 
 .mode3d-badge.is-endless {
   background: linear-gradient(180deg, rgba(244, 252, 255, 0.97), rgba(214, 240, 255, 0.95));
   border-color: #1488d8;
   color: #0b538a;
+  font-size: 18.5px;
+  padding: 5px 14px;
   box-shadow:
     0 3px 0 rgba(12, 74, 128, 0.3),
     0 6px 12px rgba(18, 72, 124, 0.24);
@@ -447,6 +492,7 @@
   box-sizing: border-box;
   text-align: center;
   pointer-events: none;
+  z-index: 1;
 }
 
 .mode3d-name {
@@ -591,29 +637,29 @@ html[data-lang='en'] .mode3d-chip {
   outline: none;
 }
 
-#game .lv3d-slot:focus-visible .lv3d-card::before {
-  top: var(--lv-outer-t, var(--lv-frame-t, 8.75%));
-  right: var(--lv-outer-r, var(--lv-frame-r, 9.78%));
-  bottom: var(--lv-outer-b, var(--lv-frame-b, 4.5%));
-  left: var(--lv-outer-l, var(--lv-frame-l, 6.33%));
-  border-radius: 28px;
-  outline: 4px solid #5b3b24;
-  outline-offset: 14px;
-  box-shadow: 0 24px 36px rgba(68, 40, 12, 0.36);
-  transition: none;
-}
-
-#game .lv3d-slot:focus-visible .lv3d-card::after {
+#game .lv3d-slot:focus-visible::before {
   content: '';
   position: absolute;
-  top: var(--lv-outer-t, var(--lv-frame-t, 8.75%));
-  right: var(--lv-outer-r, var(--lv-frame-r, 9.78%));
-  bottom: var(--lv-outer-b, var(--lv-frame-b, 4.5%));
-  left: var(--lv-outer-l, var(--lv-frame-l, 6.33%));
-  border-radius: 30px;
-  background: transparent;
-  outline: 3px solid rgba(255, 248, 224, 0.94);
-  outline-offset: 18px;
+  top: calc(var(--lv-outer-t, var(--lv-frame-t, 8.75%)) - 4.2%);
+  right: calc(var(--lv-outer-r, var(--lv-frame-r, 9.78%)) - 3.6%);
+  bottom: calc(var(--lv-outer-b, var(--lv-frame-b, 4.5%)) - 3.2%);
+  left: calc(var(--lv-outer-l, var(--lv-frame-l, 6.33%)) - 3.6%);
+  border-radius: 34px;
+  border: 4px solid #5b3b24;
+  box-shadow: 0 24px 36px rgba(68, 40, 12, 0.36);
+  pointer-events: none;
+  z-index: 0;
+}
+
+#game .lv3d-slot:focus-visible::after {
+  content: '';
+  position: absolute;
+  top: calc(var(--lv-outer-t, var(--lv-frame-t, 8.75%)) - 5.2%);
+  right: calc(var(--lv-outer-r, var(--lv-frame-r, 9.78%)) - 4.6%);
+  bottom: calc(var(--lv-outer-b, var(--lv-frame-b, 4.5%)) - 4.2%);
+  left: calc(var(--lv-outer-l, var(--lv-frame-l, 6.33%)) - 4.6%);
+  border-radius: 38px;
+  border: 3px solid rgba(255, 248, 224, 0.96);
   pointer-events: none;
   z-index: 0;
 }
@@ -709,12 +755,12 @@ html[data-lang='en'] .mode3d-chip {
     0 6px 14px rgba(140, 82, 8, 0.34);
 }
 
-/* 右上角已通关 3D 软黏土印章 */
+/* 右上角已通关 3D 软黏土印章（避开破框立体装饰并向内侧安全区微收） */
 .lv3d-cleared-stamp {
   position: absolute;
-  top: 7.4%;
-  right: 8.6%;
-  width: 20.5%;
+  top: var(--lv-stamp-top, 4.8%);
+  right: var(--lv-stamp-right, 16.4%);
+  width: var(--lv-stamp-width, 14.0%);
   height: auto;
   z-index: 5;
   pointer-events: none;
@@ -723,29 +769,35 @@ html[data-lang='en'] .mode3d-chip {
   filter: drop-shadow(0 6px 10px rgba(64, 38, 12, 0.28));
 }
 
-/* 未解锁状态：居中 3D 木挂锁 + 解锁提示（不遮住底部奶油艺术字区，方便浏览后面关卡名称） */
+/* 未解锁状态：沉降至卡片中下部，保证中上部的角色对峙眼神与正中金色 VS 在未解锁预览时仍 100% 清晰可见 */
 .lv3d-lock-veil {
   position: absolute;
   left: var(--lv-frame-l, 10.5%);
   right: var(--lv-frame-r, 10.5%);
   top: 12%;
-  bottom: 29%;
+  bottom: 30%;
   z-index: 6;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 10px;
+  justify-content: flex-end;
+  padding-bottom: 12px;
+  gap: 6px;
   border-radius: 26px;
-  background: radial-gradient(circle, rgba(248, 240, 222, 0.66) 0%, rgba(240, 230, 206, 0.26) 72%, transparent 100%);
+  background: linear-gradient(
+    180deg,
+    rgba(248, 240, 222, 0) 0%,
+    rgba(248, 240, 222, 0.14) 52%,
+    rgba(244, 232, 206, 0.78) 100%
+  );
   pointer-events: none;
 }
 
 .lv3d-lock-img {
-  width: 31%;
+  width: 21%;
   height: auto;
   display: block;
-  filter: drop-shadow(0 10px 16px rgba(66, 38, 12, 0.38));
+  filter: drop-shadow(0 8px 14px rgba(66, 38, 12, 0.42));
 }
 
 .lv3d-lock-img.is-shaking {
@@ -753,13 +805,13 @@ html[data-lang='en'] .mode3d-chip {
 }
 
 .lv3d-lock-hint {
-  padding: 5px 16px;
+  padding: 4px 14px;
   border-radius: 999px;
   background: rgba(255, 251, 240, 0.96);
   border: 2px solid #c59b66;
-  box-shadow: 0 4px 12px rgba(64, 38, 12, 0.22);
+  box-shadow: 0 4px 12px rgba(64, 38, 12, 0.24);
   font-family: var(--ui-font-art);
-  font-size: 19px;
+  font-size: 17px;
   font-weight: 700;
   color: #6b4724;
   white-space: nowrap;
@@ -783,6 +835,7 @@ html[data-lang='en'] .mode3d-chip {
   box-sizing: border-box;
   text-align: center;
   pointer-events: none;
+  z-index: 1;
 }
 
 /* Q 版立体艺术字：底层 ::before 画 9px 厚奶油描边 + 焦糖 3D 底座，顶层纯色清晰不糊笔画 */
@@ -1184,14 +1237,13 @@ html[data-lang='en'] .home-carousel-root .lv-ending-dock-btn {
 #game .home-wood-start-btn:focus-visible::after {
   content: '';
   position: absolute;
-  top: 19%;
-  bottom: 4%;
-  left: 2%;
-  right: 2%;
+  top: 15%;
+  bottom: 0;
+  left: 0;
+  right: 0;
   border-radius: 999px;
-  outline: 4px solid #5b3b24;
-  outline-offset: 5px;
-  box-shadow: 0 0 0 8px rgba(255, 248, 224, 0.92);
+  border: 4px solid #5b3b24;
+  box-shadow: 0 0 0 4px rgba(255, 248, 224, 0.94);
   pointer-events: none;
 }
 
@@ -1251,10 +1303,12 @@ html[data-lang='en'] .home-wood-start-label {
 /* ── 4. 3D 软黏土荣誉木牌排行榜（全面取代旧白底表单弹窗） ── */
 
 .rank-modal-wrap {
-  --modal-scrim-bg: rgba(58, 42, 22, 0.44);
-  /* 蒙层只用纯色半透明，绝不加 backdrop-filter：模糊在视口裁切边缘会采样到画布外的透明像素，形成一圈暗边；
-     画布每帧重绘又让这圈暗边时深时浅地闪。 */
-  --modal-scrim-blur: none;
+  --modal-scrim-bg: radial-gradient(
+    circle at 50% 48%,
+    rgba(64, 42, 18, 0.34) 0%,
+    rgba(36, 22, 10, 0.52) 100%
+  );
+  --modal-scrim-blur: blur(5px);
 }
 
 .modal-card.rank-card.rank-wood-shell {
@@ -1497,8 +1551,10 @@ html[data-lang='en'] .rank-wood-shell .rank-tab {
   background: rgba(235, 217, 180, 0.44);
   border: 2px solid rgba(186, 140, 82, 0.34);
   box-shadow: inset 0 3px 10px rgba(114, 72, 24, 0.12);
-  padding: 10px;
+  padding: 10px 10px 22px;
   box-sizing: border-box;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 90%, transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0%, #000 90%, transparent 100%);
 }
 
 .rank-wood-shell .rank-body::-webkit-scrollbar {
@@ -1531,7 +1587,7 @@ html[data-lang='en'] .rank-wood-shell .rank-tab {
 }
 
 #game[data-platform='mobile'] .rank-wood-shell .rank-body {
-  /* 移动端由自定义局部坐标轴拖动滚动驱动，彻底兼容 Craft 90° 旋转视图 */
+  /* 移动端由自定义局部坐标轴拖动滚动驱动，兼容 90° CSS 旋转宿主容器 */
   touch-action: none;
 }
 
@@ -1589,6 +1645,7 @@ html[data-lang='en'] .rank-wood-shell .rank-tab {
   filter: drop-shadow(0 4px 6px rgba(72, 42, 12, 0.24));
   user-select: none;
   pointer-events: none;
+  z-index: 1;
 }
 
 .rank-num-badge {
@@ -1805,6 +1862,11 @@ html[data-lang='en'] .rank-wood-shell .rank-tab {
   padding: 5px 15px;
 }
 
+#ui-stage[data-orientation='portrait'] .mode3d-badge.is-endless {
+  font-size: 20px;
+  padding: 5px 13px;
+}
+
 #ui-stage[data-orientation='portrait'] .mode3d-name {
   font-size: 48px;
   letter-spacing: 2px;
@@ -1885,16 +1947,16 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .lv3d-name {
 }
 
 #ui-stage[data-orientation='portrait'] .home-carousel-root .lv-nav-arrow {
-  width: 112px;
-  height: 112px;
+  width: 96px;
+  height: 96px;
 }
 
 #ui-stage[data-orientation='portrait'] .home-carousel-root .lv-nav-prev {
-  left: 6px;
+  left: 0px;
 }
 
 #ui-stage[data-orientation='portrait'] .home-carousel-root .lv-nav-next {
-  right: 6px;
+  right: 0px;
 }
 
 #ui-stage[data-orientation='portrait'] .home-carousel-root .lv-dots-bar {
@@ -2095,8 +2157,8 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .rank-wood-shell .ra
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .home-corner-actions {
-  gap: 16px;
-  padding-right: 12px;
+  gap: 14px;
+  padding-right: 18px;
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .home-wood-icon-btn,
@@ -2114,8 +2176,8 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .rank-wood-shell .ra
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .title-logo-svg {
   width: 900px;
   max-width: 94%;
-  margin-top: -6px;
-  margin-bottom: -12px;
+  margin-top: 14px;
+  margin-bottom: -16px;
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .mode3d-stage {
@@ -2133,6 +2195,11 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .rank-wood-shell .ra
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .mode3d-badge {
   font-size: 26px;
   padding: 6px 16px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .mode3d-badge.is-endless {
+  font-size: 22px;
+  padding: 5px 14px;
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .mode3d-name {
@@ -2164,15 +2231,20 @@ html[data-lang='en'] #game[data-platform='mobile'] #ui-stage[data-orientation='p
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .lv3d-stage {
-  height: 890px;
-  margin-top: -10px;
-  margin-bottom: -14px;
+  height: 984px;
+  margin-top: 8px;
+  margin-bottom: 18px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .lv3d-footer {
+  margin-top: 10px;
+  row-gap: 20px;
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .lv3d-slot {
-  --lv-step: 688px;
-  width: 738px;
-  height: 984px;
+  --lv-step: 648px;
+  width: 684px;
+  height: 920px;
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .lv3d-badge-num {
@@ -2216,8 +2288,16 @@ html[data-lang='en'] #game[data-platform='mobile'] #ui-stage[data-orientation='p
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .home-carousel-root .lv-nav-arrow {
-  width: max(144px, var(--touch-min-design-px, 144px));
-  height: max(144px, var(--touch-min-design-px, 144px));
+  width: max(108px, var(--touch-min-design-px, 108px));
+  height: max(108px, var(--touch-min-design-px, 108px));
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .home-carousel-root .lv-nav-prev {
+  left: 0px;
+}
+
+#game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .home-carousel-root .lv-nav-next {
+  right: 0px;
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .home-carousel-root .lv-dots-bar {
@@ -2863,6 +2943,7 @@ html[data-lang='en'] #game[data-platform='mobile'] #ui-stage[data-orientation='l
     inset 0 1px 2px rgba(255, 255, 255, 0.9),
     0 2px 4px rgba(92, 46, 10, 0.16);
   pointer-events: none;
+  z-index: 1;
 }
 .home-player-avatar {
   width: 100%;
@@ -2896,4 +2977,128 @@ html[data-lang='en'] #game[data-platform='mobile'] #ui-stage[data-orientation='l
 #ui-stage[data-orientation='portrait'] .home-player-avatar-wrap {
   width: 56px;
   height: 56px;
+}
+
+/* ── 首页角落「🏡 暖光猫窝」小窗 ── */
+.family-nest-corner-btn {
+  position: absolute;
+  left: 34px;
+  top: 122px;
+  z-index: 16;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 20px;
+  border: 3px solid #d48b3b;
+  background: linear-gradient(180deg, rgba(255, 250, 234, 0.96) 0%, rgba(250, 226, 178, 0.94) 100%);
+  box-shadow: 0 5px 0 #9b5b1d, 0 8px 18px rgba(72, 42, 14, 0.22);
+  color: #5e310e;
+  font-family: var(--ui-font-art);
+  text-align: left;
+  cursor: pointer;
+  pointer-events: auto;
+  transition: transform 140ms ease;
+}
+
+.family-nest-corner-btn.hidden {
+  display: none;
+}
+
+.family-nest-corner-btn:hover {
+  transform: translateY(-2px);
+}
+
+#game .family-nest-corner-btn:focus-visible {
+  outline: none;
+}
+
+#game .family-nest-corner-btn:focus-visible::before {
+  content: '';
+  position: absolute;
+  inset: -7px;
+  border-radius: 26px;
+  border: 4px solid #5b3b24;
+  background: rgba(255, 248, 224, 0.24);
+  box-shadow: 0 0 0 3px rgba(255, 248, 224, 0.96), 0 0 16px rgba(255, 214, 96, 0.85);
+  pointer-events: none;
+  z-index: 0;
+}
+
+#game .family-nest-corner-btn:focus-visible::after {
+  content: '';
+  position: absolute;
+  inset: -12px;
+  border-radius: 30px;
+  border: 2.5px solid rgba(255, 248, 224, 0.9);
+  pointer-events: none;
+  z-index: 0;
+}
+
+.family-nest-corner-btn > * {
+  position: relative;
+  z-index: 1;
+}
+
+.family-nest-ico {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+  flex: none;
+  filter: drop-shadow(0 2px 3px rgba(100, 52, 12, 0.28));
+}
+
+#ui-stage[data-orientation='portrait'] .family-nest-ico {
+  width: 44px;
+  height: 44px;
+}
+
+.family-nest-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.family-nest-copy strong {
+  font-size: 15px;
+  font-weight: 900;
+  line-height: 1.1;
+}
+
+.family-nest-copy span {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #8a5020;
+}
+
+.family-nest-mini-bar {
+  width: 44px;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(141, 86, 38, 0.22);
+  overflow: hidden;
+}
+
+.family-nest-mini-bar i {
+  display: block;
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #f3a13b, #49a87a);
+  transition: width 260ms ease;
+}
+
+#ui-stage[data-orientation='portrait'] .family-nest-corner-btn {
+  left: 24px;
+  top: 148px;
+  padding: 8px 14px;
+  border-radius: 22px;
+}
+
+#ui-stage[data-orientation='portrait'] .family-nest-copy strong {
+  font-size: 20px;
+}
+
+#ui-stage[data-orientation='portrait'] .family-nest-copy span {
+  font-size: 17px;
 }

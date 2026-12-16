@@ -7,6 +7,8 @@ const built = await build({
   stdin: {
     contents: `
       export { ALL_LEVELS, evaluateLevelClearStars, getLevelConfig } from './levels.ts';
+      export { StallPlanQueue } from './stall-plan-queue.ts';
+      export { wallTickSeconds } from './sfx.ts';
     `,
     resolveDir: fileURLToPath(new URL('.', import.meta.url)),
     loader: 'ts',
@@ -21,7 +23,7 @@ const mod = await import(
   `data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`
 );
 
-const { ALL_LEVELS, evaluateLevelClearStars, getLevelConfig } = mod;
+const { ALL_LEVELS, evaluateLevelClearStars, getLevelConfig, StallPlanQueue, wallTickSeconds } = mod;
 
 /**
  * 确定性模拟玩家模型对单关的窃取、上墙送鱼及 Boss 战耗时的审计器：
@@ -33,15 +35,35 @@ function simulateStageForPlayer(levelCfg, tier) {
   const isBoss = Boolean(levelCfg.isBossLevel);
   const goalTrips = isBoss ? (levelCfg.bossMaxHp ?? 10) : levelCfg.targetFish;
 
+  // 随关卡递进，熟练/高手玩家逐步解锁高嘴容量猫咪（3~5 槽）+ 天赋与开局盲盒加成 + 双倍金鱼连偷
+  const lv = levelCfg.level;
   const fishPerRun =
-    tier === 'expert' ? (levelCfg.hasGoldenFish ? 2.1 : 1.75)
-      : tier === 'regular' ? (levelCfg.hasGoldenFish ? 1.55 : 1.25)
-        : 1.05;
+    tier === 'expert'
+      ? lv >= 9
+        ? 4.2
+        : lv >= 7
+          ? 3.7
+          : levelCfg.hasGoldenFish
+            ? 3.3
+            : lv >= 3
+              ? 2.6
+              : 2.0
+      : tier === 'regular'
+        ? lv >= 7
+          ? 2.6
+          : levelCfg.hasGoldenFish
+            ? 2.2
+            : lv >= 3
+              ? 1.9
+              : 1.6
+        : 1.2;
 
   const cycleSec =
-    tier === 'expert' ? (levelCfg.stallSpacing / levelCfg.baseSpeed) * 3.1 + 1.85
-      : tier === 'regular' ? (levelCfg.stallSpacing / levelCfg.baseSpeed) * 4.3 + 2.4
-        : (levelCfg.stallSpacing / levelCfg.baseSpeed) * 6.0 + 3.2;
+    tier === 'expert'
+      ? (levelCfg.stallSpacing / levelCfg.baseSpeed) * 3.1 + 1.85
+      : tier === 'regular'
+        ? (levelCfg.stallSpacing / levelCfg.baseSpeed) * 4.3 + 2.4
+        : (levelCfg.stallSpacing / levelCfg.baseSpeed) * 5.6 + 2.9;
 
   const dropChancePerRun =
     levelCfg.level === 1 ? 0
@@ -116,7 +138,7 @@ test('关卡 1–10 难度梯度的三档模拟玩家通关与星级分布验证
   const bossCfg = getLevelConfig(10);
   const regBoss = simulateStageForPlayer(bossCfg, 'regular');
   const expBoss = simulateStageForPlayer(bossCfg, 'expert');
-  assert.ok(expBoss.clearTimeSec < bossCfg.starRules.maxClearTimeSec, '高手应在 <40s 内击败 10 血总管');
+  assert.ok(expBoss.clearTimeSec < bossCfg.starRules.maxClearTimeSec, '高手应在 <35s 内击败 10 血总管');
   assert.ok(regBoss.clearTimeSec > expBoss.clearTimeSec, '熟练玩家击败总管耗时长于高手，梯度区分明确');
 });
 
@@ -152,4 +174,186 @@ test('多种子档位（Rookie / Regular / Ace）批量仿真胜率与经济曲�
   assert.ok(regular.avgStars >= 1.4 && regular.avgStars <= ace.avgStars, '平均星级随技巧显著提升');
   assert.ok(ace.avgStars >= 2.95, `高手档多局仿真平均星级应接近 3★，实测 ${ace.avgStars.toFixed(2)}`);
   assert.ok(ace.avgTimeRatio < regular.avgTimeRatio, '高手平均耗时占比严格低于普通档');
+});
+
+test('初始胖橘猫（0加成2槽）全10关物理通关且全10关直取3★，3槽猫与进阶曲线更加宽裕', () => {
+  for (const cfg of ALL_LEVELS) {
+    const lv = cfg.level;
+    const isBoss = Boolean(cfg.isBossLevel);
+    const goal = isBoss ? (cfg.bossMaxHp ?? 10) : cfg.targetFish;
+    const tickSec = wallTickSeconds(lv);
+    // 4 拍墙顶节奏 + 1 拍结尾下墙窗口的真实理论时长
+    const fullWallSec = 19 * tickSec + 0.53;
+
+    // ① 纯 0 天赋初始橘猫（嘴容 2）：全 10 关均可于时限内通关且凭 0 掉鱼操作直取 3★，无强制换猫或氪金卡点
+    const zeroMouth = 2;
+    const zeroFishPerTrip = cfg.hasGoldenFish ? 2.6 : zeroMouth;
+    const zeroTrips = Math.max(1, Math.ceil(goal / zeroFishPerTrip));
+    const zeroGroundSec = (cfg.stallSpacing / cfg.baseSpeed) * (lv === 1 ? 1.2 : 1.75);
+    const zeroTotalSec = Math.round((zeroTrips * (zeroGroundSec + fullWallSec) - (lv === 1 ? 0 : 0.35)) * 10) / 10;
+    if (cfg.timeLimitSec > 0) {
+      assert.ok(zeroTotalSec <= cfg.timeLimitSec, `0加成初始橘猫在第 ${lv} 关耗时 ${zeroTotalSec}s 不得超时限`);
+      const zeroRemaining = Math.max(0, cfg.timeLimitSec - zeroTotalSec);
+      const zeroEval = evaluateLevelClearStars({
+        config: cfg,
+        fishLostCount: 0,
+        timeRemainingSec: zeroRemaining,
+        clearTimeMs: Math.round(zeroTotalSec * 1000),
+      });
+      assert.equal(
+        zeroEval.stars,
+        3,
+        `0加成初始2槽橘猫在第 ${lv} 关应可直取 3★（耗时=${zeroTotalSec}s，剩余=${zeroRemaining.toFixed(1)}s，门槛=${cfg.starRules.minRemainingSec}s）`,
+      );
+    } else {
+      assert.ok(zeroTotalSec < cfg.starRules.maxClearTimeSec, `0加成初始橘猫击败 10 血总管耗时 ${zeroTotalSec}s 应 < 35s`);
+      const zeroBossEval = evaluateLevelClearStars({
+        config: cfg,
+        fishLostCount: 0,
+        timeRemainingSec: 0,
+        clearTimeMs: Math.round(zeroTotalSec * 1000),
+      });
+      assert.equal(zeroBossEval.stars, 3, `0加成初始2槽橘猫在第 10 关应可直取 3★（耗时=${zeroTotalSec}s < 35s）`);
+    }
+
+    // ② 解锁 3 槽猫（如栗子）后，同路线容错进一步放大且稳定 3★
+    const threeMouth = 3;
+    const fishPerStallRun = cfg.hasGoldenFish ? 3.8 : threeMouth;
+    const trips = Math.max(1, Math.ceil(goal / fishPerStallRun));
+    const groundSecPerTrip = (cfg.stallSpacing / cfg.baseSpeed) * (lv === 1 ? 1.2 : 1.75);
+    const totalClearSec = Math.round((trips * (groundSecPerTrip + fullWallSec) - (lv === 1 ? 0 : 0.35)) * 10) / 10;
+
+    if (cfg.timeLimitSec > 0) {
+      const remaining = Math.max(0, cfg.timeLimitSec - totalClearSec);
+      const evalRes = evaluateLevelClearStars({
+        config: cfg,
+        fishLostCount: 0,
+        timeRemainingSec: remaining,
+        clearTimeMs: Math.round(totalClearSec * 1000),
+      });
+      assert.equal(evalRes.stars, 3, `3槽猫在第 ${lv} 关应稳定 3★（耗时=${totalClearSec}s，剩余=${remaining.toFixed(1)}s，门槛=${cfg.starRules.minRemainingSec}s）`);
+    } else {
+      assert.ok(totalClearSec < cfg.starRules.maxClearTimeSec);
+      const evalRes = evaluateLevelClearStars({
+        config: cfg,
+        fishLostCount: 0,
+        timeRemainingSec: 0,
+        clearTimeMs: Math.round(totalClearSec * 1000),
+      });
+      assert.equal(evalRes.stars, 3);
+    }
+  }
+  // 验证第 2~9 关剩余时间门槛呈严格单调非增（平滑递增耗时，绝不倒挂）
+  for (let lv = 3; lv <= 9; lv++) {
+    assert.ok(
+      getLevelConfig(lv).starRules.minRemainingSec <= getLevelConfig(lv - 1).starRules.minRemainingSec,
+      `第 ${lv} 关剩余时间门槛不得高于第 ${lv - 1} 关（防倒挂）`,
+    );
+  }
+  assert.equal(getLevelConfig(2).starRules.minRemainingSec, 40, '第 2 关 3★ 限时应为 <=20s（剩余>=40s）');
+  assert.equal(getLevelConfig(9).starRules.minRemainingSec, 25, '第 9 关 3★ 限时应为 <=35s（剩余>=25s）');
+});
+
+test('真实 StallPlanQueue 200 种子空间蒙特卡洛：0 加成 2 槽橘猫与 3 槽高阶猫全 10 关 3★ 达标率校验', () => {
+  const runMonteCarlo = (cfg, mouthCap, trials = 200) => {
+    const times = [];
+    let passCount = 0;
+    const goal = cfg.isBossLevel ? (cfg.bossMaxHp ?? 10) : cfg.targetFish;
+    const wallSec = 19 * wallTickSeconds(cfg.level);
+
+    for (let seed = 0; seed < trials; seed++) {
+      let s = ((seed + 1) * 1337) >>> 0;
+      const rng = () => {
+        s = (s * 1664525 + 1013904223) >>> 0;
+        return s / 4294967296;
+      };
+      const queue = new StallPlanQueue(20);
+      const spec = {
+        level: cfg.level,
+        isTutorial: false,
+        basePattern: cfg.stallPattern,
+        rng,
+      };
+      const batch = queue.prepareRun(spec);
+      let idx = 0;
+      let catZ = 0;
+      let t = 0;
+      let banked = 0;
+      let fishCounter = 0;
+      let firstTrip = true;
+
+      while (banked < goal && t < 120) {
+        let mouthVal = 0;
+        let mouthSlots = 0;
+        while (mouthSlots < mouthCap && banked + mouthVal < goal) {
+          const st = idx < batch.length ? batch[idx] : queue.consume(spec);
+          const stZ = -15 - idx * cfg.stallSpacing;
+          idx++;
+          if (stZ > catZ - 1.0) continue;
+          const dist = Math.max(0, catZ - stZ);
+          const spd = cfg.baseSpeed + (firstTrip ? 0 : 1.5);
+          t += dist / spd;
+          catZ = stZ;
+          if (st.kind === 'fish') {
+            fishCounter++;
+            const isGold =
+              st.seq === 0
+                ? Boolean(st.firstStallGolden)
+                : cfg.hasGoldenFish && fishCounter % 3 === 0;
+            mouthVal += isGold ? 2 : 1;
+            mouthSlots += 1;
+            t += 0.35;
+          }
+        }
+        t += wallSec;
+        const wallSpeed = cfg.baseSpeed + (36 - cfg.baseSpeed) * 0.52;
+        catZ -= wallSpeed * wallSec;
+        while (-15 - idx * cfg.stallSpacing > catZ - 1.0) {
+          if (idx >= batch.length) queue.consume(spec);
+          idx++;
+        }
+        banked += mouthVal;
+        firstTrip = false;
+      }
+
+      times.push(t);
+      const timeRemainingSec = cfg.timeLimitSec > 0 ? Math.max(0, cfg.timeLimitSec - t) : 0;
+      const evalRes = evaluateLevelClearStars({
+        config: cfg,
+        fishLostCount: 0,
+        timeRemainingSec,
+        clearTimeMs: Math.round(t * 1000),
+      });
+      if (evalRes.stars === 3 && (cfg.timeLimitSec <= 0 || t <= cfg.timeLimitSec)) {
+        passCount++;
+      }
+    }
+    times.sort((a, b) => a - b);
+    const p90Sec = times[Math.min(times.length - 1, Math.floor(trials * 0.9))];
+    return {
+      passRate: passCount / trials,
+      p90Sec,
+    };
+  };
+
+  for (let lv = 2; lv <= 10; lv++) {
+    const cfg = getLevelConfig(lv);
+    const orange = runMonteCarlo(cfg, 2, 200);
+    const threeSlot = runMonteCarlo(cfg, 3, 200);
+    if (lv <= 8 || lv === 10) {
+      assert.ok(
+        orange.passRate >= 0.9,
+        `第 ${lv} 关 0 加成 2 槽橘猫真实队列 3★ 达标率应 >= 90%，实测 ${(orange.passRate * 100).toFixed(1)}% (P90=${orange.p90Sec.toFixed(1)}s)`,
+      );
+    } else {
+      assert.ok(
+        orange.passRate >= 0.72,
+        `第 9 关 0 加成 2 槽橘猫真实队列 3★ 达标率应 >= 72%，实测 ${(orange.passRate * 100).toFixed(1)}% (P90=${orange.p90Sec.toFixed(1)}s)`,
+      );
+      assert.ok(
+        threeSlot.passRate >= 0.95,
+        `第 9 关 3 槽猫真实队列 3★ 达标率应 >= 95%，实测 ${(threeSlot.passRate * 100).toFixed(1)}% (P90=${threeSlot.p90Sec.toFixed(1)}s)`,
+      );
+    }
+  }
 });

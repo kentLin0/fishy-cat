@@ -177,11 +177,15 @@ export class HomeLevelCarousel {
     slot.dataset.level = String(cfg.level);
     slot.dataset.qa = `level-card-${cfg.level}`;
     slot.setAttribute('role', 'listitem');
+    const stampCss =
+      theme.stampTop || theme.stampRight || theme.stampWidth
+        ? `${theme.stampTop ? `--lv-stamp-top:${theme.stampTop};` : ''}${theme.stampRight ? `--lv-stamp-right:${theme.stampRight};` : ''}${theme.stampWidth ? `--lv-stamp-width:${theme.stampWidth};` : ''}`
+        : '';
     slot.innerHTML = `
       <div
         class="lv3d-card is-art-loading${isFinale ? ' is-finale' : ''}"
         data-role="lv3d-card"
-        style="--lv-accent:${theme.accent};--lv-accent-deep:${theme.accentDeep};--lv-pill-bg:${theme.pillBg};--lv-pill-border:${theme.pillBorder};--lv-pill-text:${theme.pillText};--lv-frame-t:${theme.frameTop};--lv-frame-r:${theme.frameRight};--lv-frame-b:${theme.frameBottom};--lv-frame-l:${theme.frameLeft};--lv-outer-t:${theme.outerTop};--lv-outer-r:${theme.outerRight};--lv-outer-b:${theme.outerBottom};--lv-outer-l:${theme.outerLeft};"
+        style="--lv-accent:${theme.accent};--lv-accent-deep:${theme.accentDeep};--lv-pill-bg:${theme.pillBg};--lv-pill-border:${theme.pillBorder};--lv-pill-text:${theme.pillText};--lv-frame-t:${theme.frameTop};--lv-frame-r:${theme.frameRight};--lv-frame-b:${theme.frameBottom};--lv-frame-l:${theme.frameLeft};--lv-outer-t:${theme.outerTop};--lv-outer-r:${theme.outerRight};--lv-outer-b:${theme.outerBottom};--lv-outer-l:${theme.outerLeft};${stampCss}"
       >
         <div class="lv3d-art-loader" aria-hidden="true">
           <span class="ui-warm-spinner"></span>
@@ -695,10 +699,7 @@ export class HomeLevelCarousel {
       refs.starReqs.classList.toggle('is-perfect', cleared && earnedStars >= 3);
 
       const prev = Math.max(1, cfg.level - 1);
-      refs.lockHint.textContent =
-        prev === 1
-          ? L('通关第 1 关解锁', 'Clear Lv.1 to unlock')
-          : L(`第 ${prev} 关满 3★ 解锁`, `3★ Lv.${prev} to unlock`);
+      refs.lockHint.textContent = L(`通关第 ${prev} 关解锁`, `Clear Lv.${prev} to unlock`);
 
       refs.slot.classList.toggle('is-cleared', cleared);
       refs.slot.classList.toggle('is-next', isNext);

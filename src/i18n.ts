@@ -246,8 +246,8 @@ const LEVEL_EN_COPY: Record<number, LocalizedLevelCopy> = {
   },
   10: {
     name: 'Boss Showdown',
-    subtitle: 'Boss opens with an earth-shaking stomp! Steal fish & dash on the wall to chip all 10 HP—produce only pushes him back!',
-    featureTag: 'Final Boss · 10 HP Fish Heist',
+    subtitle: 'Boss opens with an earth-shaking stomp! Steal fish & dash on the wall to chip all 14 HP—produce only pushes him back!',
+    featureTag: 'Final Boss · 14 HP Fish Heist',
   },
 };
 

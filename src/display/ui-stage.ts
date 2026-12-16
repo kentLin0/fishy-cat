@@ -1,8 +1,6 @@
 /**
  * `#ui-root` / `#ui-stage` 的唯一 owner：把 `viewport.ts` 的解算结果落到 DOM 上。
  *
- * 落盘位置：`${CRAFT_PROJECT_DIR}/src/display/ui-stage.ts`
- *
  * 职责边界：
  *   - 层级骨架（root / stage / 层段）由本文件的 `createUiStage()` 创建；
  *   - stage 的**盒（width / height）与 transform（translate + scale）**在每次 `apply()` 时重设。

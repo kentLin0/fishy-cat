@@ -31,7 +31,7 @@ export const ACHIEVEMENTS: readonly AchievementMeta[] = [
     titleZh: '初试偷鱼',
     titleEn: 'First Catch',
     descZh: '通关第 1 关，带着第一条鲜鱼回家',
-    descEn: 'Clear Stage 1 and bring home your first fresh fish.',
+    descEn: 'Clear Stage 1 and bring home your first fish.',
   },
   {
     id: 'stage_5_clear',
@@ -39,7 +39,7 @@ export const ACHIEVEMENTS: readonly AchievementMeta[] = [
     titleZh: '墙头杂技师',
     titleEn: 'Alley Acrobat',
     descZh: '突破墙头横栏，通关第 5 关',
-    descEn: 'Clear Stage 5 by outsmarting patrolling market vendors.',
+    descEn: 'Clear Stage 5 past patrolling market vendors.',
   },
   {
     id: 'all_stages_clear',
@@ -47,7 +47,7 @@ export const ACHIEVEMENTS: readonly AchievementMeta[] = [
     titleZh: '猫咪一家团圆宴',
     titleEn: 'Feast for the Family',
     descZh: '通关全部 10 关，解锁温馨团圆结局',
-    descEn: 'Clear all 10 stages and unlock the cat family reunion.',
+    descEn: 'Clear all 10 stages to unlock the reunion.',
   },
   {
     id: 'big_haul',
@@ -63,7 +63,7 @@ export const ACHIEVEMENTS: readonly AchievementMeta[] = [
     titleZh: '零失误节拍猫',
     titleEn: 'Purrfect Rhythm',
     descZh: '一轮墙头拍点全部命中并踩中末拍下墙',
-    descEn: 'Hit every beat in a wall run without a single miss.',
+    descEn: 'Hit every wall-run beat without a miss.',
   },
   {
     id: 'shock_survivor',
@@ -71,7 +71,7 @@ export const ACHIEVEMENTS: readonly AchievementMeta[] = [
     titleZh: '电光求生王',
     titleEn: 'Shock Survivor',
     descZh: '在关内被通电围墙电晕掉鱼后仍成功过关',
-    descEn: 'Clear a stage after surviving an electric wall shock.',
+    descEn: 'Clear a stage after an electric wall shock.',
   },
   {
     id: 'fruit_trickster',
@@ -79,7 +79,7 @@ export const ACHIEVEMENTS: readonly AchievementMeta[] = [
     titleZh: '蔬果捣蛋鬼',
     titleEn: 'Produce Prankster',
     descZh: '累计 3 次用滚橙或菜叶准确砸晕追兵',
-    descEn: 'Hit pursuing vendors with tossed fruit or veggies 3 times.',
+    descEn: 'Hit chasing vendors with produce 3 times.',
   },
   {
     id: 'cat_collector',
@@ -95,7 +95,7 @@ export const ACHIEVEMENTS: readonly AchievementMeta[] = [
     titleZh: '无限十鱼传说',
     titleEn: 'Endless Legend',
     descZh: '在无限模式单局安全送回至少 10 条鱼',
-    descEn: 'Bank at least 10 fish in a single Endless Rush run.',
+    descEn: 'Bank 10+ fish in a single Endless Rush run.',
   },
 ];
 

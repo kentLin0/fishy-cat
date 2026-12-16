@@ -157,44 +157,49 @@ export function createStageMechanicMaterials(): StageMechanicMaterials {
   const waveGlowMap = trackTex(
     makeMechTex(128, (ctx, s) => {
       const cx = s * 0.5;
-      const grad = ctx.createRadialGradient(cx, cx, cx * 0.58, cx, cx, cx * 0.98);
-      grad.addColorStop(0, 'rgba(255, 224, 110, 0)');
-      grad.addColorStop(0.5, 'rgba(255, 166, 62, 0.55)');
-      grad.addColorStop(0.82, 'rgba(255, 92, 44, 0.92)');
+      const grad = ctx.createRadialGradient(cx, cx, cx * 0.48, cx, cx, cx * 0.99);
+      grad.addColorStop(0, 'rgba(255, 224, 118, 0)');
+      grad.addColorStop(0.45, 'rgba(255, 194, 86, 0.34)');
+      grad.addColorStop(0.76, 'rgba(255, 126, 56, 0.68)');
+      grad.addColorStop(0.92, 'rgba(255, 92, 46, 0.36)');
       grad.addColorStop(1, 'rgba(255, 72, 36, 0)');
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, s, s);
-      // 双圈脉冲亮环 + 放射短刻度纹
-      ctx.strokeStyle = 'rgba(255, 246, 198, 0.82)';
-      ctx.lineWidth = 2.5;
-      ctx.setLineDash([8, 6]);
+      // 绘本手绘暖金涟漪环（柔边宽弧 + 错落星尘笔触，告别生硬锐角红环）
+      ctx.strokeStyle = 'rgba(255, 246, 198, 0.72)';
+      ctx.lineWidth = 3.2;
+      ctx.lineCap = 'round';
+      ctx.setLineDash([12, 8]);
       ctx.beginPath();
-      ctx.arc(cx, cx, cx * 0.84, 0, Math.PI * 2);
+      ctx.arc(cx, cx, cx * 0.83, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([7, 9]);
+      ctx.lineWidth = 2.2;
+      ctx.strokeStyle = 'rgba(255, 232, 162, 0.64)';
+      ctx.beginPath();
+      ctx.arc(cx, cx, cx * 0.68, 0.25, Math.PI * 2 + 0.25);
       ctx.stroke();
       ctx.setLineDash([]);
-      ctx.beginPath();
-      ctx.arc(cx, cx, cx * 0.72, 0, Math.PI * 2);
-      ctx.stroke();
     }),
   );
 
   const waveWallMap = trackTex(
     makeMechTex(128, (ctx, s) => {
       const grad = ctx.createLinearGradient(0, 0, 0, s);
-      grad.addColorStop(0, 'rgba(255, 110, 48, 0)');
-      grad.addColorStop(0.38, 'rgba(255, 92, 42, 0.38)');
-      grad.addColorStop(0.78, 'rgba(255, 198, 86, 0.78)');
-      grad.addColorStop(1, 'rgba(255, 245, 196, 0.96)');
+      grad.addColorStop(0, 'rgba(255, 134, 62, 0)');
+      grad.addColorStop(0.42, 'rgba(255, 118, 54, 0.32)');
+      grad.addColorStop(0.82, 'rgba(255, 206, 98, 0.7)');
+      grad.addColorStop(1, 'rgba(255, 245, 198, 0.9)');
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, s, s);
-      ctx.fillStyle = 'rgba(255, 244, 190, 0.32)';
+      ctx.fillStyle = 'rgba(255, 246, 198, 0.28)';
       for (let x = 6; x < s; x += 22) {
-        ctx.fillRect(x, s * 0.25, 6, s * 0.75);
+        ctx.fillRect(x, s * 0.28, 6, s * 0.72);
       }
     }),
   );
 
-  const applyStreetWallClip = (m: THREE.MeshBasicMaterial, halfWidth = 4.62): THREE.MeshBasicMaterial => {
+  const applyStreetWallClip = (m: THREE.MeshBasicMaterial, halfWidth = 5.15): THREE.MeshBasicMaterial => {
     m.onBeforeCompile = (shader) => {
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying float vStreetWorldX;')
@@ -206,7 +211,7 @@ export function createStageMechanicMaterials(): StageMechanicMaterials {
         .replace('#include <common>', '#include <common>\nvarying float vStreetWorldX;')
         .replace(
           '#include <dithering_fragment>',
-          `if (abs(vStreetWorldX) > ${halfWidth.toFixed(2)}) discard;\nfloat wallEdgeGlow = smoothstep(${halfWidth.toFixed(2)}, ${(halfWidth - 0.42).toFixed(2)}, abs(vStreetWorldX));\ngl_FragColor.a *= wallEdgeGlow;\n#include <dithering_fragment>`,
+          `if (abs(vStreetWorldX) > ${halfWidth.toFixed(2)}) discard;\nfloat wallEdgeGlow = smoothstep(${halfWidth.toFixed(2)}, ${(halfWidth - 1.5).toFixed(2)}, abs(vStreetWorldX));\ngl_FragColor.a *= wallEdgeGlow;\n#include <dithering_fragment>`,
         );
     };
     m.customProgramCacheKey = () => `street-wall-clip-${halfWidth.toFixed(2)}`;
@@ -215,9 +220,9 @@ export function createStageMechanicMaterials(): StageMechanicMaterials {
 
   const bossWaveCore = applyStreetWallClip(
     basic({
-      color: '#ff5126',
+      color: '#ff7838',
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.78,
       depthWrite: false,
       side: THREE.DoubleSide,
     }),
@@ -339,22 +344,22 @@ export function createCatnipPotVisual(
 ): CatnipPotRig {
   const root = new THREE.Group();
 
-  const potBody = new THREE.Mesh(geo.track(new THREE.CylinderGeometry(0.42, 0.3, 0.44, 14)), mechMats.potClay);
+  const potBody = new THREE.Mesh(geo.shared('mech:catnip-pot-body', () => new THREE.CylinderGeometry(0.42, 0.3, 0.44, 14)), mechMats.potClay);
   potBody.position.set(0, 0.22, 0);
   potBody.castShadow = true;
   potBody.receiveShadow = true;
 
-  const potRim = new THREE.Mesh(geo.track(new THREE.CylinderGeometry(0.46, 0.44, 0.1, 14)), mechMats.potClay);
+  const potRim = new THREE.Mesh(geo.shared('mech:catnip-pot-rim', () => new THREE.CylinderGeometry(0.46, 0.44, 0.1, 14)), mechMats.potClay);
   potRim.position.set(0, 0.44, 0);
   potRim.castShadow = true;
 
-  const soil = new THREE.Mesh(geo.track(new THREE.CylinderGeometry(0.4, 0.4, 0.05, 12)), mechMats.potSoil);
+  const soil = new THREE.Mesh(geo.shared('mech:catnip-soil', () => new THREE.CylinderGeometry(0.4, 0.4, 0.05, 12)), mechMats.potSoil);
   soil.position.set(0, 0.46, 0);
   root.add(potBody, potRim, soil);
 
   const leavesGroup = new THREE.Group();
   leavesGroup.position.set(0, 0.48, 0);
-  const leafGeo = geo.track(softVolume(0.24, 0.42, 0.12, 0.88, 12));
+  const leafGeo = geo.shared('mech:catnip-leaf', () => softVolume(0.24, 0.42, 0.12, 0.88, 12));
   for (let i = 0; i < 6; i++) {
     const ang = (i / 6) * Math.PI * 2;
     const leaf = new THREE.Mesh(leafGeo, mechMats.catnipLeaf);
@@ -363,12 +368,12 @@ export function createCatnipPotVisual(
     leaf.castShadow = true;
     leavesGroup.add(leaf);
   }
-  const bud = new THREE.Mesh(geo.track(softVolume(0.24, 0.44, 0.24, 0.9, 12)), mechMats.catnipLeaf);
+  const bud = new THREE.Mesh(geo.shared('mech:catnip-bud', () => softVolume(0.24, 0.44, 0.24, 0.9, 12)), mechMats.catnipLeaf);
   bud.position.set(0, 0.34, 0);
   leavesGroup.add(bud);
   root.add(leavesGroup);
 
-  const auraRing = new THREE.Mesh(geo.track(new THREE.RingGeometry(0.68, 0.9, 24)), mechMats.catnipAura);
+  const auraRing = new THREE.Mesh(geo.shared('mech:catnip-aura', () => new THREE.RingGeometry(0.68, 0.9, 24)), mechMats.catnipAura);
   auraRing.rotation.x = -Math.PI / 2;
   auraRing.position.set(0, 0.03, 0);
   root.add(auraRing);
@@ -393,64 +398,66 @@ function buildNetStrandBundle(
   rimMat: THREE.Material,
 ): THREE.Group {
   const bundle = new THREE.Group();
-  const rimTorus = new THREE.Mesh(geo.track(new THREE.TorusGeometry(0.92, 0.04, 7, 24)), rimMat);
+  const rimTorus = new THREE.Mesh(geo.shared('mech:net-rim-torus', () => new THREE.TorusGeometry(0.92, 0.04, 7, 24)), rimMat);
   rimTorus.rotation.x = Math.PI / 2;
   rimTorus.position.y = 0.08;
   bundle.add(rimTorus);
 
-  // 合批 10 根交叉网绳 + 6 枚铅坠为 2 个几何体，降低场上多飞网时 Draw Calls
-  const strandProto = new THREE.CylinderGeometry(0.024, 0.024, 1.88, 6);
-  const strandParts: THREE.BufferGeometry[] = [];
-  const mat4 = new THREE.Matrix4();
-  const pos = new THREE.Vector3();
-  const quat = new THREE.Quaternion();
-  const scl = new THREE.Vector3();
-  const euler = new THREE.Euler();
+  // 合批 10 根交叉网绳 + 6 枚铅坠并全局跨实例复用，彻底消除场上多飞网的重复 BufferGeometry
+  const mergedStrands = geo.shared('mech:net-strands-merged', () => {
+    const strandProto = new THREE.CylinderGeometry(0.024, 0.024, 1.88, 6);
+    const strandParts: THREE.BufferGeometry[] = [];
+    const mat4 = new THREE.Matrix4();
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const scl = new THREE.Vector3();
+    const euler = new THREE.Euler();
 
-  for (let i = -2; i <= 2; i++) {
-    const off = i * 0.34;
-    const lenFactor = Math.sqrt(Math.max(0.2, 1 - (off * off) / 0.96));
-    const y = 0.1 + (2 - Math.abs(i)) * 0.015;
+    for (let i = -2; i <= 2; i++) {
+      const off = i * 0.34;
+      const lenFactor = Math.sqrt(Math.max(0.2, 1 - (off * off) / 0.96));
+      const y = 0.1 + (2 - Math.abs(i)) * 0.015;
 
-    const p1 = strandProto.clone();
-    euler.set(0, 0, Math.PI / 2);
-    quat.setFromEuler(euler);
-    pos.set(0, y, off);
-    scl.set(1, lenFactor, 1);
-    mat4.compose(pos, quat, scl);
-    p1.applyMatrix4(mat4);
-    strandParts.push(p1);
+      const p1 = strandProto.clone();
+      euler.set(0, 0, Math.PI / 2);
+      quat.setFromEuler(euler);
+      pos.set(0, y, off);
+      scl.set(1, lenFactor, 1);
+      mat4.compose(pos, quat, scl);
+      p1.applyMatrix4(mat4);
+      strandParts.push(p1);
 
-    const p2 = strandProto.clone();
-    euler.set(Math.PI / 2, 0, 0);
-    quat.setFromEuler(euler);
-    pos.set(off, y, 0);
-    scl.set(1, lenFactor, 1);
-    mat4.compose(pos, quat, scl);
-    p2.applyMatrix4(mat4);
-    strandParts.push(p2);
-  }
-  strandProto.dispose();
-  const mergedStrands = mergeGeometries(strandParts, false);
-  for (const p of strandParts) p.dispose();
-  if (mergedStrands) {
-    bundle.add(new THREE.Mesh(geo.track(mergedStrands), mechMats.netRope));
-  }
+      const p2 = strandProto.clone();
+      euler.set(Math.PI / 2, 0, 0);
+      quat.setFromEuler(euler);
+      pos.set(off, y, 0);
+      scl.set(1, lenFactor, 1);
+      mat4.compose(pos, quat, scl);
+      p2.applyMatrix4(mat4);
+      strandParts.push(p2);
+    }
+    strandProto.dispose();
+    const merged = mergeGeometries(strandParts, false);
+    for (const p of strandParts) p.dispose();
+    return merged ?? new THREE.BufferGeometry();
+  });
+  bundle.add(new THREE.Mesh(mergedStrands, mechMats.netRope));
 
-  const weightProto = softVolume(0.12, 0.1, 0.12, 0.9, 8);
-  const weightParts: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2;
-    const wp = weightProto.clone();
-    wp.translate(Math.cos(a) * 0.92, 0.06, Math.sin(a) * 0.92);
-    weightParts.push(wp);
-  }
-  weightProto.dispose();
-  const mergedWeights = mergeGeometries(weightParts, false);
-  for (const p of weightParts) p.dispose();
-  if (mergedWeights) {
-    bundle.add(new THREE.Mesh(geo.track(mergedWeights), mechMats.netWeight));
-  }
+  const mergedWeights = geo.shared('mech:net-weights-merged', () => {
+    const weightProto = softVolume(0.12, 0.1, 0.12, 0.9, 8);
+    const weightParts: THREE.BufferGeometry[] = [];
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const wp = weightProto.clone();
+      wp.translate(Math.cos(a) * 0.92, 0.06, Math.sin(a) * 0.92);
+      weightParts.push(wp);
+    }
+    weightProto.dispose();
+    const merged = mergeGeometries(weightParts, false);
+    for (const p of weightParts) p.dispose();
+    return merged ?? new THREE.BufferGeometry();
+  });
+  bundle.add(new THREE.Mesh(mergedWeights, mechMats.netWeight));
 
   return bundle;
 }
@@ -463,17 +470,17 @@ export function createNetCastVisual(
   const root = new THREE.Group();
   const groundGroup = new THREE.Group();
 
-  const outerRing = new THREE.Mesh(geo.track(new THREE.RingGeometry(0.84, 1.02, 36)), mechMats.netRingOuter);
+  const outerRing = new THREE.Mesh(geo.shared('mech:net-outer-ring', () => new THREE.RingGeometry(0.84, 1.02, 36)), mechMats.netRingOuter);
   outerRing.rotation.x = -Math.PI / 2;
   outerRing.position.y = 0.032;
   outerRing.renderOrder = 3;
 
-  const innerRing = new THREE.Mesh(geo.track(new THREE.RingGeometry(0.15, 0.32, 32)), mechMats.netRingInner);
+  const innerRing = new THREE.Mesh(geo.shared('mech:net-inner-ring', () => new THREE.RingGeometry(0.15, 0.32, 32)), mechMats.netRingInner);
   innerRing.rotation.x = -Math.PI / 2;
   innerRing.position.y = 0.038;
   innerRing.renderOrder = 3;
 
-  const fillDisc = new THREE.Mesh(geo.track(new THREE.CircleGeometry(0.95, 32)), mechMats.netRingFill);
+  const fillDisc = new THREE.Mesh(geo.shared('mech:net-fill-disc', () => new THREE.CircleGeometry(0.95, 32)), mechMats.netRingFill);
   fillDisc.rotation.x = -Math.PI / 2;
   fillDisc.position.y = 0.025;
   fillDisc.renderOrder = 2;
@@ -484,14 +491,14 @@ export function createNetCastVisual(
   root.add(groundGroup);
 
   const flyingNet = buildNetStrandBundle(mechMats, geo, mechMats.netRingInner);
-  const flyHalo = new THREE.Mesh(geo.track(new THREE.TorusGeometry(0.98, 0.055, 7, 24)), mechMats.netRingOuter);
+  const flyHalo = new THREE.Mesh(geo.shared('mech:net-fly-halo', () => new THREE.TorusGeometry(0.98, 0.055, 7, 24)), mechMats.netRingOuter);
   flyHalo.rotation.x = Math.PI / 2;
   flyHalo.position.y = 0.08;
   flyingNet.add(flyHalo);
   flyingNet.visible = false;
   root.add(flyingNet);
 
-  const arcDotGeo = geo.track(new THREE.SphereGeometry(0.18, 10, 10));
+  const arcDotGeo = geo.shared('mech:net-arc-dot', () => new THREE.SphereGeometry(0.18, 10, 10));
   const arcDots: THREE.Mesh[] = [];
   for (let i = 0; i < 8; i++) {
     const dot = new THREE.Mesh(arcDotGeo, mechMats.netTrailDot);
@@ -519,13 +526,13 @@ export function createBossChargeLaneVisual(
   const width = 2.85;
   const len = 26;
 
-  const fill = new THREE.Mesh(geo.track(new THREE.PlaneGeometry(width, len)), mechMats.bossLaneFill);
+  const fill = new THREE.Mesh(geo.shared('mech:boss-lane-fill', () => new THREE.PlaneGeometry(width, len)), mechMats.bossLaneFill);
   fill.rotation.x = -Math.PI / 2;
   fill.position.set(0, 0.04, -len * 0.5 + 3.0);
   fill.renderOrder = 3;
   root.add(fill);
 
-  const railGeo = geo.track(new THREE.PlaneGeometry(0.16, len));
+  const railGeo = geo.shared('mech:boss-lane-rail', () => new THREE.PlaneGeometry(0.16, len));
   for (const sx of [-1, 1] as const) {
     const rail = new THREE.Mesh(railGeo, mechMats.bossLaneEdge);
     rail.rotation.x = -Math.PI / 2;
@@ -534,7 +541,7 @@ export function createBossChargeLaneVisual(
     root.add(rail);
   }
 
-  const wingGeo = geo.track(new THREE.BoxGeometry(1.18, 0.04, 0.24));
+  const wingGeo = geo.shared('mech:boss-lane-wing', () => new THREE.BoxGeometry(1.18, 0.04, 0.24));
   const chevrons: THREE.Group[] = [];
   for (let i = 0; i < 5; i++) {
     const ch = new THREE.Group();
@@ -571,30 +578,30 @@ export function createBossShockwaveVisual(
 ): BossShockwaveRig {
   const root = new THREE.Group();
 
-  const torus = new THREE.Mesh(geo.track(new THREE.TorusGeometry(1, 0.11, 8, 36)), mechMats.bossWaveCore);
+  const torus = new THREE.Mesh(geo.shared('mech:boss-wave-torus', () => new THREE.TorusGeometry(1, 0.11, 8, 36)), mechMats.bossWaveCore);
   torus.rotation.x = Math.PI / 2;
   torus.position.y = 0.22;
   torus.renderOrder = 5;
 
-  const innerRing = new THREE.Mesh(geo.track(new THREE.RingGeometry(0.68, 1.0, 40)), mechMats.bossWaveGlow);
+  const innerRing = new THREE.Mesh(geo.shared('mech:boss-wave-inner', () => new THREE.RingGeometry(0.68, 1.0, 40)), mechMats.bossWaveGlow);
   innerRing.rotation.x = -Math.PI / 2;
   innerRing.position.y = 0.06;
   innerRing.renderOrder = 4;
 
   const waveWall = new THREE.Mesh(
-    geo.track(new THREE.CylinderGeometry(0.92, 1.06, 0.76, 28, 1, true)),
+    geo.shared('mech:boss-wave-wall', () => new THREE.CylinderGeometry(0.92, 1.06, 0.76, 28, 1, true)),
     mechMats.bossWaveWall,
   );
   waveWall.position.y = 0.39;
   waveWall.renderOrder = 6;
   waveWall.visible = false;
 
-  const chargeAura = new THREE.Mesh(geo.track(new THREE.CircleGeometry(1.45, 36)), mechMats.bossWaveGlow);
+  const chargeAura = new THREE.Mesh(geo.shared('mech:boss-wave-aura', () => new THREE.CircleGeometry(1.45, 36)), mechMats.bossWaveGlow);
   chargeAura.rotation.x = -Math.PI / 2;
   chargeAura.position.y = 0.05;
   chargeAura.visible = false;
 
-  const wallWarnGeo = geo.track(new THREE.BoxGeometry(WORLD_METRICS.WALL_CAP_WIDTH + 0.14, 0.24, 34));
+  const wallWarnGeo = geo.shared('mech:boss-wall-warn', () => new THREE.BoxGeometry(WORLD_METRICS.WALL_CAP_WIDTH + 0.14, 0.24, 34));
   const wallWarnLeft = new THREE.Mesh(wallWarnGeo, mechMats.bossWaveCore);
   wallWarnLeft.position.set(-WORLD_METRICS.WALL_CENTER_X, WORLD_METRICS.WALL_TOP_Y + 0.14, 0);
   wallWarnLeft.visible = false;
@@ -625,7 +632,7 @@ export function createClotheslineVisual(
   const ropeY = STAGE_MECHANIC_TUNING.CLOTHESLINE_Y;
   const sag = STAGE_MECHANIC_TUNING.CLOTHESLINE_SAG;
 
-  const poleGeo = geo.track(new THREE.CylinderGeometry(0.055, 0.07, 1.4, 8));
+  const poleGeo = geo.shared('mech:clothesline-pole', () => new THREE.CylinderGeometry(0.055, 0.07, 1.4, 8));
   for (const s of [-1, 1] as const) {
     const pole = new THREE.Mesh(poleGeo, mats.fenceWood);
     pole.position.set(s * halfW, WORLD_METRICS.WALL_TOP_Y + 0.68, 0);
@@ -634,7 +641,7 @@ export function createClotheslineVisual(
   }
 
   const segCount = 16;
-  const segGeo = geo.track(new THREE.BoxGeometry(1, 0.042, 0.042));
+  const segGeo = geo.shared('mech:clothesline-seg', () => new THREE.BoxGeometry(1, 0.042, 0.042));
   for (let i = 0; i < segCount; i++) {
     const t0 = i / segCount;
     const t1 = (i + 1) / segCount;
@@ -650,7 +657,7 @@ export function createClotheslineVisual(
   }
 
   // 两侧垂挂柔和印花布巾与晒干小鱼干串（远离道路中段，保留纯净走绳通道）
-  const clothGeo = geo.track(new THREE.BoxGeometry(0.85, 0.72, 0.04));
+  const clothGeo = geo.shared('mech:clothesline-cloth', () => new THREE.BoxGeometry(0.85, 0.72, 0.04));
   for (const [x, mat] of [
     [-4.95, mechMats.clothBlue],
     [4.95, mechMats.clothCream],
@@ -665,7 +672,7 @@ export function createClotheslineVisual(
   }
 
   const fishStrings: THREE.Group[] = [];
-  const dryFishGeo = geo.track(softVolume(0.14, 0.3, 0.08, 0.85, 8));
+  const dryFishGeo = geo.shared('mech:clothesline-dryfish', () => softVolume(0.14, 0.3, 0.08, 0.85, 8));
   for (const x of [-3.65, 3.65]) {
     const t = (x + halfW) / (2 * halfW);
     const anchorY = ropeY - 4 * sag * t * (1 - t);
@@ -683,15 +690,15 @@ export function createClotheslineVisual(
   // 第 8 关起启用的绳上大床单障碍（处于中央 x = 0，高度醒目需 ↑ 翻越）
   const obstacleGroup = new THREE.Group();
   const centerY = ropeY - sag;
-  const bar = new THREE.Mesh(geo.track(new THREE.CylinderGeometry(0.045, 0.045, 2.25, 8)), mats.windowWood);
+  const bar = new THREE.Mesh(geo.shared('mech:clothesline-obs-bar', () => new THREE.CylinderGeometry(0.045, 0.045, 2.25, 8)), mats.windowWood);
   bar.rotation.z = Math.PI / 2;
   bar.position.set(0, centerY + 0.04, 0);
-  const drape = new THREE.Mesh(geo.track(new THREE.BoxGeometry(2.05, 1.05, 0.14)), mechMats.clothOrange);
+  const drape = new THREE.Mesh(geo.shared('mech:clothesline-obs-drape', () => new THREE.BoxGeometry(2.05, 1.05, 0.14)), mechMats.clothOrange);
   drape.position.set(0, centerY - 0.42, 0);
   drape.castShadow = true;
-  const stripe = new THREE.Mesh(geo.track(new THREE.BoxGeometry(2.06, 0.24, 0.16)), mechMats.clothCream);
+  const stripe = new THREE.Mesh(geo.shared('mech:clothesline-obs-stripe', () => new THREE.BoxGeometry(2.06, 0.24, 0.16)), mechMats.clothCream);
   stripe.position.set(0, centerY - 0.25, 0);
-  const warnRail = new THREE.Mesh(geo.track(new THREE.BoxGeometry(2.15, 0.14, 0.18)), mats.alertRed);
+  const warnRail = new THREE.Mesh(geo.shared('mech:clothesline-obs-warn', () => new THREE.BoxGeometry(2.15, 0.14, 0.18)), mats.alertRed);
   warnRail.position.set(0, centerY + 0.12, 0);
   obstacleGroup.add(bar, drape, stripe, warnRail);
   obstacleGroup.visible = false;
@@ -713,22 +720,22 @@ export function attachBossAccessories(
   const baseY = rig.bones?.spine ? 0.28 : 1.24;
 
   // 胸前粗大金项链 + 金鱼吊坠
-  const chain = new THREE.Mesh(geo.track(new THREE.TorusGeometry(0.24, 0.036, 8, 20)), mechMats.bossGold);
+  const chain = new THREE.Mesh(geo.shared('mech:boss-chain', () => new THREE.TorusGeometry(0.24, 0.036, 8, 20)), mechMats.bossGold);
   chain.rotation.x = Math.PI * 0.42;
   chain.position.set(0, baseY + 0.12, 0.18);
 
-  const medallion = new THREE.Mesh(geo.track(softVolume(0.18, 0.2, 0.05, 0.85, 10)), mechMats.bossGold);
+  const medallion = new THREE.Mesh(geo.shared('mech:boss-medallion', () => softVolume(0.18, 0.2, 0.05, 0.85, 10)), mechMats.bossGold);
   medallion.position.set(0, baseY - 0.05, 0.34);
 
   // 红底金边霸气围裙胸徽
-  const badge = new THREE.Mesh(geo.track(new THREE.BoxGeometry(0.32, 0.26, 0.05)), mechMats.bossCrimson);
+  const badge = new THREE.Mesh(geo.shared('mech:boss-badge', () => new THREE.BoxGeometry(0.32, 0.26, 0.05)), mechMats.bossCrimson);
   badge.position.set(0, baseY - 0.26, 0.31);
 
   parent.add(chain, medallion, badge);
 
   const headParent = rig.bones?.head ?? rig.bodyGroup;
   const headY = rig.bones?.head ? 0.24 : 1.72;
-  const headband = new THREE.Mesh(geo.track(new THREE.TorusGeometry(0.26, 0.04, 8, 20)), mechMats.bossCrimson);
+  const headband = new THREE.Mesh(geo.shared('mech:boss-headband', () => new THREE.TorusGeometry(0.26, 0.04, 8, 20)), mechMats.bossCrimson);
   headband.rotation.x = Math.PI * 0.52;
   headband.position.set(0, headY, 0.02);
   headParent.add(headband);
@@ -747,21 +754,21 @@ export function createFinaleBossBasinVisual(
 ): FinaleBossBasinRig {
   const root = new THREE.Group();
 
-  const tub = new THREE.Mesh(geo.track(new THREE.CylinderGeometry(1.42, 1.14, 0.72, 20)), mats.wood);
+  const tub = new THREE.Mesh(geo.shared('mech:finale-basin-tub', () => new THREE.CylinderGeometry(1.42, 1.14, 0.72, 20)), mats.wood);
   tub.position.set(0, 0.36, 0);
   tub.castShadow = true;
   tub.receiveShadow = true;
 
-  const hoop = new THREE.Mesh(geo.track(new THREE.TorusGeometry(1.36, 0.045, 8, 22)), mechMats.bossGold);
+  const hoop = new THREE.Mesh(geo.shared('mech:finale-basin-hoop', () => new THREE.TorusGeometry(1.36, 0.045, 8, 22)), mechMats.bossGold);
   hoop.rotation.x = Math.PI / 2;
   hoop.position.set(0, 0.56, 0);
 
-  const ice = new THREE.Mesh(geo.track(new THREE.CylinderGeometry(1.28, 1.28, 0.12, 18)), mats.iceBed);
+  const ice = new THREE.Mesh(geo.shared('mech:finale-basin-ice', () => new THREE.CylinderGeometry(1.28, 1.28, 0.12, 18)), mats.iceBed);
   ice.position.set(0, 0.62, 0);
   root.add(tub, hoop, ice);
 
   const fishes: THREE.Mesh[] = [];
-  const fishBodyGeo = geo.track(softVolume(0.28, 0.36, 0.74, 0.88, 12));
+  const fishBodyGeo = geo.shared('mech:finale-basin-fish', () => softVolume(0.28, 0.36, 0.74, 0.88, 12));
   for (const sx of [-0.52, 0.52]) {
     const fish = new THREE.Mesh(fishBodyGeo, mats.fishBlue);
     fish.position.set(sx, 0.8, 0.1);

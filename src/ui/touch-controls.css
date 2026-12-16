@@ -36,6 +36,95 @@
   display: none;
 }
 
+/* ── 移动端圆形实心左右方向按钮（方案2：实心暖奶黄立体圆钮 + 居中圆润深棕三角） ── */
+.touch-lr-pad {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: auto;
+  touch-action: none;
+  z-index: 2;
+}
+
+.touch-lr-pad.is-hidden {
+  display: none;
+}
+
+.touch-lr-btn {
+  box-sizing: border-box;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  margin: 0;
+  border-radius: 50%;
+  border: 6px solid #fff5db;
+  background: linear-gradient(180deg, #fffbf0 0%, #f5daa3 54%, #e5b76e 100%);
+  box-shadow:
+    inset 0 4px 6px rgba(255, 255, 255, 0.92),
+    0 9px 0 #9e6128,
+    0 16px 26px rgba(62, 34, 12, 0.34);
+  outline: none;
+  pointer-events: auto;
+  touch-action: none;
+  cursor: pointer;
+  transform-origin: center center;
+  transition: transform 0.08s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.14s ease-out, box-shadow 0.08s ease-out, filter 0.12s ease-out;
+}
+
+#game .touch-lr-btn:focus-visible {
+  outline: none;
+  border-radius: 50%;
+  box-shadow:
+    inset 0 4px 6px rgba(255, 255, 255, 0.92),
+    0 9px 0 #9e6128,
+    0 0 0 4px #5b3b24,
+    0 0 0 8px rgba(255, 248, 224, 0.96),
+    0 16px 26px rgba(62, 34, 12, 0.34);
+}
+
+.touch-lr-tri-svg {
+  display: block;
+  width: 56%;
+  height: 56%;
+  overflow: visible;
+  pointer-events: none;
+  filter: drop-shadow(0 2px 0 rgba(255, 252, 240, 0.55));
+  transition: transform 0.08s ease-out;
+}
+
+.touch-lr-btn.is-pressed {
+  transform: translateY(5px) scale(0.94);
+  box-shadow:
+    inset 0 3px 5px rgba(255, 255, 255, 0.65),
+    0 4px 0 #9e6128,
+    0 8px 14px rgba(62, 34, 12, 0.28);
+  filter: brightness(0.96);
+}
+
+.touch-lr-btn.is-pressed .touch-lr-tri-svg {
+  transform: scale(0.96);
+}
+
+.touch-lr-btn.is-guide-highlight {
+  animation: touch-guide-pulse 0.85s ease-in-out infinite alternate;
+  box-shadow:
+    inset 0 4px 6px rgba(255, 255, 255, 0.92),
+    0 9px 0 #9e6128,
+    0 0 22px 6px rgba(255, 206, 62, 0.96);
+}
+
+.touch-lr-btn.is-guide-highlight .touch-lr-tri-svg {
+  filter: drop-shadow(0 2px 0 rgba(255, 252, 240, 0.7));
+}
+
+.touch-lr-btn.is-guide-dim {
+  opacity: 0.36;
+  filter: saturate(0.5);
+}
+
 .touch-stick__base {
   position: absolute;
   pointer-events: none;
@@ -184,6 +273,17 @@
   transition: transform 0.06s ease-out, box-shadow 0.1s ease-out;
 }
 
+#game .touch-btn:focus-visible {
+  outline: none;
+  border-radius: 50%;
+  box-shadow:
+    inset 0 3px 4px rgba(255, 255, 255, 0.85),
+    0 6px 0 rgba(142, 86, 30, 0.72),
+    0 0 0 4px #5b3b24,
+    0 0 0 8px rgba(255, 248, 224, 0.96),
+    0 12px 22px rgba(56, 32, 12, 0.32);
+}
+
 .touch-btn.has-badge {
   flex-direction: column;
   gap: 5px;
@@ -223,29 +323,29 @@
 }
 
 .touch-btn[data-action='hopTable'] {
-  border-color: rgba(255, 231, 176, 0.9);
+  border: 4px solid #fff4d6;
   background:
     var(--touch-btn-image, none) center / 100% 100% no-repeat,
-    linear-gradient(180deg, rgba(255, 192, 92, 0.72) 0%, rgba(219, 120, 34, 0.72) 100%);
+    linear-gradient(180deg, #ffbd4a 0%, #e67818 100%);
   box-shadow:
-    inset 0 3px 4px rgba(255, 246, 214, 0.68),
-    0 5px 0 rgba(158, 78, 20, 0.72),
-    0 10px 18px rgba(84, 42, 12, 0.24);
+    inset 0 3px 4px rgba(255, 250, 226, 0.85),
+    0 6px 0 #9b480b,
+    0 12px 20px rgba(68, 30, 6, 0.34);
   color: #fffdf6;
-  text-shadow: 0 2px 4px rgba(102, 46, 10, 0.56);
+  text-shadow: 0 2px 4px rgba(92, 38, 4, 0.72);
 }
 
 .touch-btn[data-action='jumpWall'] {
-  border-color: rgba(189, 240, 223, 0.9);
+  border: 4px solid #e4fff3;
   background:
     var(--touch-btn-image, none) center / 100% 100% no-repeat,
-    linear-gradient(180deg, rgba(122, 198, 168, 0.72) 0%, rgba(56, 146, 122, 0.72) 100%);
+    linear-gradient(180deg, #4dd69d 0%, #1b9868 100%);
   box-shadow:
-    inset 0 3px 4px rgba(232, 255, 246, 0.66),
-    0 5px 0 rgba(38, 106, 88, 0.72),
-    0 10px 18px rgba(24, 68, 56, 0.24);
+    inset 0 3px 4px rgba(235, 255, 246, 0.85),
+    0 6px 0 #105e3f,
+    0 12px 20px rgba(14, 56, 40, 0.34);
   color: #fffdf6;
-  text-shadow: 0 2px 4px rgba(18, 64, 52, 0.54);
+  text-shadow: 0 2px 4px rgba(10, 52, 36, 0.72);
 }
 
 /* 上墙左右交替节奏的当前建议方向高光（不覆盖按压/锁存态） */
@@ -346,5 +446,6 @@
   .touch-btn.is-highlighted::after,
   .touch-btn.is-guide-highlight,
   .touch-btn.is-guide-highlight::after,
+  .touch-lr-btn.is-guide-highlight,
   .touch-stick__hint.is-guide-dir { animation: none; opacity: 0.85; }
 }

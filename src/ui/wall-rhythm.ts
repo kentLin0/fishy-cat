@@ -5,7 +5,6 @@ import { WALL_CUE_END, WALL_CUE_GO_AT, WALL_WINDOW, type WallKey, type WallNote 
 import { hudIconHtml } from './hud-art';
 import './wall-rhythm.css';
 
-const ARROW: Record<WallKey, string> = { left: '←', right: '→', up: '↑', down: '↓' };
 const LINE = 12; // 百分比；所有箭头的中心在到拍瞬间和竖线重合。
 const VISIBLE_TICKS = 8;
 
@@ -70,9 +69,9 @@ function buildHelpText(
       (device === 'playstation' ? '↓ / ✕' : device === 'xbox' ? '↓ / A' : '↓ / S');
   return tutorialMode
     ? device === 'xbox' || device === 'playstation'
-      ? L('慢动作教学：箭头到黄线时按对应方向键或手柄按键', 'Slow-mo: tap matching direction or button at the gold line')
-      : L('慢动作教学：箭头到黄线时按对应方向键', 'Slow-mo: tap arrow at the gold line')
-    : L(`末拍 ${key} 下墙存鱼，早按或漏按会晕`, `Bank and drop on final ${key}. Early or late: stun`);
+      ? L(`慢动作教学：按完节拍存鱼 · 随时 ${key} 提前下墙保鱼`, `Slow-mo: finish beats to bank · ${key} drops early & keeps fish`)
+      : L(`慢动作教学：按完黄线存鱼 · 随时 ${key} 提前下墙保鱼`, `Slow-mo: finish beats to bank · ${key} drops early & keeps fish`)
+    : L(`按完节拍存鱼 · 随时按 ${key} 或点下墙保鱼不眩晕`, `Finish beats to bank · ${key} or Drop keeps fish safely`);
 }
 
 function ariaForKey(key: WallKey): string {

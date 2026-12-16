@@ -1,14 +1,54 @@
 /**
  * 跨平台解耦契约层：
- * - 游戏核心业务代码（main / progression / leaderboard-service / ui）仅依赖本文件的纯接口；
- * - OpenGame / 独立 Web 使用 ./opengame.ts 实现（零外链、零第三方私有 SDK）；
- * - Craft 轻游壳在同步时将 ./index.ts 替换为 targets/craft 适配层，桥接轻游运行时与手 Q 平台服务；
- * - TapTap 独立发布目录（fishy-cat-taptap）同步主仓共享代码，并保留自身专属的 TapTap 适配层。
+ * - 游戏核心业务代码（main / progression / leaderboard-service / ad-rewards / ui）仅依赖本文件的纯接口；
+ * - OpenGame / 独立 Web 使用 ./adapters/opengame.ts 实现（零外链、零激励广告、零第三方私有 SDK）；
+ * - 233 乐园 H5 使用 ./adapters/leyuan233.ts 实现（233DS 登录/可玩状态门禁/原生榜单 + MetaH5Ad 激励视频）；
+ * - TapTap H5 使用 ./adapters/taptap.ts 实现（TapTap 登录/原生榜单/Dirichlet 激励视频）。
  */
 
-export type PlatformTarget = 'opengame' | 'craft' | 'taptap';
+export type PlatformTarget = 'opengame' | 'taptap' | '233';
 
 export type PlatformState = 'pending' | 'active' | 'noop';
+
+export type AuthStatus = 'anonymous' | 'ready' | 'login_required' | 'blocked';
+
+export interface AuthState {
+  status: AuthStatus;
+  platformMode?: 'inside' | 'outside' | 'standalone';
+  playable: boolean;
+  playerId: string;
+  playerName: string;
+  playerAvatar?: string;
+  reason?: string;
+}
+
+export type RewardedAdSceneId =
+  | 'settlement_double_fish'
+  | 'gameover_revive'
+  | 'shop_fish_pack'
+  | 'pregame_blindbox';
+
+export type RewardedAdOutcomeStatus =
+  | 'rewarded'
+  | 'closed'
+  | 'skipped'
+  | 'failed'
+  | 'unsupported'
+  | 'busy';
+
+export interface RewardedAdShowResult {
+  rewarded: boolean;
+  status: RewardedAdOutcomeStatus;
+  message?: string;
+}
+
+export interface RewardedAdAdapter {
+  checkSupported(): Promise<boolean>;
+  isSupported(): boolean;
+  onSupportChange(listener: (supported: boolean) => void): () => void;
+  showRewardedVideo(sceneId: RewardedAdSceneId): Promise<RewardedAdShowResult>;
+  dispose(): void;
+}
 
 export interface PreviewConnectOptions {
   uiRoot: string;
@@ -88,7 +128,10 @@ export interface LeaderboardQueryResult {
 export interface LeaderboardAdapter {
   /** 是否支持远程全服榜单（独立 Web / 尚未接入远端榜时为 false） */
   readonly supported: boolean;
+  /** 若为 true，点击排行榜优先调用 openNativeLeaderboard 打开平台原生榜单浮窗 */
+  readonly preferNativeOverlay?: boolean;
   configure(spec: LeaderboardBoardSpec): void;
+  openNativeLeaderboard?(boardKey?: string): Promise<boolean>;
   report(
     boardKey: string,
     score: number,
@@ -98,13 +141,27 @@ export interface LeaderboardAdapter {
   query(boardKey: string, limit: number): Promise<LeaderboardQueryResult>;
 }
 
+export interface PlatformLoginCopy {
+  readonly buttonZh: string;
+  readonly buttonEn: string;
+  readonly requiredZh: string;
+  readonly requiredEn: string;
+}
+
 export interface PlatformBridge {
   readonly target: PlatformTarget;
+  readonly defaultLocale?: 'zh' | 'en';
+  readonly preferHostedEnglishFallback?: boolean;
+  readonly loginCopy?: PlatformLoginCopy;
   init(): Promise<void>;
   whenReady(): Promise<void>;
   isReady(): boolean;
   getPlayerId(): string;
   getPlayerName(): string;
+  getPlayerAvatar?(): string;
+  getAuthState?(): AuthState;
+  onAuthStateChange?(listener: (state: AuthState) => void): () => void;
+  requestLogin?(): Promise<AuthState>;
   onStateChange(listener: (state: PlatformState) => void): () => void;
   onPlayerChange?(listener: (player: { id: string; name: string }) => void): () => void;
   onHostPause?(listener: (paused: boolean) => void): () => void;
@@ -115,5 +172,6 @@ export interface PlatformBridge {
   connectPreview(canvas: HTMLCanvasElement, options: PreviewConnectOptions): PreviewBridge;
   createCloudSave(): CloudSaveAdapter;
   createLeaderboard(): LeaderboardAdapter;
+  createRewardedAd?(): RewardedAdAdapter;
   dispose(): void;
 }

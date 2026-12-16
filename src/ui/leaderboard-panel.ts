@@ -247,7 +247,7 @@ export class LeaderboardOverlay {
   }
 
   /**
-   * 兼容常规竖/横屏与 90° CSS 旋转宿主容器（如 Craft 试玩壳）的触控拖动滚动：
+   * 兼容常规竖/横屏与 90° CSS 旋转宿主容器的触控拖动滚动：
    * 通过 100 逻辑像素 Y 轴探针实时反解榜单在屏幕上的真实纵轴向量，绕开缩放/旋转容器中
    * 原生 touch-action: pan-y 方向错位或被宿主吞掉的问题。
    */
@@ -366,15 +366,35 @@ export class LeaderboardOverlay {
     const titleText = L('偷鱼排行榜', 'Leaderboards');
     this.titleEl.textContent = titleText;
     this.titleEl.setAttribute('data-text', titleText);
-    this.subtitleEl.textContent = this.activeTab === 'level'
-      ? L(`第 ${this.activeLevel} 关 · 存够目标鱼数用时越短，排名越高`, `Stage ${this.activeLevel} · Fastest time to bank the target catch`)
-      : this.activeTab === 'endless'
-        ? L('无限模式 · 按单局最高鱼数排名', 'Endless mode · Most fish in one run')
-        : L('通关全部 10 关后，按各关最佳用时之和排名', 'Clear all 10 stages to rank by the sum of your stage best times');
+    this.updateSubtitleText();
+  }
+
+  private updateSubtitleText(source?: LeaderboardViewData['source']): void {
+    const base =
+      this.activeTab === 'level'
+        ? this.activeLevel === 10
+          ? L(
+              '第 10 关 · 最快击败鱼市总管耗时',
+              'Stage 10 · Fastest time to defeat the Market Boss',
+            )
+          : L(
+              `第 ${this.activeLevel} 关 · 存够目标鱼数用时越短，排名越高`,
+              `Stage ${this.activeLevel} · Fastest time to bank the target catch`,
+            )
+        : this.activeTab === 'endless'
+          ? L('无限模式 · 按单局最高鱼数排名', 'Endless mode · Most fish in one run')
+          : L('通关全部 10 关后，按各关最佳用时之和排名', 'Clear all 10 stages to rank by the sum of your stage best times');
+    const sourceSuffix =
+      source === 'platform'
+        ? L(' · 全服排行', ' · Global')
+        : source === 'local'
+          ? L(' · 本机排行', ' · Local')
+          : '';
+    this.subtitleEl.textContent = `${base}${sourceSuffix}`;
   }
 
   private renderLoading(): void {
-    this.listContainer.replaceChildren();
+    this.listContainer.textContent = '';
     const wrap = document.createElement('div');
     wrap.className = 'rank-state-box';
     const spinner = document.createElement('div');
@@ -402,9 +422,10 @@ export class LeaderboardOverlay {
   }
 
   private renderResult(data: LeaderboardViewData): void {
-    this.listContainer.replaceChildren();
+    this.listContainer.textContent = '';
 
     if (data.status === 'ok') {
+      this.updateSubtitleText(data.source);
       const list = document.createElement('div');
       list.className = 'rank-list';
       for (const item of data.items) {
@@ -584,7 +605,7 @@ export class LeaderboardOverlay {
   }
 
   private renderSelfFooter(self: LeaderboardEntry | null, selfPlayerId: string): void {
-    this.selfBar.replaceChildren();
+    this.selfBar.textContent = '';
 
     if (self && selfPlayerId && self.player_id === selfPlayerId) {
       this.selfBar.dataset.mode = 'cloud';

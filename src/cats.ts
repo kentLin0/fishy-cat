@@ -37,7 +37,16 @@ export interface CatPalette {
   badgeBg: [string, string];
 }
 
+export type CatSpecialSkillId =
+  | 'glutton_sprint'
+  | 'acrobat_grace'
+  | 'catnip_maniac'
+  | 'armored_chonker'
+  | 'street_charmer';
+
 export interface CatPerk {
+  /** 专属机制级流派特技标识 */
+  specialSkill: CatSpecialSkillId;
   /** 墙头节拍判定窗口加宽（毫秒） */
   wallWindowBonusMs: number;
   /** 横向变道速度倍率 */
@@ -50,6 +59,24 @@ export interface CatPerk {
   stunDurationMul: number;
   /** 被挑担阿姨往后推的距离倍率（<1 更稳重） */
   peddlerPushMul: number;
+  /** 嘴里每叼 1 件食物的地面移速加成 */
+  mouthSpeedBonusPerItem?: number;
+  /** 单趟连送 >=2 鱼额外赏金鱼 */
+  multiBankBonusFish?: number;
+  /** 每次上墙免疫横栏/电击失误次数 */
+  wallGraceShield?: number;
+  /** 街道猫薄荷刷新频率倍率（2 = 刷新间距减半、冷却减半） */
+  catnipSpawnRateMul?: number;
+  /** 猫薄荷撞飞摊贩爆出额外鲜鱼概率（0..1） */
+  catnipBashFishChance?: number;
+  /** 开局自带不占嘴容量的永久护盾层数 */
+  startingArmorShield?: number;
+  /** 面对挑担阿姨直接撞开不退且免伤 */
+  ramPeddler?: boolean;
+  /** 靠近地面摊贩触发萌化愣神秒数 */
+  charmDazeSec?: number;
+  /** 自动小范围吸取鱼摊鲜鱼半径（米） */
+  autoFishMagnetRadius?: number;
   labelZh: string;
   labelEn: string;
 }
@@ -94,14 +121,17 @@ export const CAT_DEFINITIONS: Record<CatId, CatDefinition> = {
     defaultUnlocked: true,
     stealCapacity: 2,
     perk: {
+      specialSkill: 'glutton_sprint',
       wallWindowBonusMs: 0,
       laneSpeedMul: 1,
       wallSpeedCapMul: 1,
       perfectDashBonusSec: 0,
       stunDurationMul: 1,
       peddlerPushMul: 1,
-      labelZh: '特爱吃鱼',
-      labelEn: 'Loves eating fish',
+      mouthSpeedBonusPerItem: 0.04,
+      multiBankBonusFish: 1,
+      labelZh: '贪吃加速：嘴内每多叼 1 件移速 +4% · 连偷 ≥2 鱼送回额外赏 +1 鱼',
+      labelEn: 'Glutton Dash: +4% speed per mouth item · +1 bonus fish on ≥2-fish bank',
     },
     palette: {
       primary: '#ea8934',
@@ -130,14 +160,16 @@ export const CAT_DEFINITIONS: Record<CatId, CatDefinition> = {
     defaultUnlocked: false,
     stealCapacity: 3,
     perk: {
-      wallWindowBonusMs: 20,
-      laneSpeedMul: 1.15,
+      specialSkill: 'acrobat_grace',
+      wallWindowBonusMs: 15,
+      laneSpeedMul: 1.12,
       wallSpeedCapMul: 1,
       perfectDashBonusSec: 0,
       stunDurationMul: 1,
       peddlerPushMul: 1,
-      labelZh: '墙头判定窗 +20ms · 变道 +15%',
-      labelEn: 'Wall beat +20ms · Lateral weave +15%',
+      wallGraceShield: 1,
+      labelZh: '飞檐身法：每次上墙自动免疫 1 次横栏失误或轻度电击，不断连',
+      labelEn: 'Roof Acrobat: Auto-negates 1 wall barrier hit or shock per climb',
     },
     palette: {
       primary: '#efe0c8',
@@ -166,14 +198,17 @@ export const CAT_DEFINITIONS: Record<CatId, CatDefinition> = {
     defaultUnlocked: false,
     stealCapacity: 4,
     perk: {
-      wallWindowBonusMs: 20,
+      specialSkill: 'catnip_maniac',
+      wallWindowBonusMs: 0,
       laneSpeedMul: 1,
-      wallSpeedCapMul: 1.12,
-      perfectDashBonusSec: 0.5,
+      wallSpeedCapMul: 1,
+      perfectDashBonusSec: 0.3,
       stunDurationMul: 1,
       peddlerPushMul: 1,
-      labelZh: '墙头判定窗 +20ms · 极速 +12% · 冲刺更久',
-      labelEn: 'Wall beat +20ms · Wall speed +12% · Longer dash',
+      catnipSpawnRateMul: 2,
+      catnipBashFishChance: 0.55,
+      labelZh: '癫狂哈基米：猫薄荷刷新翻倍 · 薄荷撞飞摊贩概率爆 +1 鲜鱼',
+      labelEn: 'Feral Catnip: 2x catnip spawns · Bashing vendors can drop +1 bonus fish',
     },
     palette: {
       primary: '#252830',
@@ -202,14 +237,17 @@ export const CAT_DEFINITIONS: Record<CatId, CatDefinition> = {
     defaultUnlocked: false,
     stealCapacity: 5,
     perk: {
-      wallWindowBonusMs: 20,
+      specialSkill: 'armored_chonker',
+      wallWindowBonusMs: 0,
       laneSpeedMul: 1,
       wallSpeedCapMul: 1,
       perfectDashBonusSec: 0,
-      stunDurationMul: 0.7,
-      peddlerPushMul: 0.55,
-      labelZh: '墙头判定窗 +20ms · 眩晕 -30% · 挑担抗推减半',
-      labelEn: 'Wall beat +20ms · Stun -30% · Half pushback',
+      stunDurationMul: 0.85,
+      peddlerPushMul: 0,
+      startingArmorShield: 1,
+      ramPeddler: true,
+      labelZh: '重装大团子：开局自带 1 层永久护盾 · 直接撞开挑担阿姨不后退',
+      labelEn: 'Armored Chonker: Starts with 1 permanent shield · Rams peddlers aside',
     },
     palette: {
       primary: '#a29eb5',
@@ -239,14 +277,17 @@ export const CAT_DEFINITIONS: Record<CatId, CatDefinition> = {
     defaultUnlocked: false,
     stealCapacity: 4,
     perk: {
-      wallWindowBonusMs: 30,
-      laneSpeedMul: 1.15,
-      wallSpeedCapMul: 1.15,
-      perfectDashBonusSec: 0.5,
-      stunDurationMul: 0.65,
-      peddlerPushMul: 0.55,
-      labelZh: '全能传奇 · 判定+30ms · 变道+15% · 极速+15% · 冲刺更久 · 眩晕-35% · 抗推减半',
-      labelEn: 'Legend · Beat +30ms · Weave +15% · Speed +15% · Longer dash · Stun -35% · Half push',
+      specialSkill: 'street_charmer',
+      wallWindowBonusMs: 20,
+      laneSpeedMul: 1.08,
+      wallSpeedCapMul: 1.06,
+      perfectDashBonusSec: 0.35,
+      stunDurationMul: 0.85,
+      peddlerPushMul: 0.75,
+      charmDazeSec: 0.8,
+      autoFishMagnetRadius: 2.35,
+      labelZh: '全街萌神：靠近摊贩触发 0.8s 萌化愣神减缓追击 · 自带小范围自动吸鱼',
+      labelEn: 'Street Charmer: Charms nearby vendors for 0.8s · Auto fish magnet aura',
     },
     palette: {
       primary: '#fcfaf5',

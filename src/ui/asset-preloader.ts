@@ -1,4 +1,12 @@
-import { HOME_BOOT_IMAGES, HOME_UI_ART, LEVEL_CARD_ART, RANK_UI_ART } from './home-art';
+import {
+  CAT_FIGURE_ART,
+  HOME_BOOT_IMAGES,
+  HOME_UI_ART,
+  LEVEL_CARD_ART,
+  RANK_UI_ART,
+  VIRAL_UI_ART,
+  WANTED_ROOF_PAW_ART,
+} from './home-art';
 import { HUD_ICONS, HUD_PRELOAD_URLS } from './hud-art';
 import { STALL_ART } from './stall-modal';
 import shopBackgroundUrl from '../assets/ui/shop/shop-background.webp';
@@ -22,6 +30,9 @@ const SECONDARY_URGENT_IMAGES: readonly string[] = [
 const SECONDARY_IDLE_IMAGES: readonly string[] = [
   ...Object.values(RANK_UI_ART),
   ...Object.values(LEVEL_CARD_ART),
+  ...Object.values(VIRAL_UI_ART),
+  ...Object.values(CAT_FIGURE_ART),
+  ...Object.values(WANTED_ROOF_PAW_ART),
 ];
 
 // 常驻持有已解码图片实例，避免浏览器在未打开弹窗前把离屏解码缓存回收。

@@ -7,6 +7,7 @@ export interface Keyboard {
   wasPressed(code: string): boolean;
   wasReleased(code: string): boolean;
   axis(negative: readonly string[], positive: readonly string[]): number;
+  setPreventDefault?(codes: readonly string[]): void;
   endFrame(): void;
   clear(): void;
   dispose(): void;
@@ -143,6 +144,10 @@ export function createKeyboard(target: EventTarget, options: KeyboardOptions = {
     wasReleased: code => released.has(code),
     axis: (negative, positive) =>
       Number(positive.some(code => held.has(code))) - Number(negative.some(code => held.has(code))),
+    setPreventDefault(codes) {
+      blocked.clear();
+      for (const code of codes) blocked.add(code);
+    },
     endFrame() {
       pressed.clear();
       released.clear();

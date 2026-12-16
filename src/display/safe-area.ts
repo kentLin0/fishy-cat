@@ -117,7 +117,7 @@ function clampRectToContainer(
 export interface SafeAreaOptions {
   /**
    * 是否在移动端启用小游戏/App 宿主顶部胶囊避让回退矩形（竖屏 120px / 横屏左右上角）。
-   * - Craft / 手 Q / 微信小游戏壳：true；
+   * - 小游戏 / App 宿主壳：true；
    * - 独立手机浏览器 / OpenGame Web：false（仅遵循真实设备 env(safe-area-inset-*)）。
    */
   hostOverlayFallback?: boolean;

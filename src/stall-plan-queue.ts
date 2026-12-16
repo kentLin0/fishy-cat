@@ -20,6 +20,10 @@ export interface StallPlanSpec {
   readonly isTutorial: boolean;
   readonly basePattern: readonly StallKind[];
   readonly rng?: () => number;
+  /** 每日特供或全局词条附加的首摊金鱼概率增益（默认 0） */
+  readonly firstStallGoldenBonusChance?: number;
+  /** 每日特供「果蔬暗器街」等模式下提高果蔬摊位比重 */
+  readonly extraProduceStalls?: boolean;
 }
 
 /**
@@ -93,13 +97,20 @@ export class StallPlanQueue {
     return head;
   }
 
-  private computeKindWeights(basePattern: readonly StallKind[]): Record<StallKind, number> {
+  private computeKindWeights(
+    basePattern: readonly StallKind[],
+    extraProduceStalls = false,
+  ): Record<StallKind, number> {
     const counts: Record<StallKind, number> = { fish: 0, fruit: 0, veggie: 0, bakery: 0 };
     for (const k of basePattern) {
       counts[k] = (counts[k] ?? 0) + 1;
     }
     for (const k of ALL_STALL_KINDS) {
       if (counts[k] <= 0) counts[k] = 1;
+    }
+    if (extraProduceStalls) {
+      counts.fruit = Math.round(counts.fruit * 1.9);
+      counts.veggie = Math.round(counts.veggie * 1.9);
     }
     return counts;
   }
@@ -142,7 +153,11 @@ export class StallPlanQueue {
     if (seq === 0) {
       const side = spec.isTutorial ? 'left' : this.pickSide(rng);
       const variant: 0 | 1 = spec.isTutorial ? 0 : rng() < 0.5 ? 0 : 1;
-      const firstStallGolden = rng() < FIRST_STALL_GOLDEN_CHANCE;
+      const goldenChance = Math.min(
+        0.92,
+        FIRST_STALL_GOLDEN_CHANCE + Math.max(0, spec.firstStallGoldenBonusChance ?? 0),
+      );
+      const firstStallGolden = rng() < goldenChance;
       this.fishStreak = 1;
       this.nonFishStreak = 0;
       this.lastKind = 'fish';
@@ -152,11 +167,11 @@ export class StallPlanQueue {
       return { seq, kind: 'fish', side, variant, firstStallGolden };
     }
 
-    const weights = this.computeKindWeights(spec.basePattern);
+    const weights = this.computeKindWeights(spec.basePattern, spec.extraProduceStalls);
     const totalWeight = weights.fish + weights.fruit + weights.veggie + weights.bakery;
     const pFish = weights.fish / Math.max(1, totalWeight);
 
-    const maxNonFishGap = spec.level >= 1 && spec.level <= 2 ? 2 : 3;
+    const maxNonFishGap = spec.level >= 1 && spec.level <= 4 ? 2 : 3;
     const maxFishStreak = 2;
 
     let kind: StallKind;

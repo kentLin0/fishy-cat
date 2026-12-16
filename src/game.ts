@@ -24,7 +24,10 @@ import {
   resolveStageMechanics,
   stepCatnipState,
   resolveBossAttackKind,
+  isBossSkillSuperArmorState,
   shouldSpawnStage10Boss,
+  computeEndlessBossSpawnLayout,
+  computeEndlessBossPursuitSpeed,
   createSpringQuakeState,
   impulseSpringQuake,
   stepSpringQuake,
@@ -56,6 +59,15 @@ import { GameAudio } from './audio';
 import { CatGait } from './cat-gait';
 import { RunLoot, type MouthItem } from './run-loot';
 import {
+  SHADOW_AND_CULLING_POLICY,
+  accumulateBogoFish,
+  clampBogoFishOnDrop,
+  computeViewCullingWindows,
+  resolveBossDamageOutcome,
+  resolveWallDownAction,
+  settleWallBankWithBogo,
+} from './run-rules';
+import {
   CameraShake,
   FloatingScore,
   ParticlePool,
@@ -84,7 +96,27 @@ import { createProceduralTextures, type ProceduralTextureSet } from './textures'
 import { DEFAULT_CAT_ID, getCatDefinition, getCatLightningColor, type CatId } from './cats';
 import { createHorizonBackdrop, type HorizonBackdropHandle } from './env-lighting';
 import type { AchievementId } from './achievements';
-import type { AccessibilityAndAudioSettings } from './settings';
+import { resolveEasyParkourMode, type AccessibilityAndAudioSettings } from './settings';
+import {
+  ROGUELIKE_FISH_MILESTONE,
+  computeEvolutionTier,
+  getRoguelikeCardSpec,
+  rollRoguelikeChoices,
+  totalActiveCardCount,
+  type ActiveCardStacks,
+  type RoguelikeCardId,
+  type RoguelikeCardSpec,
+} from './roguelike-cards';
+import { createSeededRng, type DailySpecialConfig } from './daily-special';
+import {
+  createDefaultTalentLevels,
+  getTalentBountyExtra,
+  getTalentCatnipExtraSec,
+  getTalentCounterPowerMul,
+  getTalentGoldenBonusChance,
+  type ShopTalentLevels,
+} from './shop-talents';
+import { VendorBarkOverlay } from './vendor-barks';
 import { createDetailedCatModel } from './cat-models';
 import { isCatGlbReady } from './yuzi-glb';
 import { NIGHT_RIM_UNIFORM } from './auto-rig';
@@ -277,6 +309,8 @@ interface StallEntity extends VendorPost {
   steamTimer: number;
   /** 摊上鲜鱼偶尔扑腾的相位 */
   fishFlop: number;
+  /** 05 云朵全街萌神触发的萌化愣神冷却 */
+  charmedCooldown?: number;
 }
 
 type ChaseMode = 'alert' | 'pursuit' | 'orange' | 'leaf' | 'settled';
@@ -302,6 +336,10 @@ interface Chaser {
   /** 创意 C：撒网蓄力倒计时与关联预警红圈 */
   netWindupTimer?: number;
   netHazard?: NetPoolItem;
+  /** 05 云朵全街萌神造成的萌化愣神剩余秒数 */
+  charmDazeTimer?: number;
+  /** Outrage Fever / 满载地震波 集体扑倒眩晕剩余秒数 */
+  feverFallTimer?: number;
 }
 interface ProduceThrow {
   kind: 'leaf' | 'orange'; target?: Chaser; targetBoss?: boolean; mesh: THREE.Group;
@@ -403,6 +441,9 @@ export interface GameCallbacks {
     duration_ms: number;
     step: CaughtKind;
   }) => void;
+  onRequestRoguelikePick?: (choices: RoguelikeCardSpec[], state: { totalPicked: number; bankedFish: number }) => void;
+  onFamilyMemoryStep?: (step: number) => void;
+  onDailySpecialSettled?: (dateKey: string, runFishEaten: number) => void;
   getProgress?: () => {
     fishBalance: number;
     totalFishEarned: number;
@@ -413,7 +454,15 @@ export interface GameCallbacks {
     endlessBestFish: number;
     endlessBestTimeMs: number;
     selectedCat: CatId;
+    talents?: ShopTalentLevels;
+    familyMemoriesCount?: number;
+    dailyBestFish?: Record<string, number>;
   };
+}
+
+export interface RunLaunchOptions {
+  blindboxCards?: readonly RoguelikeCardId[];
+  dailySpecial?: DailySpecialConfig | null;
 }
 
 type TimeOfDayKey = 'morning' | 'noon' | 'sunset' | 'dusk';
@@ -529,7 +578,7 @@ export class CatGoingOutGame {
   private readonly config: GameConfig;
   private readonly input: GameInput;
   private readonly callbacks: GameCallbacks;
-  private readonly audio = new GameAudio();
+  private readonly audio: GameAudio;
   private readonly textures: ProceduralTextureSet;
   private readonly mats: MaterialLibrary;
   private readonly geo = new GeometryTracker();
@@ -558,8 +607,8 @@ export class CatGoingOutGame {
   private currentTimeOfDayKey: TimeOfDayKey | '' = '';
   private readonly sunTarget: THREE.Object3D;
   private readonly sunBaseOffset = new THREE.Vector3(-13, 24, 15);
-  private readonly shadowSpan = 96;
-  private shadowMapSize = 2048;
+  private readonly shadowSpan = SHADOW_AND_CULLING_POLICY.shadowSpan;
+  private shadowMapSize = 1536;
   private readonly lightForward = new THREE.Vector3();
   private readonly lightRight = new THREE.Vector3();
   private readonly lightUp = new THREE.Vector3();
@@ -612,6 +661,38 @@ export class CatGoingOutGame {
   private cameraShakeEnabled = true;
   private wallAudioOffsetSec = 0;
   private relaxedWallBeat = false;
+  private easyParkourMode = false;
+  private readonly vendorBarks = new VendorBarkOverlay();
+
+  // 肉鸽 / 盲盒能力卡、护鱼免丢、带电闪电墙、形态进化、每日特供与 Outrage Fever 状态
+  private activeCardStacks: ActiveCardStacks = {};
+  private activeCardOrder: RoguelikeCardId[] = [];
+  private roguelikePickPending = false;
+  private nextRoguelikeMilestoneFish = ROGUELIKE_FISH_MILESTONE;
+  private bonusTimeLimitSec = 0;
+  private fishImmunityCharges = 0;
+  private electricWallCharges = 0;
+  private pendingBogoFish = 0;
+  private electricWallDashActive = false;
+  private electricWallDashTimer = 0;
+  private electricWallCruiseSpeed = 24;
+  private autoOrangeCooldown = 0;
+  private armorShieldCount = 0;
+  private wallGraceShieldCount = 0;
+  private dailySpecial: DailySpecialConfig | null = null;
+  private lastEndlessDailyConfig: DailySpecialConfig | null = null;
+  private dailyRng: (() => number) | null = null;
+  private outrageFeverTimer = 0;
+  private outrageFeverFreezeTimer = 0;
+  private goldenFishStolenCount = 0;
+  private outrageCount = 0;
+  private shockSurvivedCount = 0;
+  private bestSingleHaulCount = 0;
+  private autoSnatchCooldown = 0;
+  private lastAutoSnatchStall: StallEntity | null = null;
+  private firstFamilyMemoryEmitted = false;
+  private evolutionTier: 0 | 1 | 2 = 0;
+  private catEvolutionScale = 1.0;
 
   private cat: CatRig;
   private readonly catFootHaloTex: THREE.CanvasTexture;
@@ -652,12 +733,53 @@ export class CatGoingOutGame {
   // 嘴里货物按取得顺序堆叠，鱼篮只保存成功送回的鱼数。
   private readonly loot = new RunLoot();
   private creditedRun = false;
+  private creditedNetFish = 0;
+  private runSeq = 0;
+  private revivedThisRun = false;
+  private reviveGraceTimer = 0;
   private pendingBonusFish = 0;
   private get carryingFish(): boolean { return this.loot.fishValue > 0; }
   private get carryingGoldenFish(): boolean { return this.loot.top === 'gold'; }
   /** 当前角色嘴里最多同时叼几件食物（普通鱼、双倍金鱼、面包各计 1 件；水果和蔬菜不占槽位）。 */
   private get stealCapacity(): number {
-    return Math.max(1, getCatDefinition(this.activeCatId).stealCapacity);
+    const base = getCatDefinition(this.activeCatId).stealCapacity;
+    const cardBonus = (this.activeCardStacks.bottomless_stomach ?? 0) * 2;
+    const dailyBonus = this.dailySpecial?.theme.startingBonusFishSlots ?? 0;
+    return Math.max(1, base + cardBonus + dailyBonus);
+  }
+  private getShopTalents(): ShopTalentLevels {
+    return this.callbacks.getProgress?.()?.talents ?? createDefaultTalentLevels();
+  }
+  private getCardStack(id: RoguelikeCardId): number {
+    return this.activeCardStacks[id] ?? 0;
+  }
+  private getEvolutionScale(): number {
+    return computeEvolutionTier(totalActiveCardCount(this.activeCardStacks)).scaleMul;
+  }
+  private syncEvolutionTier(announce = true): void {
+    const info = computeEvolutionTier(totalActiveCardCount(this.activeCardStacks));
+    const prevTier = this.evolutionTier;
+    this.evolutionTier = info.tier;
+    this.catEvolutionScale = info.scaleMul;
+    this.cat.root.scale.setScalar(info.scaleMul);
+    if (announce && info.tier > prevTier) {
+      this.audio.playBigHaul();
+      this.shake.add(0.24);
+      this.spawnBurst(this.catX, this.catY + 0.8, this.catZ, 'lightning', 18);
+      this.spawnBurst(this.catX, this.catY + 0.9, this.catZ, 'star', 14);
+      this.floatScore.show(
+        info.tier >= 2 ? L('终极形态：菜市场霸主！', 'APEX EVOLUTION!') : L('形态进化！金色电光！', 'EVOLVED! GOLD AURA!'),
+        this.catX,
+        this.catY + 1.85,
+        this.catZ,
+      );
+      this.emitToast(
+        info.tier >= 2
+          ? L('集齐 6 张秘籍！进化为【终极菜市场霸主】！', '6 Cards! Evolved into Apex Market Overlord!')
+          : L('集齐 3 张秘籍！体格进化 + 金色霸主电弧觉醒！', '3 Cards! Evolved with Golden Lightning Aura!'),
+        'score',
+      );
+    }
   }
   /** 嘴里食物槽已满：不能再上鱼摊或面包摊，但可经过或主动踩水果/蔬菜摊反制，或被抢回/送鱼腾出槽位后继续上桌。 */
   private get stealLimitReached(): boolean {
@@ -800,7 +922,10 @@ export class CatGoingOutGame {
   private bossMaxHp = 10;
   private bossHits = 0;
   private bossSpawnGrace = 0;
+  private bossEntryTimer = 0;
+  private endlessBossPursuitSec = 0;
   private bossStaggers = 0;
+  private bossInvincibleToastCooldown = 0;
   private bossSplashPlayed = false;
   private bossWindowWasOpen = false;
   private endlessBossQuakeActive = false;
@@ -949,6 +1074,7 @@ export class CatGoingOutGame {
       muralSeed?: number;
       textures?: ProceduralTextureSet;
       deferSegments?: boolean;
+      audio?: GameAudio;
     } = {},
   ) {
     this.scene = scene;
@@ -956,7 +1082,9 @@ export class CatGoingOutGame {
     this.config = config;
     this.input = input;
     this.callbacks = callbacks;
+    this.audio = options.audio ?? new GameAudio();
     this.catShopEnabled = options.catShopEnabled ?? true;
+    this.easyParkourMode = input.platform === 'mobile';
 
     this.bestFish = callbacks.getProgress?.().bestFish ?? 0;
     this.currentLevelConfig = getLevelConfig(callbacks.getProgress?.().currentLevel ?? 1);
@@ -985,11 +1113,11 @@ export class CatGoingOutGame {
     this.sunLight.shadow.camera.right = halfSpan;
     this.sunLight.shadow.camera.top = halfSpan;
     this.sunLight.shadow.camera.bottom = -halfSpan;
-    this.sunLight.shadow.camera.near = 2;
-    this.sunLight.shadow.camera.far = 180;
+    this.sunLight.shadow.camera.near = SHADOW_AND_CULLING_POLICY.shadowCameraNear;
+    this.sunLight.shadow.camera.far = SHADOW_AND_CULLING_POLICY.shadowCameraFar;
     this.sunLight.shadow.bias = -0.00045;
     this.sunLight.shadow.normalBias = 0.03;
-    this.sunLight.shadow.radius = 2.4;
+    this.sunLight.shadow.radius = 1.8;
 
     this.sunTarget = new THREE.Object3D();
     this.scene.add(this.sunTarget);
@@ -1236,7 +1364,9 @@ export class CatGoingOutGame {
     const key = this.stallRigPoolKey(side, kind, variant);
     const bucket = this.freeStallRigs.get(key);
     if (bucket && bucket.length > 0) {
-      return bucket.pop()!;
+      const rig = bucket.pop()!;
+      if (!rig.root.parent) this.scene.add(rig.root);
+      return rig;
     }
     const rig = createFishStallModel(this.mats, this.stallGeo, side, kind === 'fish' ? variant : 0, kind);
     this.scene.add(rig.root);
@@ -1245,6 +1375,7 @@ export class CatGoingOutGame {
 
   private releaseStallRig(side: 'left' | 'right', kind: StallKind, variant: 0 | 1, rig: FishStallRig): void {
     rig.root.visible = false;
+    rig.root.removeFromParent();
     const key = this.stallRigPoolKey(side, kind, variant);
     let bucket = this.freeStallRigs.get(key);
     if (!bucket) {
@@ -1258,11 +1389,9 @@ export class CatGoingOutGame {
     const bucket = this.freeVendorRigs.get(kind);
     if (bucket && bucket.length > 0) {
       const glbIdx = bucket.findIndex((r) => r.isGlbBacked);
-      if (glbIdx >= 0) {
-        const [rig] = bucket.splice(glbIdx, 1);
-        return rig;
-      }
-      return bucket.pop()!;
+      const rig = glbIdx >= 0 ? bucket.splice(glbIdx, 1)[0] : bucket.pop()!;
+      if (!rig.root.parent) this.scene.add(rig.root);
+      return rig;
     }
     const rig = this.buildVendorRig(this.stallGeo, variant, false, kind);
     this.scene.add(rig.root);
@@ -1273,6 +1402,7 @@ export class CatGoingOutGame {
     rig.root.visible = false;
     rig.angryBrows.visible = false;
     rig.alertMark.visible = false;
+    rig.root.removeFromParent();
     let bucket = this.freeVendorRigs.get(kind);
     if (!bucket) {
       bucket = [];
@@ -1330,7 +1460,6 @@ export class CatGoingOutGame {
         while (bucket.length < 2) {
           const rig = createFishStallModel(this.mats, this.stallGeo, side, variant, kind);
           rig.root.visible = false;
-          this.scene.add(rig.root);
           bucket.push(rig);
         }
       }
@@ -1346,17 +1475,24 @@ export class CatGoingOutGame {
       while (bucket.length < 3) {
         const rig = this.buildVendorRig(this.stallGeo, 0, false, kind);
         rig.root.visible = false;
-        this.scene.add(rig.root);
         bucket.push(rig);
       }
     }
   }
 
   private buildStallPlanSpec(levelCfg: LevelConfig): StallPlanSpec {
+    const talents = this.getShopTalents();
+    const goldenBonus =
+      getTalentGoldenBonusChance(talents.golden_chance) +
+      this.getCardStack('golden_fortune') * 0.4 +
+      (this.dailySpecial?.theme.goldenFishBonusChance ?? 0);
     return {
       level: this.isEndlessMode() ? 0 : levelCfg.level,
       isTutorial: levelCfg.isTutorial,
       basePattern: levelCfg.stallPattern,
+      rng: this.dailyRng ?? undefined,
+      firstStallGoldenBonusChance: goldenBonus,
+      extraProduceStalls: Boolean(this.dailySpecial?.theme.extraProduceStalls),
     };
   }
 
@@ -1471,6 +1607,17 @@ export class CatGoingOutGame {
     this.audio.resumeAfterEndingVideo();
   }
 
+  private titleBackdropForceDaylight = false;
+
+  setTitleBackdropForceDaylight(forceDaylight: boolean): void {
+    const next = Boolean(forceDaylight);
+    if (this.titleBackdropForceDaylight === next) return;
+    this.titleBackdropForceDaylight = next;
+    if (this.phase === 'title') {
+      this.applyTimeOfDayLighting(true);
+    }
+  }
+
   setSelectedLevel(level: number): void {
     if (this.phase !== 'title') return;
     const nextCfg = getLevelConfig(level);
@@ -1501,8 +1648,10 @@ export class CatGoingOutGame {
     this.cameraShakeEnabled = settings.cameraShake;
     this.wallAudioOffsetSec = clamp(settings.audioOffsetMs ?? 0, -150, 150) * 0.001;
     this.relaxedWallBeat = Boolean(settings.relaxedWallBeat);
+    this.easyParkourMode = resolveEasyParkourMode(settings, this.input.platform);
     this.floatScore.setSuppressed(Boolean(settings.zeroHud));
     this.shake.setIntensity(settings.cameraShake && !this.reducedMotion ? 1 : 0);
+    this.syncControlsForState();
   }
 
   playAchievementSound(): void {
@@ -1600,7 +1749,8 @@ export class CatGoingOutGame {
     this.todColA.set(a.windowEmissive);
     this.todColB.set(b.windowEmissive);
     this.mats.windowPane.emissive.copy(this.todColA).lerp(this.todColB, e);
-    this.mats.windowPane.emissiveIntensity = THREE.MathUtils.lerp(a.windowIntensity, b.windowIntensity, e);
+    const windowIntensity = THREE.MathUtils.lerp(a.windowIntensity, b.windowIntensity, e);
+    this.mats.windowPane.emissiveIntensity = windowIntensity;
 
     this.todColA.set(a.lanternColor);
     this.todColB.set(b.lanternColor);
@@ -1609,6 +1759,8 @@ export class CatGoingOutGame {
     this.todColB.set(b.lanternEmissive);
     this.mats.lanternGlow.emissive.copy(this.todColA).lerp(this.todColB, e);
     this.mats.lanternGlow.emissiveIntensity = THREE.MathUtils.lerp(a.lanternIntensity, b.lanternIntensity, e);
+    this.mats.glowWarmPalette.emissive.copy(this.todColA).lerp(this.todColB, e);
+    this.mats.glowWarmPalette.emissiveIntensity = windowIntensity * 1.1;
     this.mats.yardGrass.color.copy(this.dayWhiteCol).lerp(this.duskLawnCol, nf);
     this.mats.canopyPalette.color.copy(this.dayWhiteCol).lerp(this.duskCanopyCol, nf);
     this.mats.cloud.color.copy(this.dayCloudCol).lerp(this.duskCloudCol, nf);
@@ -1627,6 +1779,9 @@ export class CatGoingOutGame {
   }
 
   private resolveTimeOfDayKey(): TimeOfDayKey {
+    if (this.phase === 'title' && this.titleBackdropForceDaylight) {
+      return 'morning';
+    }
     const lv = this.currentLevelConfig.level;
     if (lv <= 3) return 'morning';
     if (lv <= 6) return 'noon';
@@ -1793,7 +1948,16 @@ export class CatGoingOutGame {
       if (dz < -4 || dz > 50 || !s.stallRig.root.visible) continue;
       const cachedCasters = s.stallRig.root.userData.shadowCasters as THREE.Mesh[] | undefined;
       if (cachedCasters && cachedCasters.some((m) => !m.castShadow)) missingShadowStalls++;
-      if (s.stallRig.spilledFish.some((sp) => !sp.mesh.visible)) hiddenPropsInVisibleStalls++;
+      if (s.stallRig.staticSpilledGroup) {
+        const isSpilled = Boolean(s.spillActive || s.frenzyFlipped);
+        if (isSpilled) {
+          if (s.stallRig.spilledFish.some((sp) => !sp.mesh.visible)) hiddenPropsInVisibleStalls++;
+        } else if (!s.stallRig.staticSpilledGroup.visible) {
+          hiddenPropsInVisibleStalls++;
+        }
+      } else if (s.stallRig.spilledFish.some((sp) => !sp.mesh.visible)) {
+        hiddenPropsInVisibleStalls++;
+      }
       if (!this.chaserAtStall.has(s) && s.vendorRig.root.visible && vendorMissingShadow(s.vendorRig)) {
         missingShadowVendors++;
       }
@@ -1832,9 +1996,9 @@ export class CatGoingOutGame {
     };
   }
 
-  /** 自适应画质触发严重降档时同步将阴影贴图降至 1024 并安全重建 shadow.map */
+  /** 自适应画质触发降档时同步将阴影贴图降至 1024 并安全重建 shadow.map */
   setShadowQualityTier(low: boolean): void {
-    const nextSize = low ? 1024 : 2048;
+    const nextSize = low ? 1024 : 1536;
     if (this.shadowMapSize === nextSize) return;
     this.shadowMapSize = nextSize;
     this.sunLight.shadow.mapSize.set(nextSize, nextSize);
@@ -1868,6 +2032,10 @@ export class CatGoingOutGame {
 
   toggleMuted(): boolean {
     return this.audio.toggleMuted();
+  }
+
+  setMuted(muted: boolean): void {
+    this.audio.setMuted(muted);
   }
 
   isMuted(): boolean {
@@ -1930,6 +2098,7 @@ export class CatGoingOutGame {
     this.activeCatId = catId;
     this.cat = createDetailedCatModel(catId, this.mats);
     this.attachCatAccessories();
+    this.cat.root.scale.setScalar(this.catEvolutionScale);
     this.cat.root.position.copy(prevPos);
     this.cat.root.rotation.copy(prevRot);
     this.scene.add(this.cat.root);
@@ -1948,7 +2117,7 @@ export class CatGoingOutGame {
     this.emitHud();
   }
 
-  /** 猫咪 GLB 异步加载就绪后保持当前状态并替换临时模型。 */
+  /** 猫咪 GLB 异步加载就绪后保持当前状态并无缝替换模型。 */
   upgradeYuziToGlbIfActive(catId: CatId = 'yuzi'): boolean {
     if (this.activeCatId !== catId || this.cat.isGlbBacked || !isCatGlbReady(catId)) {
       return false;
@@ -2040,10 +2209,8 @@ export class CatGoingOutGame {
       const wantBroomReady = isBroomGlbReady();
       if (!old.isGlbBacked) {
         if (!wantGlbReady && !isVendorGlbReady('fish')) return;
-      } else {
-        const needModelUpgrade = old.glbId !== wantId && wantGlbReady;
-        const needBroomUpgrade = !old.hasGlbBroom && wantBroomReady;
-        if (!needModelUpgrade && !needBroomUpgrade) return;
+      } else if ((old.glbId === wantId || !wantGlbReady) && (old.hasGlbBroom || !wantBroomReady)) {
+        return;
       }
       const next = createGlbVendorRig(this.mats, geo, kind, false, forcedId);
       if (!next) return;
@@ -2088,7 +2255,9 @@ export class CatGoingOutGame {
       const patrol = this.patrols[i];
       const oldRig = patrol.rig;
       const targetId = resolveVendorGlbId('fish', true);
-      if ((oldRig.isGlbBacked && oldRig.glbId === targetId) || !isVendorGlbReady(targetId)) continue;
+      if ((oldRig.isGlbBacked && oldRig.glbId === targetId) || !isVendorGlbReady(targetId)) {
+        continue;
+      }
 
       const nextRig = createGlbVendorRig(this.mats, this.geo, 'fish', true);
       if (!nextRig) continue;
@@ -2098,34 +2267,35 @@ export class CatGoingOutGame {
       nextRig.root.visible = oldRig.root.visible;
 
       this.scene.remove(oldRig.root);
+      releaseVendorRig(oldRig);
       this.scene.add(nextRig.root);
       patrol.rig = nextRig;
       this.animateVendor(nextRig, patrol.patrolPhase * 2, 'walk', { bump: patrol.bump });
       upgraded++;
     }
 
-    if (upgraded > 0) {
-      this.syncVendorShadowDetail();
-    }
+    if (upgraded > 0) this.syncVendorShadowDetail();
     let stillPending = Boolean(this.chaserVisuals?.hasPendingUpgrade());
+    const rigNeedsUpgrade = (rig: VendorRig, wantId: VendorGlbId, needsBroom: boolean): boolean =>
+      !rig.isGlbBacked || rig.glbId !== wantId || (needsBroom && !rig.hasGlbBroom);
     if (!stillPending) {
       for (const s of this.stalls) {
         const wantId = resolveVendorGlbId(s.kind, false);
-        if (!s.vendorRig.isGlbBacked || s.vendorRig.glbId !== wantId || !s.vendorRig.hasGlbBroom) {
-          stillPending = true; break;
+        if (rigNeedsUpgrade(s.vendorRig, wantId, true)) {
+          stillPending = true;
+          break;
         }
-        if (
-          s.partner &&
-          (!s.partner.vendorRig.isGlbBacked || s.partner.vendorRig.glbId !== 'fish' || !s.partner.vendorRig.hasGlbBroom)
-        ) {
-          stillPending = true; break;
+        if (s.partner && rigNeedsUpgrade(s.partner.vendorRig, 'fish', true)) {
+          stillPending = true;
+          break;
         }
       }
     }
     if (!stillPending) {
       for (const post of this.freeGoldPosts) {
-        if (!post.vendorRig.isGlbBacked || post.vendorRig.glbId !== 'fish' || !post.vendorRig.hasGlbBroom) {
-          stillPending = true; break;
+        if (rigNeedsUpgrade(post.vendorRig, 'fish', true)) {
+          stillPending = true;
+          break;
         }
       }
     }
@@ -2133,8 +2303,9 @@ export class CatGoingOutGame {
       for (const [kind, pool] of this.freeVendorRigs) {
         const wantId = resolveVendorGlbId(kind, false);
         for (const rig of pool) {
-          if (!rig.isGlbBacked || rig.glbId !== wantId || !rig.hasGlbBroom) {
-            stillPending = true; break;
+          if (rigNeedsUpgrade(rig, wantId, true)) {
+            stillPending = true;
+            break;
           }
         }
         if (stillPending) break;
@@ -2143,7 +2314,10 @@ export class CatGoingOutGame {
     if (!stillPending) {
       const auntieId = resolveVendorGlbId('fish', true);
       for (const p of this.patrols) {
-        if (!p.rig.isGlbBacked || p.rig.glbId !== auntieId) { stillPending = true; break; }
+        if (rigNeedsUpgrade(p.rig, auntieId, false)) {
+          stillPending = true;
+          break;
+        }
       }
     }
     if (this.bossRig && upgraded < maxRigs) {
@@ -2160,7 +2334,7 @@ export class CatGoingOutGame {
         this.bossRig = nextBoss;
         upgraded++;
       }
-      if (!this.bossRig.isGlbBacked || this.bossRig.glbId !== 'boss' || !this.bossRig.hasGlbBroom) {
+      if (rigNeedsUpgrade(this.bossRig, 'boss', true)) {
         stillPending = true;
       }
     }
@@ -2189,9 +2363,10 @@ export class CatGoingOutGame {
     opts?: { fishLostCount?: number; timeRemainingSec?: number; clearTimeMs?: number },
   ): void {
     const targetLevel = level ?? this.currentLevelConfig.level;
+    const wasPlaying = this.phase === 'playing';
     this.gameMode = 'stage';
     this.currentLevelConfig = getLevelConfig(targetLevel);
-    if (this.phase !== 'playing') {
+    if (!wasPlaying) {
       this.resetWorld('playing', false);
     } else {
       this.timeRemaining = this.currentLevelConfig.timeLimitSec;
@@ -2204,6 +2379,28 @@ export class CatGoingOutGame {
     if (opts?.timeRemainingSec !== undefined) {
       this.timeRemaining = Math.max(0, opts.timeRemainingSec);
     }
+    this.goldenFishStolenCount = 0;
+    this.outrageCount = 0;
+    this.shockSurvivedCount = 0;
+    this.bestSingleHaulCount = 0;
+    this.outrageFeverTimer = 0;
+    this.outrageFeverFreezeTimer = 0;
+    this.autoSnatchCooldown = 0;
+    this.lastAutoSnatchStall = null;
+    this.firstFamilyMemoryEmitted = false;
+    this.wallGraceShieldCount = 0;
+    if (!wasPlaying) {
+      this.activeCardStacks = {};
+      this.activeCardOrder = [];
+      this.roguelikePickPending = false;
+      this.dailySpecial = null;
+      this.dailyRng = null;
+      this.armorShieldCount = 0;
+      this.evolutionTier = 0;
+      this.catEvolutionScale = 1.0;
+      this.cat.root.scale.setScalar(1.0);
+    }
+    this.vendorBarks.clear();
     this.loot.reset();
     for (let i = 0; i < this.currentLevelConfig.targetFish; i++) this.loot.push('fish');
     this.loot.bankFish();
@@ -2229,10 +2426,12 @@ export class CatGoingOutGame {
   }
 
   /** E2E 验证辅助：直接进入指定关卡，跳过 3-2-1 倒计时（可选开启第 10 关开场总管跺脚特写） */
-  debugStartLevel(level: number, opts?: { withBossIntro?: boolean }): void {
+  debugStartLevel(level: number, opts?: { withBossIntro?: boolean } & RunLaunchOptions): void {
     this.gameMode = 'stage';
     this.currentLevelConfig = getLevelConfig(level);
+    this.configureRunModifiers({ blindboxCards: opts?.blindboxCards, dailySpecial: null });
     this.resetWorld('playing', false);
+    this.activateInitialRunPerks();
     this.debugCheatedRun = true;
     this.startCountdownTimer = 0;
     this.lastCountdownStep = -1;
@@ -2246,10 +2445,14 @@ export class CatGoingOutGame {
   }
 
   /** E2E 验证辅助：直接进入无限模式，跳过 3-2-1 倒计时 */
-  debugStartEndless(): void {
+  debugStartEndless(opts?: RunLaunchOptions): void {
     this.gameMode = 'endless';
-    this.currentLevelConfig = ENDLESS_LEVEL_CONFIG;
+    this.currentLevelConfig = opts?.dailySpecial?.theme.twinPatrolAlways
+      ? { ...ENDLESS_LEVEL_CONFIG, doublePatrolLane: true, patrolCount: Math.max(4, ENDLESS_LEVEL_CONFIG.patrolCount) }
+      : ENDLESS_LEVEL_CONFIG;
+    this.configureRunModifiers(opts);
     this.resetWorld('playing', false);
+    this.activateInitialRunPerks();
     this.debugCheatedRun = true;
     this.startCountdownTimer = 0;
     this.lastCountdownStep = -1;
@@ -2276,6 +2479,8 @@ export class CatGoingOutGame {
       this.bossState = 'inactive';
       this.bossAttack = 'none';
       this.bossWindowWasOpen = false;
+      this.bossEntryTimer = 0;
+      this.endlessBossPursuitSec = 0;
       this.endlessBossQuakeActive = false;
       this.endlessBossQuakeTimer = 0;
       this.endlessBossQuakeStomps = 0;
@@ -2286,6 +2491,8 @@ export class CatGoingOutGame {
       this.bossState = 'inactive';
       this.bossAttack = 'none';
       this.bossWindowWasOpen = false;
+      this.bossEntryTimer = 0;
+      this.endlessBossPursuitSec = 0;
       this.endlessBossQuakeActive = false;
       this.endlessBossQuakeTimer = 0;
       this.endlessBossQuakeStomps = 0;
@@ -2375,7 +2582,7 @@ export class CatGoingOutGame {
       this.bossChargeLaneRig.root.visible = true;
     } else if (kind === 'net') {
       this.bossStateTimer =
-        this.bossHp <= 5
+        this.bossHp <= Math.ceil(this.bossMaxHp * 0.5)
           ? Math.max(0.95, STAGE_MECHANIC_TUNING.BOSS_NET_WINDUP_SEC - 0.2)
           : STAGE_MECHANIC_TUNING.BOSS_NET_WINDUP_SEC;
       this.tryCastVendorNet(
@@ -2390,6 +2597,33 @@ export class CatGoingOutGame {
     this.hudDirty = true;
     this.emitHud();
     return true;
+  }
+
+  /** DEV 验证辅助：直接测试「带电闪电墙」跳上通电围墙直接变闪电加速 */
+  debugTestElectricWallDash(side: 'left' | 'right' = 'left'): void {
+    if (this.phase !== 'playing') return;
+    this.electricWallCharges = Math.max(2, this.electricWallCharges);
+    if (this.loot.fishCount === 0) {
+      this.loot.push('fish');
+      this.cat.setMouthItem(this.loot.top);
+    }
+    this.onWall = false;
+    this.transitionActive = false;
+    this.startCountdownTimer = 0;
+    this.lastCountdownStep = -1;
+    this.catX = side === 'left' ? -2.2 : 2.2;
+    this.catY = 0;
+    this.electrifiedWallSide = side;
+    this.jumpToWall();
+  }
+
+  /** E2E 验证辅助：直接开启指定秒数的地面猫薄荷狂奔 */
+  debugTriggerCatnipFrenzy(durationSec: number = STAGE_MECHANIC_TUNING.CATNIP_DURATION_SEC): void {
+    if (this.phase !== 'playing' || this.levelClearPending) return;
+    this.catnipState.frenzyTimer = Math.max(0, durationSec);
+    this.catnipState.groggyTimer = 0;
+    this.hudDirty = true;
+    this.emitHud();
   }
 
   private getEffectiveSelectedCatId(): CatId {
@@ -2536,7 +2770,9 @@ export class CatGoingOutGame {
    */
   private syncControlsForState(): void {
     const inStartLock = this.startCountdownTimer > 0.35 || this.bossIntroActive;
-    if (this.phase !== 'playing' || !this.onWall || this.levelClearPending || inStartLock) this.stopWallRhythm();
+    if (this.phase !== 'playing' || !this.onWall || this.electricWallDashActive || this.levelClearPending || inStartLock) {
+      this.stopWallRhythm();
+    }
     if (this.phase !== 'playing' || this.levelClearPending || inStartLock) {
       this.input.setControlsVisible(false);
       this.input.setActionHighlighted('hopTable', false);
@@ -2560,9 +2796,11 @@ export class CatGoingOutGame {
 
     this.input.setControlsVisible(true);
     const controlLocked = this.stunned || this.electrocuted || this.pendingElectrocuteSide !== null;
+    const isElectricDash = this.onWall && this.electricWallDashActive;
     const canUseGround = !this.onWall && !controlLocked;
-    const canUseWall = this.onWall && !controlLocked;
+    const canUseWall = this.onWall && !controlLocked && !isElectricDash;
     const canJumpNow = canUseGround && (!this.transitionActive || this.tableLeapStage === 'down');
+    this.input.setWallSwipeEnabled(canUseWall && this.easyParkourMode && !this.roguelikePickPending);
     this.input.setAxisControlVisible('move', canUseGround);
     this.input.setActionButtonVisible('hopTable', canJumpNow);
     this.input.setActionButtonVisible('jumpWall', canJumpNow);
@@ -2623,7 +2861,7 @@ export class CatGoingOutGame {
     const tickSeconds = wallTickSeconds(this.currentLevelConfig.level);
     const tutorialMode = this.currentLevelConfig.isTutorial;
     const mech = this.getActiveMechanics();
-    const hasClothesline = !tutorialMode && mech.clothesline;
+    const hasClothesline = !tutorialMode && (mech.clothesline || Boolean(this.dailySpecial?.theme.highFreqClothesline));
     const clotheslineWithObstacle = hasClothesline && mech.clotheslineObstacle;
     return {
       tickSeconds,
@@ -2648,7 +2886,12 @@ export class CatGoingOutGame {
     endlessBonus: number;
   } {
     const cfg = this.currentLevelConfig;
-    const wallCapMul = getCatDefinition(this.activeCatId).perk.wallSpeedCapMul;
+    const perk = getCatDefinition(this.activeCatId).perk;
+    const wallCapMul = perk.wallSpeedCapMul;
+    const mouthBonusMul =
+      perk.mouthSpeedBonusPerItem && this.loot.count > 0
+        ? 1 + this.loot.count * perk.mouthSpeedBonusPerItem
+        : 1;
     const dashBoost = this.perfectDashTimer > 0 ? 3.2 : 0;
     const catnipMul =
       this.catnipState.frenzyTimer > 0
@@ -2656,9 +2899,10 @@ export class CatGoingOutGame {
         : this.catnipState.groggyTimer > 0
           ? STAGE_MECHANIC_TUNING.CATNIP_GROGGY_SPEED_MULT
           : 1;
+    const dailySpeedMul = this.dailySpecial?.theme.baseSpeedMul ?? 1;
     if (this.isEndlessMode()) {
       const endlessBonus = this.computeEndlessSpeedBonus();
-      const groundTarget = (cfg.baseSpeed + endlessBonus + dashBoost) * catnipMul;
+      const groundTarget = (cfg.baseSpeed * dailySpeedMul + endlessBonus + dashBoost) * catnipMul * mouthBonusMul;
       const maxWallCap = Math.min(54, Math.max(this.config.maxWallBoostSpeed, groundTarget + 16.5) * wallCapMul);
       return {
         groundTarget,
@@ -2668,7 +2912,7 @@ export class CatGoingOutGame {
       };
     }
     const distanceSpeedBonus = Math.min(2.2, this.distance * 0.0035);
-    const groundTarget = (cfg.baseSpeed + distanceSpeedBonus + dashBoost) * catnipMul;
+    const groundTarget = (cfg.baseSpeed + distanceSpeedBonus + dashBoost) * catnipMul * mouthBonusMul;
     const maxWallCap = (this.config.maxWallBoostSpeed + distanceSpeedBonus * 0.6) * wallCapMul;
     return {
       groundTarget,
@@ -2690,7 +2934,176 @@ export class CatGoingOutGame {
     }
   }
 
-  startRun(levelOverride?: number): void {
+  private configureRunModifiers(opts?: RunLaunchOptions): void {
+    this.activeCardStacks = {};
+    this.activeCardOrder = [];
+    this.roguelikePickPending = false;
+    this.nextRoguelikeMilestoneFish = ROGUELIKE_FISH_MILESTONE;
+    this.bonusTimeLimitSec = 0;
+    this.fishImmunityCharges = 0;
+    this.electricWallCharges = 0;
+    this.pendingBogoFish = 0;
+    this.electricWallDashActive = false;
+    this.electricWallDashTimer = 0;
+    this.autoOrangeCooldown = 0;
+    this.dailySpecial = opts?.dailySpecial ?? null;
+    this.dailyRng = this.dailySpecial ? createSeededRng(this.dailySpecial.seed) : null;
+    if (this.isEndlessMode()) {
+      this.lastEndlessDailyConfig = this.dailySpecial;
+    } else {
+      this.lastEndlessDailyConfig = null;
+    }
+    if (opts?.blindboxCards?.length) {
+      for (const cardId of opts.blindboxCards) {
+        this.applyRoguelikeCardPick(cardId, true);
+      }
+    }
+  }
+
+  private activateInitialRunPerks(): void {
+    const perk = getCatDefinition(this.activeCatId).perk;
+    this.armorShieldCount = perk.startingArmorShield ?? 0;
+    this.syncEvolutionTier(false);
+
+    if (this.bonusTimeLimitSec > 0 && !this.isEndlessMode() && this.currentLevelConfig.timeLimitSec > 0) {
+      this.floatScore.show(L(`开局加时 +${this.bonusTimeLimitSec}s！`, `+${this.bonusTimeLimitSec}s TIME!`), this.catX, 1.8, this.catZ);
+    }
+    if (this.getCardStack('catnip_spawn') > 0) {
+      this.spawnImmediateCatnipAhead();
+    }
+    if (this.getCardStack('catnip_duration') > 0) {
+      this.catnipState.frenzyTimer = Math.max(this.catnipState.frenzyTimer, 3.0);
+    }
+    if (this.getCardStack('golden_fortune') > 0) {
+      this.upgradeUpcomingFishStallsToGolden(2 * this.getCardStack('golden_fortune'));
+    }
+
+    if (this.dailySpecial) {
+      const th = this.dailySpecial.theme;
+      if (th.catnipStartBonusSec > 0) {
+        this.catnipState.frenzyTimer = Math.max(this.catnipState.frenzyTimer, th.catnipStartBonusSec);
+      }
+      if (th.immediateBoss && !this.bossActive) {
+        this.bossWindowWasOpen = true;
+        this.spawnStageBoss({ fromBottomEdge: true });
+      }
+    }
+  }
+
+  private spawnImmediateCatnipAhead(): void {
+    if (this.catnipPots.length === 0) return;
+    if (this.catnipPots.every((p) => !p.active)) {
+      this.layoutCatnipPots(this.catZ - 15);
+    }
+    const leadPot = this.catnipPots[0];
+    if (leadPot) {
+      leadPot.active = true;
+      leadPot.x = 0;
+      leadPot.z = this.catZ - 15;
+      leadPot.rig.root.position.set(0, 0, leadPot.z);
+      leadPot.rig.root.visible = true;
+    }
+  }
+
+  private upgradeUpcomingFishStallsToGolden(limit = 2): void {
+    const candidates = this.stalls
+      .filter((s) => s.intact && s.kind === 'fish' && !s.isGoldenFish && s.z < this.catZ - 1)
+      .sort((a, b) => b.z - a.z)
+      .slice(0, Math.max(1, limit));
+    for (const s of candidates) {
+      const sign = s.side === 'left' ? -1 : 1;
+      s.isGoldenFish = true;
+      const rig = s.stallRig;
+      rig.setGoldenFish(true);
+      rig.stolenFish.scale.setScalar(1.88);
+      rig.stolenFish.position.set(rig.basinOriginX - sign * 0.42, 1.48, 0.53);
+      rig.stolenFish.rotation.y = sign * 1.20;
+      this.spawnBurst(rig.root.position.x, 1.5, s.z, 'star', 8);
+    }
+  }
+
+  /** 外部（肉鸽三选一弹窗 / 开局大吉盲盒）选定一张能力卡后激活并解除暂停 */
+  applyRoguelikeCardPick(cardId: RoguelikeCardId, silent = false): void {
+    const spec = getRoguelikeCardSpec(cardId);
+    if (!spec) {
+      this.roguelikePickPending = false;
+      return;
+    }
+    const prev = this.activeCardStacks[cardId] ?? 0;
+    const next = Math.min(spec.maxStacks, prev + 1);
+    this.activeCardStacks[cardId] = next;
+    this.activeCardOrder.push(cardId);
+
+    if (cardId === 'time_extend') {
+      if (!this.isEndlessMode() && this.currentLevelConfig.timeLimitSec > 0) {
+        this.bonusTimeLimitSec += 10;
+        if (!silent) {
+          this.timeRemaining = Math.max(0, this.timeRemaining) + 10;
+          this.lastUrgentSec = -1;
+        }
+      }
+    } else if (cardId === 'fish_immunity') {
+      this.fishImmunityCharges += 2;
+    } else if (cardId === 'high_voltage') {
+      this.electricWallCharges += 2;
+    } else if (!silent) {
+      if (cardId === 'catnip_spawn') {
+        this.spawnImmediateCatnipAhead();
+      } else if (cardId === 'catnip_duration') {
+        this.catnipState.frenzyTimer = Math.max(this.catnipState.frenzyTimer, 3.0);
+      } else if (cardId === 'golden_fortune') {
+        this.upgradeUpcomingFishStallsToGolden(2);
+      }
+    }
+
+    if (!silent) {
+      this.audio.playBigHaul();
+      this.spawnBurst(this.catX, this.catY + 0.85, this.catZ, 'star', 12);
+      this.floatScore.show(
+        L(`习得「${spec.nameZh}」！`, `${spec.nameEn}!`),
+        this.catX,
+        this.catY + 1.55,
+        this.catZ,
+      );
+      this.emitToast(
+        L(`秘籍生效：${spec.nameZh} — ${spec.descZh}`, `${spec.nameEn}: ${spec.descEn}`),
+        'score',
+      );
+    }
+
+    this.syncEvolutionTier(!silent);
+    this.roguelikePickPending = false;
+    this.syncControlsForState();
+    this.hudDirty = true;
+    this.emitHud();
+  }
+
+  /** 为无尽 / 每日模式每存满 5 条鱼自动触发三选一弹窗（每次仅消耗 1 档，连跨多档由主循环落地检测逐次弹出） */
+  private maybeTriggerRoguelikeMilestone(): boolean {
+    if (!this.isEndlessMode()) return false;
+    if (this.loot.bankedFish < this.nextRoguelikeMilestoneFish) return false;
+    this.nextRoguelikeMilestoneFish += ROGUELIKE_FISH_MILESTONE;
+    const choices = rollRoguelikeChoices(this.activeCardStacks, Math.random, {
+      mode: this.gameMode,
+      hasTimer: false,
+      hasCatnip: true,
+      hasGoldenFish: true,
+    });
+    if (choices.length === 0) return false;
+    if (this.callbacks.onRequestRoguelikePick) {
+      this.roguelikePickPending = true;
+      this.syncControlsForState();
+      this.callbacks.onRequestRoguelikePick(choices, {
+        totalPicked: totalActiveCardCount(this.activeCardStacks),
+        bankedFish: this.loot.bankedFish,
+      });
+      this.emitHud();
+      return true;
+    }
+    return false;
+  }
+
+  startRun(levelOverride?: number, opts?: RunLaunchOptions): void {
     this.audio.unlock();
     if (this.phase === 'playing') return;
     this.clearStaleButtonFocus();
@@ -2704,9 +3117,11 @@ export class CatGoingOutGame {
     }
     const desiredLevel = levelOverride ?? prog?.currentLevel ?? this.currentLevelConfig.level;
     this.currentLevelConfig = getLevelConfig(desiredLevel);
+    this.configureRunModifiers({ blindboxCards: opts?.blindboxCards, dailySpecial: null });
 
     const fromTitle = this.phase === 'title';
     this.resetWorld('playing', fromTitle && !this.reducedMotion);
+    this.activateInitialRunPerks();
     if (fromTitle && !this.reducedMotion) {
       this.titleIntroTimer = 0.78;
       this.titleYawBlend = 1;
@@ -2720,8 +3135,8 @@ export class CatGoingOutGame {
     if (cfg.isTutorial) {
       this.emitToast(
         L(
-          '第 1 关：偷鱼上墙，踩中末拍 ↓，送回 1 条就过关！',
-          'Stage 1: Steal a fish, climb the wall and hit the final ↓ to bank it!',
+          '第 1 关：猫会自动前跑！按 A/← 靠左去鱼摊按 Space 偷鱼，再按 W 上墙送回！',
+          'Stage 1: Auto-running! Steer left (A/←) to the fish stall, press Space to steal, then W to climb!',
         ),
         'boost',
       );
@@ -2746,7 +3161,12 @@ export class CatGoingOutGame {
     this.emitHud();
   }
 
-  startEndlessRun(): void {
+  /** 揭幕后温和预热次级音轨，确保首屏网络专注主场景与墙面壁画 */
+  warmSecondaryAudio(): void {
+    this.audio.warmSecondaryAudio();
+  }
+
+  startEndlessRun(opts?: RunLaunchOptions): void {
     this.audio.unlock();
     if (this.phase === 'playing') return;
     this.clearStaleButtonFocus();
@@ -2757,10 +3177,15 @@ export class CatGoingOutGame {
     if (selected !== this.activeCatId) {
       this.setCat(selected, false);
     }
-    this.currentLevelConfig = ENDLESS_LEVEL_CONFIG;
+    const baseEndless = ENDLESS_LEVEL_CONFIG;
+    this.currentLevelConfig = opts?.dailySpecial?.theme.twinPatrolAlways
+      ? { ...baseEndless, doublePatrolLane: true, patrolCount: Math.max(4, baseEndless.patrolCount) }
+      : baseEndless;
+    this.configureRunModifiers(opts);
 
     const fromTitle = this.phase === 'title';
     this.resetWorld('playing', fromTitle && !this.reducedMotion);
+    this.activateInitialRunPerks();
     if (fromTitle && !this.reducedMotion) {
       this.titleIntroTimer = 0.78;
       this.titleYawBlend = 1;
@@ -2769,17 +3194,28 @@ export class CatGoingOutGame {
     }
     this.audio.startRunMusic(wallTickSeconds(this.currentLevelConfig.level));
     this.audio.playMeow('start', 0.08);
-    this.emitToast(
-      L(
-        '无限模式开启！速度会越来越快，尽可能多偷鲜鱼冲上排行榜！',
-        'Endless Rush! Speed keeps rising—snatch as many fish as you can!',
-      ),
-      'boost',
-    );
+    if (this.dailySpecial) {
+      const th = this.dailySpecial.theme;
+      this.emitToast(
+        L(
+          `肉鸽无限 · 今日特供「${th.nameZh}」！${th.subtitleZh}`,
+          `Endless · "${th.nameEn}": ${th.subtitleEn}`,
+        ),
+        'score',
+      );
+    } else {
+      this.emitToast(
+        L(
+          '无限肉鸽模式开启！每送回 5 条鱼可三选一【街头猫王秘籍】并进化！',
+          'Endless Roguelike! Bank every 5 fish to draft a Street King Card & evolve!',
+        ),
+        'boost',
+      );
+    }
     this.emitHud();
   }
 
-  restartRun(): void {
+  restartRun(opts?: RunLaunchOptions): void {
     this.audio.unlock();
     this.shopShowcase = false;
     this.inspectMode = null;
@@ -2787,19 +3223,29 @@ export class CatGoingOutGame {
     if (selected !== this.activeCatId) {
       this.setCat(selected, false);
     }
+    const nextDaily = opts?.dailySpecial !== undefined ? opts.dailySpecial : this.isEndlessMode() ? this.lastEndlessDailyConfig : null;
     if (this.isEndlessMode()) {
-      this.currentLevelConfig = ENDLESS_LEVEL_CONFIG;
+      this.currentLevelConfig = nextDaily?.theme.twinPatrolAlways
+        ? { ...ENDLESS_LEVEL_CONFIG, doublePatrolLane: true, patrolCount: Math.max(4, ENDLESS_LEVEL_CONFIG.patrolCount) }
+        : ENDLESS_LEVEL_CONFIG;
     }
+    this.configureRunModifiers({ blindboxCards: opts?.blindboxCards, dailySpecial: nextDaily });
     this.resetWorld('playing', false);
+    this.activateInitialRunPerks();
     this.audio.startRunMusic(wallTickSeconds(this.currentLevelConfig.level));
     this.audio.playMeow('start', 0.08);
     const cfg = this.currentLevelConfig;
     this.emitToast(
       this.isEndlessMode()
-        ? L(
-            '再冲无限模式！越跑越快，挑战更高的偷鱼纪录！',
-            'Endless Rush again! Beat your fish record as speed climbs!',
-          )
+        ? this.dailySpecial
+          ? L(
+              `再冲肉鸽无限 ·「${this.dailySpecial.theme.nameZh}」！满 5 鱼选秘籍突破纪录！`,
+              `Endless · "${this.dailySpecial.theme.nameEn}" again! Draft cards every 5 fish!`,
+            )
+          : L(
+              '再冲无限模式！越跑越快，挑战更高的偷鱼纪录！',
+              'Endless Rush again! Beat your fish record as speed climbs!',
+            )
         : cfg.isTutorial
           ? L('重练第 1 关：上墙，踩中末拍 ↓ 送回 1 条鱼！', 'Retry Stage 1: Bank a fish on the final ↓!')
           : cfg.isBossLevel
@@ -2821,10 +3267,10 @@ export class CatGoingOutGame {
     this.emitHud();
   }
 
-  startNextLevel(): void {
+  startNextLevel(opts?: RunLaunchOptions): void {
     this.gameMode = 'stage';
     const nextLv = Math.min(TOTAL_LEVELS, this.currentLevelConfig.level + 1);
-    this.startRun(nextLv);
+    this.startRun(nextLv, opts);
   }
 
   setUserPaused(paused: boolean): void {
@@ -2867,6 +3313,114 @@ export class CatGoingOutGame {
     this.returnToTitle();
   }
 
+  /** 看完激励视频后原地复活续关（每局仅限 1 次）：清除追兵、重置位置并提供 3 秒保护期，闯关额外 +20 秒。 */
+  reviveFromAd(): boolean {
+    if (this.phase !== 'gameover' || this.revivedThisRun) return false;
+    this.revivedThisRun = true;
+    this.reviveGraceTimer = 3.0;
+    this.creditedRun = false;
+
+    this.stopWallRhythm();
+    this.phase = 'playing';
+    this.caught = false;
+    this.caughtKind = undefined;
+    this.caughtReason = '';
+    this.stunned = false;
+    this.stunRemaining = 0;
+    this.electrocuted = false;
+    this.electrocuteTimer = 0;
+    this.electrocuteShockPhase = 0;
+    this.pendingElectrocuteSide = null;
+    this.pendingElectrifyWallSide = 'none';
+    this.pendingElectrifyDelay = -1;
+    this.hitStop = 0;
+    this.catchZoom = 0;
+    this.waitingClearHate = false;
+    this.clearHateWarned = false;
+    this.transitionActive = false;
+    this.transitionTimer = 0;
+    this.tableLeapStage = 'none';
+    this.tableLeapStall = null;
+    this.patrolContact = null;
+    this.pushedByPasserby = false;
+    this.pushBackOffset = 0;
+    this.onWall = false;
+    this.wallSide = 'none';
+    this.electricWallDashActive = false;
+    this.electricWallDashTimer = 0;
+    this.wallCombo = 0;
+    this.wallBoost = false;
+    this.wallBoostTimer = 0;
+    this.wallTapRate = 0;
+    this.snakeMorph = 0;
+    this.lightningLevel = 0;
+
+    this.resetChasers();
+    this.chaserHitGrace = Math.max(this.chaserHitGrace, 3.0);
+    for (const p of this.patrols) {
+      if (p.active && Math.abs(p.z - this.catZ) < 10) {
+        p.z = this.catZ - 14;
+        p.rig.root.position.z = p.z;
+      }
+    }
+    if (this.bossActive && this.bossRig) {
+      this.bossState = 'pursuit';
+      this.bossAttack = 'none';
+      if (this.isEndlessMode()) {
+        const layout = this.getEndlessBossLayout();
+        this.bossZ = Math.max(this.bossZ, this.catZ + layout.spawnOffsetZ);
+        this.bossEntryTimer = 2.4;
+        this.bossSpawnGrace = Math.max(this.bossSpawnGrace, 3.0);
+        this.bossPursuitRamp = 0;
+        this.bossAttackCooldown = Math.max(this.bossAttackCooldown, 4.2);
+      } else {
+        this.bossZ = Math.max(this.bossZ, this.catZ + 8.5);
+        this.bossAttackCooldown = 3.0;
+      }
+      this.bossChargeLaneRig.root.visible = false;
+      this.bossShockwaveRig.chargeAura.visible = false;
+      this.bossShockwaveRig.wallWarnLeft.visible = false;
+      this.bossShockwaveRig.wallWarnRight.visible = false;
+    }
+
+    this.catX = 0;
+    this.catY = 0;
+    this.catYaw = 0;
+    this.catRoll = 0;
+    this.cat.setElectrocute?.(0, 0, this.reduceFlashing);
+    this.cat.stunGroup.visible = false;
+    this.cat.boostTrail.visible = false;
+    this.cat.lightningGroup.visible = false;
+    this.catLightningArcs.root.visible = false;
+    this.cat.bodyGroup.visible = true;
+    this.cat.bodyGroup.scale.set(1, 1, 1);
+    this.cat.bodyGroup.rotation.set(0, 0, 0);
+    this.cat.root.position.set(this.catX, this.catY, this.catZ);
+    this.cat.root.rotation.set(0, 0, 0);
+    this.speed = this.isEndlessMode()
+      ? this.currentLevelConfig.baseSpeed * Math.max(1, this.speedMultiplier)
+      : this.currentLevelConfig.baseSpeed;
+
+    if (!this.isEndlessMode() && this.currentLevelConfig.timeLimitSec > 0) {
+      this.timeRemaining = Math.max(0, this.timeRemaining) + 20;
+      this.lastUrgentSec = -1;
+    }
+
+    this.audio.unlock();
+    this.audio.startRunMusic(wallTickSeconds(this.currentLevelConfig.level));
+    this.audio.playMeow('start', 0.08);
+    this.input.resetInputs();
+    this.syncControlsForState();
+    this.emitToast(
+      !this.isEndlessMode() && this.currentLevelConfig.timeLimitSec > 0
+        ? L('复活成功！追兵已清除，限时 +20 秒！', 'Revived! Chasers cleared & +20s!')
+        : L('复活成功！追兵已清除，继续冲刺！', 'Revived! Chasers cleared, keep dashing!'),
+      'boost',
+    );
+    this.emitHud();
+    return true;
+  }
+
   returnToTitle(): void {
     this.audio.unlock();
     this.shopShowcase = false;
@@ -2883,7 +3437,12 @@ export class CatGoingOutGame {
     this.audio.unlock();
     if (this.phase !== 'playing' || this.stunned || this.electrocuted || this.pendingElectrocuteSide !== null || this.levelClearPending) return;
     if (this.onWall) {
-      this.handleWallKey('down', this.audio.wallTime() - this.wallAudioOffsetSec);
+      if (this.electricWallDashActive) {
+        this.finishElectricWallDash('manual', this.elapsedMs);
+        return;
+      }
+      const wallTime = this.wallRun?.tutorialMode ? this.wallRun.time : this.audio.wallTime() - this.wallAudioOffsetSec;
+      this.handleWallKey('down', wallTime);
     } else if (!this.transitionActive || this.tableLeapStage === 'down') {
       this.tableLeapStage = 'none';
       this.tableLeapStall = null;
@@ -2894,7 +3453,14 @@ export class CatGoingOutGame {
   triggerWallKey(dir: WallKey): void {
     this.audio.unlock();
     if (this.phase !== 'playing' || this.stunned || this.electrocuted || this.pendingElectrocuteSide !== null || !this.onWall || this.levelClearPending) return;
-    this.handleWallKey(dir, this.audio.wallTime() - this.wallAudioOffsetSec);
+    if (this.electricWallDashActive) {
+      if (dir === 'down') {
+        this.finishElectricWallDash('manual', this.elapsedMs);
+      }
+      return;
+    }
+    const wallTime = this.wallRun?.tutorialMode ? this.wallRun.time : this.audio.wallTime() - this.wallAudioOffsetSec;
+    this.handleWallKey(dir, wallTime);
   }
 
   private resetWorld(nextPhase: GamePhase, preserveCamera = false): void {
@@ -2953,8 +3519,41 @@ export class CatGoingOutGame {
       p.rig.bodyGroup.rotation.set(0, 0, 0);
     }
 
+    this.goldenFishStolenCount = 0;
+    this.outrageCount = 0;
+    this.shockSurvivedCount = 0;
+    this.bestSingleHaulCount = 0;
+    this.outrageFeverTimer = 0;
+    this.outrageFeverFreezeTimer = 0;
+    this.autoSnatchCooldown = 0;
+    this.lastAutoSnatchStall = null;
+    this.firstFamilyMemoryEmitted = false;
+    this.wallGraceShieldCount = 0;
+    this.pendingBogoFish = 0;
+    if (nextPhase !== 'playing') {
+      this.activeCardStacks = {};
+      this.activeCardOrder = [];
+      this.roguelikePickPending = false;
+      this.dailySpecial = null;
+      this.dailyRng = null;
+      this.armorShieldCount = 0;
+      this.fishImmunityCharges = 0;
+      this.electricWallCharges = 0;
+      this.bonusTimeLimitSec = 0;
+      this.autoOrangeCooldown = 0;
+      this.evolutionTier = 0;
+      this.catEvolutionScale = 1.0;
+      this.cat.root.scale.setScalar(1.0);
+    }
+    this.vendorBarks.clear();
     this.loot.reset();
+    if (nextPhase === 'playing') {
+      this.runSeq += 1;
+    }
     this.creditedRun = false;
+    this.creditedNetFish = 0;
+    this.revivedThisRun = false;
+    this.reviveGraceTimer = 0;
     this.pendingBonusFish = 0;
     this.runBonusFishTotal = 0;
     this.runStunCount = 0;
@@ -2974,6 +3573,8 @@ export class CatGoingOutGame {
 
     this.onWall = false;
     this.wallSide = 'none';
+    this.electricWallDashActive = false;
+    this.electricWallDashTimer = 0;
     this.electrifiedWallSide = 'none';
     this.pendingElectrifyWallSide = 'none';
     this.pendingElectrifyDelay = -1;
@@ -3018,7 +3619,7 @@ export class CatGoingOutGame {
     this.hate = 0;
     this.escapedCount = 0;
     this.escapeProgress = 0;
-    this.timeRemaining = cfg.timeLimitSec;
+    this.timeRemaining = cfg.timeLimitSec > 0 ? cfg.timeLimitSec + this.bonusTimeLimitSec : 0;
     this.elapsedMs = 0;
     this.clearTimeMs = 0;
     const prog = this.callbacks.getProgress?.();
@@ -3187,8 +3788,14 @@ export class CatGoingOutGame {
     stall.frenzyFlipped = false;
     stall.frenzyFlipTime = 0;
     stall.frenzyFlipDir = sign;
+    stall.charmedCooldown = 0;
 
     if (stall.kind === 'fish' && allowGolden) {
+      const goldenBonusChance =
+        getTalentGoldenBonusChance(this.getShopTalents().golden_chance) +
+        this.getCardStack('golden_fortune') * 0.4 +
+        (this.dailySpecial?.theme.goldenFishBonusChance ?? 0);
+      const rng = this.dailyRng ?? Math.random;
       if (stall.planSeq === 0) {
         if (this.currentLevelConfig.hasGoldenFish) {
           this.fishStallSpawnCounter += 1;
@@ -3196,11 +3803,14 @@ export class CatGoingOutGame {
         stall.isGoldenFish = Boolean(stall.planFirstGolden);
       } else if (this.currentLevelConfig.hasGoldenFish) {
         this.fishStallSpawnCounter += 1;
-        // 第 5~10 关每第 3 个鱼摊（及黄金鱼潮期间 75% 概率）刷出「双倍大金鱼」
+        // 第 5~10 关与无限模式每第 3 个鱼摊（及黄金鱼潮期间 75% 概率）刷出「双倍大金鱼」，再叠加天赋/卡牌/每日特供加成
         const rushActive = this.goldenRushTimer > 0;
-        if (rushActive ? this.fishStallSpawnCounter % 4 !== 0 : this.fishStallSpawnCounter % 3 === 0) {
+        const baseGold = rushActive ? this.fishStallSpawnCounter % 4 !== 0 : this.fishStallSpawnCounter % 3 === 0;
+        if (baseGold || (goldenBonusChance > 0 && rng() < goldenBonusChance)) {
           stall.isGoldenFish = true;
         }
+      } else if (!this.currentLevelConfig.isTutorial && goldenBonusChance > 0 && rng() < goldenBonusChance) {
+        stall.isGoldenFish = true;
       }
     }
 
@@ -3215,10 +3825,10 @@ export class CatGoingOutGame {
     rig.stolenFish.scale.setScalar(stall.isGoldenFish ? 1.88 : 1.38);
     rig.root.userData.propsVisible = true;
     for (const slot of rig.spilledFish) {
-      slot.mesh.visible = true;
       slot.mesh.position.copy(slot.restPos);
       slot.mesh.rotation.set(0, slot.restRotY, slot.restRotZ);
     }
+    rig.setSpilledVisualMode(false);
     // 去掉鱼摊前面地面圆圈，保持清爽街巷观感
     rig.baitRing.visible = false;
     // 金鱼靠货盘临街一侧，侧身面向来路，棚檐和近端摊主不会挡住整条鱼。
@@ -3251,6 +3861,52 @@ export class CatGoingOutGame {
     rig.bodyGroup.position.set(0, 0, 0); rig.bodyGroup.scale.setScalar(1); rig.bodyGroup.rotation.set(0, 0, 0);
   }
 
+  /** 轻松跑酷 / 顺手牵鱼卡 / 云朵吸鱼光环：地面贴近鱼摊免按上桌直接顺手入嘴 */
+  private performQuickAutoFishSnatch(stall: StallEntity, hasAutoCard: boolean, isMagnet: boolean): void {
+    stall.intact = false;
+    stall.stallRig.stolenFish.visible = false;
+    stall.stallRig.baitRing.visible = false;
+    stall.spillActive = true;
+    stall.spillTime = 0;
+    this.spilledStalls += 1;
+
+    this.provokeStall(stall);
+    const x = stall.stallRig.root.position.x;
+    const stallPan = this.panFromWorldX(x);
+    this.audio.playVendorAlert(stallPan);
+    this.loot.push(stall.isGoldenFish ? 'gold' : 'fish');
+    this.fishStolen++;
+    if (stall.isGoldenFish) this.goldenFishStolenCount++;
+    this.audio.playFishSteal(stallPan);
+    this.spawnBurst(x, 1.35, stall.z, 'fish', stall.isGoldenFish ? 14 : 8);
+    this.floatScore.show(
+      stall.isGoldenFish
+        ? L(isMagnet ? '吸金鱼 +2' : '顺金鱼 +2', '+2')
+        : L(isMagnet ? '吸鱼 +1' : '顺鱼 +1', '+1'),
+      x,
+      1.65,
+      stall.z,
+    );
+    this.vendorBarks.trigger(stall.isGoldenFish ? 'steal_gold' : 'steal_fish', stall.vendorX, 0, stall.vendorZ);
+    this.mouthFishPop = 0;
+    this.cat.setMouthItem(this.loot.top);
+    this.kickSquash(-0.07, 3.2);
+    if (hasAutoCard) {
+      this.perfectDashTimer = Math.max(this.perfectDashTimer, 0.7);
+    }
+    if (this.getCardStack('orange_cannon') > 0) {
+      this.launchAutoOrangeCounter(x, stall.z);
+    }
+    this.applyBuyOneGetOneFishBonus(x, stall.z, stall.isGoldenFish ? 2 : 1);
+    if (this.isOutrageActive()) {
+      this.outrageAlertSfxCooldown = Math.max(this.outrageAlertSfxCooldown, 0.2);
+      this.updateOutrageAggro();
+    }
+    this.syncControlsForState();
+    this.hudDirty = true;
+    this.emitHud();
+  }
+
   private startTableSteal(stall: StallEntity): void {
     const sign = stall.side === 'left' ? -1 : 1;
     this.tableLeapStage = 'up';
@@ -3279,6 +3935,7 @@ export class CatGoingOutGame {
     // 跳上桌面都会把货盘踩翻滚落满地
     stall.spillActive = true;
     stall.spillTime = 0;
+    stall.stallRig.setSpilledVisualMode(true);
     this.spilledStalls += 1;
 
     this.provokeStall(stall);
@@ -3289,14 +3946,21 @@ export class CatGoingOutGame {
     if (stall.kind === 'fish') {
       this.loot.push(stall.isGoldenFish ? 'gold' : 'fish');
       this.fishStolen++;
+      if (stall.isGoldenFish) this.goldenFishStolenCount++;
       if (this.fishStolen === 1 && this.currentLevelConfig.isTutorial) this.choiceRemaining = 5;
       this.audio.playFishSteal(stallPan);
       this.spawnBurst(x, 1.35, stall.z, 'fish', stall.isGoldenFish ? 14 : 8);
       this.floatScore.show(stall.isGoldenFish ? '+2' : '+1', x, 1.65, stall.z);
+      this.vendorBarks.trigger(stall.isGoldenFish ? 'steal_gold' : 'steal_fish', stall.vendorX, 0, stall.vendorZ);
+      if (this.getCardStack('orange_cannon') > 0) {
+        this.launchAutoOrangeCounter(x, stall.z);
+      }
+      this.applyBuyOneGetOneFishBonus(x, stall.z, stall.isGoldenFish ? 2 : 1);
     } else {
       if (stall.kind === 'bakery') {
         this.loot.push('bread');
         this.emitToast(L('叼到面包！下次被抓时，摊主拿走面包就不追了。', 'Bread on top! The next vendor to catch you stops for a snack.'), 'boost');
+        this.vendorBarks.trigger('steal_bread', stall.vendorX, 0, stall.vendorZ);
       } else {
         this.wrongStallsHit++;
       }
@@ -3333,6 +3997,21 @@ export class CatGoingOutGame {
   }
 
   private jumpToWall(): void {
+    if (
+      this.currentLevelConfig.isTutorial &&
+      this.fishStolen === 0 &&
+      this.loot.count === 0 &&
+      this.loot.bankedFish === 0
+    ) {
+      this.emitToast(
+        L(
+          '先靠左到鱼摊旁按 Space 偷到第 1 条鱼，再按 W / ↑ 上墙送回哦！',
+          'Steer left to a fish stall and press Space first, then climb with W / ↑!',
+        ),
+        'boost',
+      );
+      return;
+    }
     const moveDir = this.input.horizontal('move');
     const side: 'left' | 'right' =
       moveDir < -0.2 ? 'left' : moveDir > 0.2 ? 'right' : this.catX <= 0 ? 'left' : 'right';
@@ -3349,23 +4028,86 @@ export class CatGoingOutGame {
       }
     }
 
-    // 跳向已通电的围墙时：扑到带电栏杆处立即触电变身卡通猫骨并摔落眩晕
+    // 跳向已通电的围墙时：若有带电上墙次数则直接化身闪电沿栏杆左右加速（最长 3 秒，可随时下墙存鱼）；若有飞檐护盾则消耗 1 层免伤断电；否则触电
     if (side === this.electrifiedWallSide) {
-      this.pendingElectrocuteSide = side;
-      this.transitionActive = true;
-      this.transitionTimer = 0;
-      this.transitionDuration = 0.22;
-      this.transStartX = this.catX;
-      this.transStartY = this.catY;
-      this.transEndX = sign * (WORLD_METRICS.WALL_CENTER_X - 0.36);
-      this.transEndY = WORLD_METRICS.WALL_TOP_Y + 0.28;
-      this.transArcHeight = 1.05;
-      this.audio.playJumpWall();
-      this.kickSquash(-0.15, 5.8);
-      this.spawnBurst(this.catX, this.catY + 0.35, this.catZ, 'boost', 6);
-      this.syncControlsForState();
-      this.emitHud();
-      return;
+      if (this.electricWallCharges > 0) {
+        this.electricWallCharges -= 1;
+        this.electrifiedWallSide = 'none';
+        this.pendingElectrocuteSide = null;
+        this.pendingElectrifyWallSide = 'none';
+        this.pendingElectrifyDelay = -1;
+        this.wallElectricArcs.update('none', this.cameraAnchorZ, this.idleTime, this.reduceFlashing);
+        this.stopWallRhythm();
+
+        this.onWall = true;
+        this.wallSide = side;
+        this.electricWallDashActive = true;
+        this.electricWallDashTimer = 3.0;
+        this.wallCombo = 5;
+        this.wallBoost = true;
+        this.wallBoostTimer = 3.5;
+        this.wallTapRate = 8.0;
+        this.snakeMorph = 1;
+        this.lightningLevel = 1;
+        this.snakeOffset = 0;
+        this.snakeTargetOffset = 0;
+        const planSpec = this.buildCurrentWallPlanSpec();
+        this.electricWallCruiseSpeed = planSpec.plannedWallSpeed * 1.42;
+        this.speed = this.electricWallCruiseSpeed;
+        this.shockSurvivedCount += 1;
+
+        this.transitionActive = true;
+        this.transitionTimer = 0;
+        this.transitionDuration = 0.22;
+        this.transStartX = this.catX;
+        this.transStartY = this.catY;
+        this.transEndX = sign * WORLD_METRICS.WALL_CENTER_X;
+        this.transEndY = WORLD_METRICS.WALL_TOP_Y;
+        this.transArcHeight = 1.18;
+
+        this.audio.playJumpWall();
+        this.audio.playLightningTransform();
+        this.kickSquash(-0.16, 6.2);
+        this.shake.add(0.26);
+        this.spawnBurst(sign * WORLD_METRICS.WALL_CENTER_X, WORLD_METRICS.WALL_TOP_Y + 0.5, this.catZ, 'lightning', 18);
+        this.floatScore.show(
+          L(`带电闪电冲刺！(剩${this.electricWallCharges}次)`, `VOLT WALL DASH! (${this.electricWallCharges} left)`),
+          sign * WORLD_METRICS.WALL_CENTER_X,
+          WORLD_METRICS.WALL_TOP_Y + 1.4,
+          this.catZ,
+        );
+        this.emitToast(
+          L(
+            '带电上墙触发！化身闪电沿栏杆左右疾驰（最长 3 秒），随时按 ↓ / S 下墙存鱼！',
+            'Electric Wall Dash! 3s lightning weave—press ↓ / S anytime to drop & bank!',
+          ),
+          'score',
+          true,
+        );
+        this.syncControlsForState();
+        this.emitHud();
+        return;
+      } else if (this.consumeWallGraceShield(sign * WORLD_METRICS.WALL_CENTER_X, WORLD_METRICS.WALL_TOP_Y + 0.5)) {
+        this.electrifiedWallSide = 'none';
+        this.wallElectricArcs.update('none', this.cameraAnchorZ, this.idleTime, this.reduceFlashing);
+        this.emitToast(L('飞檐身法轻点断电！免晕安稳上墙！', 'Roof Acrobat discharged the electric wall cleanly!'), 'boost');
+      } else {
+        this.pendingElectrocuteSide = side;
+        this.transitionActive = true;
+        this.transitionTimer = 0;
+        this.transitionDuration = 0.22;
+        this.transStartX = this.catX;
+        this.transStartY = this.catY;
+        this.transEndX = sign * (WORLD_METRICS.WALL_CENTER_X - 0.36);
+        this.transEndY = WORLD_METRICS.WALL_TOP_Y + 0.28;
+        this.transArcHeight = 1.05;
+        this.audio.playJumpWall();
+        this.kickSquash(-0.15, 5.8);
+        this.spawnBurst(this.catX, this.catY + 0.35, this.catZ, 'boost', 6);
+        this.syncControlsForState();
+        this.emitHud();
+        return;
+      }
     }
 
     // 上墙到另一边安全围墙时，原带电围墙电流立刻消失
@@ -3385,12 +4127,20 @@ export class CatGoingOutGame {
 
     this.onWall = true;
     this.wallSide = side;
+    this.electricWallDashActive = false;
+    this.electricWallDashTimer = 0;
+    const climbPerk = getCatDefinition(this.activeCatId).perk;
+    this.wallGraceShieldCount = climbPerk.wallGraceShield ?? 0;
+    if (this.chasers.length > 0 && !this.currentLevelConfig.isTutorial) {
+      const nearestC = this.chasers.find((ch) => ch.mode === 'pursuit' && !this.isVendorOffScreen(ch));
+      if (nearestC) this.vendorBarks.trigger('wall_escape', nearestC.x, 0, nearestC.z);
+    }
     this.wallCombo = 0;
     this.wallBoost = false;
     this.wallBoostTimer = 0;
     this.wallTapRate = 0;
     this.lastWallTapTime = -10;
-    this.snakeOffset = this.snakeTargetOffset = 0.45;
+    this.snakeOffset = this.snakeTargetOffset = -sign * 0.44;
     const wallStartZ = this.catZ;
     const planSpec = this.buildCurrentWallPlanSpec();
     this.wallPlanQueue.syncSpecIfChanged(planSpec);
@@ -3541,10 +4291,13 @@ export class CatGoingOutGame {
     this.transitionTimer = 0;
     this.onWall = false;
     this.wallSide = 'none';
+    this.electricWallDashActive = false;
+    this.electricWallDashTimer = 0;
     this.electrifiedWallSide = side;
 
     this.electrocuted = true;
     this.shockedThisRun = true;
+    this.shockSurvivedCount += 1;
     this.runHitCount++;
     this.electrocuteTimer = 0.58;
     this.electrocuteSide = side;
@@ -3552,7 +4305,8 @@ export class CatGoingOutGame {
     this.electrocuteSparkTimer = 0;
     this.speed = 1.8;
 
-    const lost = this.loot.dropTopItem();
+    const immunityBlocked = this.loot.fishCount > 0 && this.tryConsumeFishImmunity(sign * WORLD_METRICS.WALL_CENTER_X);
+    const lost = immunityBlocked ? null : this.loot.dropTopItem();
     this.recordDroppedItem(lost);
     if (lost) {
       this.mouthFishPop = 1;
@@ -3597,6 +4351,8 @@ export class CatGoingOutGame {
     const sign = this.wallSide === 'left' ? -1 : 1;
     this.onWall = false;
     this.wallSide = 'none';
+    this.electricWallDashActive = false;
+    this.electricWallDashTimer = 0;
     this.tableHopCount = 0;
     this.hopTableBufferTimer = 0;
     this.climbWallBufferTimer = 0;
@@ -3646,97 +4402,302 @@ export class CatGoingOutGame {
     for (const obs of this.wallObstacles) obs.active = obs.mesh.visible = false;
   }
 
-  /** 长帧跨过横栏和末拍时，先判定猫是否已经撞栏。 */
-  private finishWallPhrase(time: number, result: 'hit' | 'miss', elapsedOnPress = this.elapsedMs): void {
-    if (!this.wallRun) return;
-    this.wallRun.time = time;
-    this.updateWallObstacles();
-    if (!this.onWall) return;
-    if (result === 'hit') {
-      // 最早可在拍前 160ms 按中，给录音的末拍重音留出发声时间。
-      const notes = this.wallRun.notes;
-      const wasPerfectWall = this.wallRun.missCount === 0 && notes.length >= 3;
-      this.stopWallRhythm(Math.max(0, notes[notes.length - 1].time - time) + 0.18);
-      this.audio.playWallFinish();
-      // 闯关与无限模式都存鱼：闯关用存鱼数过关，无限模式只累计条数，并连同面包一起清空嘴部。
-      const clearedBread = this.loot.breadCount;
-      const count = this.loot.bankFish();
-      this.cat.setMouthItem(this.loot.top);
-      if (count > 0 || clearedBread > 0) this.hudDirty = true;
-      let delivery: HudSnapshot['bankDelivery'] = null;
-      if (count > 0) {
-        this.cat.mouthFish.getWorldPosition(this.projVec).project(this.camera);
-        delivery = {
-          total: this.loot.bankedFish, count,
-          originX: (this.projVec.x + 1) / 2, originY: (1 - this.projVec.y) / 2,
-        };
-        this.mouthOpen = Math.max(this.mouthOpen, 0.7);
-        this.cat.setMouthOpen?.(this.mouthOpen);
+  /** 消耗 1 次飞檐身法护身（栗子 / 弹簧肉垫卡），免于横栏或通电失误并保留连击 */
+  private consumeWallGraceShield(x: number, y: number): boolean {
+    if (this.wallGraceShieldCount <= 0) return false;
+    this.wallGraceShieldCount -= 1;
+    this.audio.playPerfectWall();
+    this.spawnBurst(x, y, this.catZ, 'boost', 10);
+    this.floatScore.show(L('飞檐护身！', 'ACROBAT SAVE!'), x, y + 0.9, this.catZ);
+    this.hudDirty = true;
+    return true;
+  }
 
-        // 单趟连送 ≥2 条鱼额外赠送猫舍鲜鱼赏金（随终局统一结算入账；闯关中途退出随本局鲜鱼一并丢失）
-        if (count >= 2) {
-          const bonus = count >= 5 ? 5 : count >= 4 ? 3 : count - 1;
-          this.pendingBonusFish += bonus;
-          this.runBonusFishTotal += bonus;
-          this.hudDirty = true;
-          this.audio.playBigHaul();
-          this.floatScore.show(L(`大丰收 +${bonus}`, `BIG HAUL +${bonus}`), this.catX, this.catY + 1.55, this.catZ - 0.5);
-          this.spawnBurst(this.catX, this.catY + 0.9, this.catZ, 'star', 10, { jitter: 0.45 });
-          this.emitToast(
-            this.isEndlessMode()
-              ? L(
-                  `一趟连送 ${count} 条！本局结算额外赏金 +${bonus} 条鱼！`,
-                  `Big Haul (${count} fish)! +${bonus} bonus fish on run settle!`,
-                )
-              : L(
-                  `一趟连送 ${count} 条！过关后额外赏金 +${bonus} 条鱼！`,
-                  `Big Haul (${count} fish)! +${bonus} bonus fish on stage clear!`,
-                ),
-            'score',
-          );
-          if (count >= 3) {
-            this.callbacks.onAchievementUnlock?.('big_haul');
-          }
-        }
-      } else if (clearedBread > 0) {
-        this.emitToast(
-          L('下墙清空了嘴里的面包，空出嘴继续偷鱼吧！', 'Bread cleared on drop — mouth is free to steal fish!'),
-          'boost',
+  /**
+   * 提前或未按完前序所有拍点时安全下墙：
+   * - 绝不眩晕、绝不掉鱼，嘴里的鱼和面包原样保留在口中（方便继续去偷更多鱼）；
+   * - 不会提前存鱼，也不会在第 10 关提前扣总管血量；唯有完整跑完墙头按键才存鱼扣血。
+   */
+  private dropWallEarlyKeepFish(reason: 'early_manual' | 'incomplete_notes'): void {
+    const run = this.wallRun;
+    if (!run) return;
+    if (run.guidePauseKind !== 'none') {
+      run.guidePauseKind = 'none';
+      this.audio.setWallDjWaiting(false);
+      this.audio.setWallDjFrozen(false);
+    }
+    this.guideTimeScale = 1;
+    if (run.ropePhase === 'holding' || run.ropeCrossing) {
+      run.ropePhase = 'aborted';
+      run.ropeCrossing = false;
+      run.ropeHoldKey = null;
+      run.hudHeldKey = null;
+      const sideSign = this.wallSide === 'right' ? 1 : -1;
+      this.catX = sideSign * WORLD_METRICS.WALL_CENTER_X;
+      this.catY = WORLD_METRICS.WALL_TOP_Y;
+    }
+    this.stopWallRhythm(0.08);
+    this.dropFromWall(null);
+    this.floatScore.show(
+      L('保鱼下墙！', 'FISH KEPT!'),
+      this.catX,
+      1.75,
+      this.catZ - 0.8,
+    );
+    this.emitToast(
+      reason === 'early_manual'
+        ? L(
+            '提前安全下墙（不眩晕）！嘴中鲜鱼已保留，按完墙头全部节拍下墙才存鱼哦！',
+            'Dropped early (no stun) — fish kept! Finish all wall beats to bank!',
+          )
+        : L(
+            '前面节拍未按完（不眩晕），鲜鱼保留在嘴里！下次按完所有按键即可存鱼！',
+            'Wall beats incomplete — fish kept safely in mouth! Hit all beats to bank!',
+          ),
+      'boost',
+    );
+  }
+
+  /** 长帧跨过横栏和末拍时，先判定猫是否已经撞栏。仅当按完前序全部按键到达末尾才存鱼扣血！ */
+  private finishWallPhrase(
+    time: number,
+    result: 'hit' | 'safe_auto',
+    elapsedOnPress = this.elapsedMs,
+    skipObstacleCheck = false,
+  ): void {
+    if (!this.wallRun) return;
+    const run = this.wallRun;
+    if (run.guidePauseKind !== 'none') {
+      run.guidePauseKind = 'none';
+      this.audio.setWallDjWaiting(false);
+      this.audio.setWallDjFrozen(false);
+    }
+    if (run.ropePhase === 'holding' || run.ropeCrossing) {
+      run.ropePhase = 'aborted';
+      run.ropeCrossing = false;
+      run.ropeHoldKey = null;
+      run.hudHeldKey = null;
+      const sideSign = this.wallSide === 'right' ? 1 : -1;
+      this.catX = sideSign * WORLD_METRICS.WALL_CENTER_X;
+      this.catY = WORLD_METRICS.WALL_TOP_Y;
+    }
+    run.time = time;
+    if (!skipObstacleCheck) {
+      this.updateWallObstacles();
+      if (!this.onWall) return;
+    }
+
+    const notes = this.wallRun.notes;
+    const preciseDrop = result === 'hit';
+    const wasPerfectWall = preciseDrop && this.wallRun.missCount === 0 && notes.length >= 3;
+    const wasOutrageOnBank =
+      (this.stealLimitReached || this.loot.count >= 2) && this.activeChaserCount > 0;
+    const hadGolden = this.loot.hasGoldenFish;
+
+    this.stopWallRhythm(Math.max(0, notes[notes.length - 1].time - time) + 0.18);
+    this.audio.playWallFinish();
+    // 闯关与无限模式都保底存鱼：闯关用存鱼数过关，无限模式累计条数并检查 5 鱼肉鸽三选一，连同面包一起清空嘴部。
+    const clearedBread = this.loot.breadCount;
+    const count = this.loot.bankFish();
+    const bogoSettlement = settleWallBankWithBogo({
+      mouthBankedFish: count,
+      pendingBogoFish: this.pendingBogoFish,
+      isBossLevel: Boolean(this.currentLevelConfig.isBossLevel),
+      hasBogoCard: this.getCardStack('buy_one_get_one') > 0,
+    });
+    const bogoExtra = bogoSettlement.directBogoFish;
+    this.pendingBogoFish = 0;
+    if (bogoExtra > 0) {
+      this.loot.addDirectBankedFish(bogoExtra);
+      this.runBonusFishTotal += bogoExtra;
+    }
+    const bankedThisDrop = bogoSettlement.bankedThisDrop;
+    if (bankedThisDrop > this.bestSingleHaulCount) {
+      this.bestSingleHaulCount = bankedThisDrop;
+    }
+    this.cat.setMouthItem(this.loot.top);
+    if (count > 0 || clearedBread > 0) this.hudDirty = true;
+
+    let delivery: HudSnapshot['bankDelivery'] = null;
+    const perk = getCatDefinition(this.activeCatId).perk;
+    const talents = this.getShopTalents();
+
+    if (count > 0) {
+      if (this.currentLevelConfig.level === 1 && !this.firstFamilyMemoryEmitted) {
+        this.firstFamilyMemoryEmitted = true;
+        this.callbacks.onFamilyMemoryStep?.(1);
+      }
+      this.cat.mouthFish.getWorldPosition(this.projVec).project(this.camera);
+      delivery = {
+        total: this.loot.bankedFish,
+        count: bankedThisDrop,
+        originX: (this.projVec.x + 1) / 2,
+        originY: (1 - this.projVec.y) / 2,
+      };
+      this.mouthOpen = Math.max(this.mouthOpen, 0.7);
+      this.cat.setMouthOpen?.(this.mouthOpen);
+
+      if (!this.currentLevelConfig.isBossLevel && bogoExtra > 0) {
+        this.spawnBurst(this.catX, this.catY + 0.85, this.catZ, 'fish', 8);
+        this.floatScore.show(
+          L(`吃一送一 +${bogoExtra}鱼！`, `BOGO +${bogoExtra} FISH!`),
+          this.catX,
+          this.catY + 1.85,
+          this.catZ - 0.3,
         );
       }
-      // 第 10 关由送回鲜鱼扣总管血量；普通闯关按存鱼达标过关；无限模式只累计条数。
-      if (count > 0 && this.currentLevelConfig.isBossLevel) {
-        this.damageBossByBankedFish(count, elapsedOnPress);
+
+      // 计算基础连送赏金 + 柚子贪吃额外赏 + 猫舍天赋 + 金鱼招财猫 + 精准全中额外 +1 + 满载地震波 / Outrage Fever 翻倍
+      let bonus = bankedThisDrop >= 2 ? (bankedThisDrop >= 5 ? 5 : bankedThisDrop >= 4 ? 3 : bankedThisDrop - 1) : 0;
+      if (bankedThisDrop >= 2) {
+        bonus += perk.multiBankBonusFish ?? 0;
+        bonus += getTalentBountyExtra(talents.bounty_plus);
       }
-      const won =
-        !this.isEndlessMode() &&
-        (this.currentLevelConfig.isBossLevel
-          ? this.bossHp <= 0
-          : count > 0 && this.loot.bankedFish >= this.currentLevelConfig.targetFish);
-      if (won) {
-        this.elapsedMs = elapsedOnPress;
-        this.timeRemaining = Math.max(
-          0,
-          this.currentLevelConfig.timeLimitSec > 0 ? this.currentLevelConfig.timeLimitSec - elapsedOnPress / 1000 : 0,
-        );
-      }
-      this.dropFromWall(delivery);
-      if (wasPerfectWall && !won) {
-        const perk = getCatDefinition(this.activeCatId).perk;
-        this.perfectDashTimer = 1.5 + perk.perfectDashBonusSec;
-        this.audio.playPerfectWall();
-        this.floatScore.show(L('完美上墙！', 'PERFECT WALL!'), this.catX, 1.8, this.catZ - 1.0);
-        this.spawnBurst(this.catX, 0.65, this.catZ, 'lightning', 12);
-        this.emitToast(
-          L('完美墙头零失误！获得余电疾跑冲刺！', 'Purrfect Wall Run! Post-drop sprint boost!'),
-          'boost',
-        );
+      if (hadGolden && this.getCardStack('golden_fortune') > 0) {
+        bonus += this.getCardStack('golden_fortune');
       }
       if (wasPerfectWall) {
-        this.callbacks.onAchievementUnlock?.('perfect_wall');
+        bonus += 1;
       }
-      if (won) this.beginLevelClear();
-    } else this.triggerWallStun('missedDrop');
+
+      const triggerFever = bankedThisDrop >= 2 && wasOutrageOnBank;
+
+      if (triggerFever) {
+        bonus = Math.max(3, bonus * 2);
+        this.triggerOutrageFeverShowdown(true);
+      }
+
+      if (bonus > 0) {
+        this.pendingBonusFish += bonus;
+        this.runBonusFishTotal += bonus;
+        this.hudDirty = true;
+        this.audio.playBigHaul();
+        this.floatScore.show(
+          triggerFever
+            ? L(`传说爆发！赏金 +${bonus} 鱼`, `OUTRAGE FEVER +${bonus}!`)
+            : L(`大丰收 +${bonus}`, `BIG HAUL +${bonus}`),
+          this.catX,
+          this.catY + 1.55,
+          this.catZ - 0.5,
+        );
+        this.spawnBurst(this.catX, this.catY + 0.9, this.catZ, 'star', triggerFever ? 18 : 10, { jitter: 0.55 });
+        this.emitToast(
+          triggerFever
+            ? L(
+                `街巷传说爆发！甩翻追兵且天降赏金 +${bonus} 条鱼！`,
+                `Outrage Fever! Chasers wiped out & +${bonus} bonus fish!`,
+              )
+            : this.isEndlessMode()
+              ? L(
+                  `一趟连送 ${bankedThisDrop} 条！本局额外赏金 +${bonus} 条鱼！`,
+                  `Big Haul (${bankedThisDrop} fish)! +${bonus} bonus fish on run settle!`,
+                )
+              : L(
+                  `一趟连送 ${bankedThisDrop} 条！过关额外赏金 +${bonus} 条鱼！`,
+                  `Big Haul (${bankedThisDrop} fish)! +${bonus} bonus fish on stage clear!`,
+                ),
+          'score',
+        );
+        if (bankedThisDrop >= 3) {
+          this.callbacks.onAchievementUnlock?.('big_haul');
+        }
+      }
+    } else if (clearedBread > 0) {
+      this.emitToast(
+        L('下墙清空了嘴里的面包，空出嘴继续偷鱼吧！', 'Bread cleared on drop — mouth is free to steal fish!'),
+        'boost',
+      );
+    }
+
+    // 第 10 关由完整下墙存鱼扣总管血量（「吃一送一」下墙额外 +1 伤害，霸体期间可扣血但不打断施法）
+    let bossBlockedDamage = false;
+    if (bogoSettlement.bossDamage > 0) {
+      bossBlockedDamage = !this.damageBossByBankedFish(bogoSettlement.bossDamage, elapsedOnPress);
+      if (bossBlockedDamage) {
+        delivery = null;
+      }
+    }
+    const won =
+      !this.isEndlessMode() &&
+      (this.currentLevelConfig.isBossLevel
+        ? this.bossHp <= 0
+        : count > 0 && this.loot.bankedFish >= this.currentLevelConfig.targetFish);
+    if (won) {
+      this.elapsedMs = elapsedOnPress;
+      this.timeRemaining = Math.max(
+        0,
+        this.currentLevelConfig.timeLimitSec > 0
+          ? this.currentLevelConfig.timeLimitSec + this.bonusTimeLimitSec - elapsedOnPress / 1000
+          : 0,
+      );
+    }
+
+    this.dropFromWall(delivery);
+
+    if (preciseDrop && !won) {
+      this.perfectDashTimer = Math.max(
+        this.perfectDashTimer,
+        (wasPerfectWall ? 1.55 : 0.72) + perk.perfectDashBonusSec,
+      );
+      this.audio.playPerfectWall();
+      this.floatScore.show(
+        wasPerfectWall ? L('完美飞跃冲刺！', 'PURRFECT SPRINT!') : L('踩准飞跃！', 'BOOST DROP!'),
+        this.catX,
+        1.8,
+        this.catZ - 1.0,
+      );
+      this.spawnBurst(this.catX, 0.65, this.catZ, 'lightning', wasPerfectWall ? 14 : 7);
+      if (wasPerfectWall && !bossBlockedDamage) {
+        this.emitToast(
+          L('全拍零失误！获得余电疾跑冲刺 + 赏金加成！', 'Purrfect Wall Run! Post-drop sprint boost + bonus!'),
+          'boost',
+        );
+      }
+    } else if (!preciseDrop && count > 0 && !won && !bossBlockedDamage) {
+      this.emitToast(
+        L('已保底安全存鱼！踩准末拍 ↓ 可享飞跃冲刺与额外赏金', 'Fish banked safely! Hit final ↓ next time for sprint & bonus!'),
+        'boost',
+      );
+    }
+
+    if (wasPerfectWall) {
+      this.callbacks.onAchievementUnlock?.('perfect_wall');
+    }
+    if (won) {
+      this.beginLevelClear();
+      return;
+    }
+    if (count > 0) {
+      this.maybeTriggerRoguelikeMilestone();
+    }
+  }
+
+  /** Outrage Fever / 满载地震波：高潮时刻扑倒全部贴身追兵、爆出漫天小鱼粒子雨与短促微距定格 */
+  private triggerOutrageFeverShowdown(isFullOutrage: boolean): void {
+    if (isFullOutrage) {
+      this.outrageFeverTimer = 2.0;
+      this.outrageFeverFreezeTimer = 0.42;
+      if (!this.reduceFlashing && this.cameraShakeEnabled) {
+        this.hitStop = Math.max(this.hitStop, 0.08);
+      }
+    }
+    this.shake.add(isFullOutrage ? 0.45 : 0.32);
+    this.spawnBurst(this.catX, 1.35, this.catZ, 'fish', isFullOutrage ? 26 : 16, { jitter: 1.6, speedScale: 1.2 });
+    this.spawnBurst(this.catX, 0.65, this.catZ, 'dust', 16, { ring: true, speedScale: 1.25 });
+
+    let barkSent = false;
+    const waveRadius = isFullOutrage ? 14.5 : 16.5;
+    for (const c of this.chasers) {
+      if (c.mode === 'settled') continue;
+      if (Math.hypot(c.x - this.catX, c.z - this.catZ) > waveRadius) continue;
+      c.feverFallTimer = isFullOutrage ? 2.4 : 2.1;
+      c.z += 2.6;
+      this.cancelWindupNetForChaser(c);
+      if (!barkSent && !this.isVendorOffScreen(c)) {
+        barkSent = true;
+        this.vendorBarks.trigger('outrage_fever_fall', c.x, 0, c.z, { force: true, durationSec: 2.1 });
+      }
+    }
   }
 
   private effectiveWallWindow(): number {
@@ -3803,6 +4764,10 @@ export class CatGoingOutGame {
     this.runBonusFishTotal += 1;
     this.floatScore.show(L('走绳加鱼 +1', 'ROPE FISH +1'), this.catX, this.catY + 1.25, this.catZ - 0.5);
     this.spawnBurst(this.catX, this.catY + 0.45, this.catZ, 'fish', 7);
+    const ropeWitness = this.chasers.find((ch) => ch.mode !== 'settled' && !this.isVendorOffScreen(ch));
+    if (ropeWitness) {
+      this.vendorBarks.trigger('rope_walk', ropeWitness.x, 0, ropeWitness.z);
+    }
     this.emitToast(
       L('晾衣绳跨街成功！抖落晒干小鱼 +1，对侧电流已消散！', 'Crossed on the clothesline! +1 dried fish and opposite wall discharged!'),
       'score',
@@ -3886,12 +4851,22 @@ export class CatGoingOutGame {
         this.triggerWallStun('missedSheet', true);
         return;
       }
+      if (missed.key === 'down') {
+        run.cursor++;
+        continue;
+      }
       run.cursor++;
       run.missCount++;
     }
     if (run.cursor === previousCursor) return;
     if (run.cursor === run.notes.length) {
-      this.finishWallPhrase(time, 'miss');
+      if (run.missCount === 0) {
+        // 完整按完前 4 拍后由结尾自动兜底下墙存鱼，不眩晕
+        this.finishWallPhrase(time, 'safe_auto');
+      } else {
+        // 有漏按未跑完全部拍点：安全下墙保留嘴中鲜鱼但不提前存鱼
+        this.dropWallEarlyKeepFish('incomplete_notes');
+      }
       return;
     }
     this.wallCombo = this.wallTapRate = this.wallBoostTimer = 0;
@@ -3906,6 +4881,25 @@ export class CatGoingOutGame {
     this.audio.playWallTap(dir, this.wallCombo);
     if (run.tutorialMode) {
       const note = run.notes[run.cursor];
+      if (dir === 'down') {
+        const action = resolveWallDownAction({
+          missCount: run.missCount,
+          cursor: run.cursor,
+          noteCount: run.notes.length,
+          currentNoteKey: note?.key,
+          currentNoteTime: note?.time,
+          pressTime: time,
+          earlyWindowSec: WALL_TUTORIAL_EARLY_WINDOW,
+          ropeActive: false,
+        });
+        if (action === 'bank' && note) {
+          run.waitingForKey = false;
+          this.finishWallPhrase(note.time, 'hit', elapsedOnPress, true);
+        } else {
+          this.dropWallEarlyKeepFish('early_manual');
+        }
+        return;
+      }
       if (!note) return;
       if (time < run.notes[0].time - WALL_TUTORIAL_EARLY_WINDOW) {
         if (dir === note.key) {
@@ -3932,10 +4926,6 @@ export class CatGoingOutGame {
         return;
       }
       run.waitingForKey = false;
-      if (dir === 'down') {
-        this.finishWallPhrase(note.time, 'hit', elapsedOnPress);
-        return;
-      }
       if (dir === 'up') {
         this.triggerWallObstacleJump(note, time);
         if (!this.onWall) return;
@@ -3956,6 +4946,30 @@ export class CatGoingOutGame {
       return;
     }
     const win = this.effectiveWallWindow();
+    if (dir === 'down') {
+      const noteAtDown = run.notes[run.cursor];
+      const action = resolveWallDownAction({
+        missCount: run.missCount,
+        cursor: run.cursor,
+        noteCount: run.notes.length,
+        currentNoteKey: noteAtDown?.key,
+        currentNoteTime: noteAtDown?.time,
+        pressTime: time,
+        earlyWindowSec: win,
+        ropeActive: run.ropePhase === 'holding' || run.ropeCrossing,
+      });
+      if (action === 'bank' && noteAtDown) {
+        if (run.guidePauseKind !== 'none') {
+          run.guidePauseKind = 'none';
+          this.audio.setWallDjWaiting(false);
+          this.audio.setWallDjFrozen(false);
+        }
+        this.finishWallPhrase(noteAtDown.time, 'hit', elapsedOnPress, true);
+      } else {
+        this.dropWallEarlyKeepFish('early_manual');
+      }
+      return;
+    }
     if (run.guidePauseKind !== 'none') {
       const targetNote = run.notes[run.cursor];
       if (!targetNote) return;
@@ -3975,7 +4989,7 @@ export class CatGoingOutGame {
       this.audio.setWallDjFrozen(false);
       time = run.time;
     }
-    if (dir !== 'down' && time < run.notes[0].time - win) return; // 入场口令时允许试键，入场的 W 不会判成错拍。
+    if (time < run.notes[0].time - win) return; // 入场口令时允许试键，入场的 W 不会判成错拍。
     this.advanceWallChart(time);
     if (!this.onWall) return;
     if (run.ropePhase === 'holding') {
@@ -3989,7 +5003,6 @@ export class CatGoingOutGame {
     const note = run.notes[run.cursor];
     // 同一方向短时连按防抖，避免玩家快速双击误判眩晕
     if (
-      dir !== 'down' &&
       run.lastHitKey === dir &&
       time - this.lastWallTapTime >= 0 &&
       time - this.lastWallTapTime < 0.16 &&
@@ -4001,23 +5014,21 @@ export class CatGoingOutGame {
     if (
       note &&
       note.key === dir &&
-      dir !== 'down' &&
       time < note.time - win &&
       time >= note.time - win - 0.22
     ) {
       run.hud.nudge(performance.now() * 0.001, L('稍等一下，到黄线再按', 'A bit early — wait for the line'));
       return;
     }
-    // advanceWallChart 已跳过晚于窗口的拍点；这里检查窗口的起点，包含两个端点。
+    // 其他早按或错拍只断连击并柔和提示，绝不摔晕掉鱼（down 已在前方放行随时安全下墙）
     if (!note || note.key !== dir || time < note.time - win) {
-      this.triggerWallStun(dir === 'down' ? 'earlyDrop' : 'wrongBeat', Boolean(run.ropeCrossing));
+      this.wallCombo = 0;
+      this.wallBoost = false;
+      this.wallTapRate = 0;
+      run.hud.nudge(performance.now() * 0.001, L('节奏微偏，盯紧黄线再按', 'Off beat — watch the gold line'));
       return;
     }
     run.lastHitKey = dir;
-    if (dir === 'down') {
-      this.finishWallPhrase(time, 'hit', elapsedOnPress);
-      return;
-    }
     if (note.special === 'cross') {
       run.time = time;
       this.updateWallObstacles();
@@ -4143,6 +5154,23 @@ export class CatGoingOutGame {
         this.tableLeapStage = 'none';
         this.tableLeapStall = null;
         this.jumpToWall();
+      }
+      return;
+    }
+    if (this.electricWallDashActive) {
+      for (const press of this.input.presses()) {
+        if (press.action === 'dropWall' && press.time <= deadlineMs) {
+          const elapsedOnPress = clamp(elapsedAtStart + press.time - frameStartMs, elapsedAtStart, this.elapsedMs);
+          this.finishElectricWallDash('manual', elapsedOnPress);
+          return;
+        }
+      }
+      if (!this.transitionActive) {
+        this.electricWallDashTimer = Math.max(0, this.electricWallDashTimer - realDt);
+        this.hudDirty = true;
+        if (this.electricWallDashTimer <= 0) {
+          this.finishElectricWallDash('timeout', this.elapsedMs);
+        }
       }
       return;
     }
@@ -4312,8 +5340,11 @@ export class CatGoingOutGame {
     return Math.max(1.15, (this.wallRun?.tickSeconds ?? 0.25) * 4.8);
   }
 
-  /** 是否处于墙头高连击 / 尾段冲刺的闪电绕杆穿梭状态（空中跨街晾衣绳期间暂停绕杆）。 */
+  /** 是否处于墙头高连击 / 尾段冲刺 / 带电闪电墙的闪电绕杆穿梭状态（空中跨街晾衣绳期间暂停绕杆）。 */
   private isWallFinalAccelActive(): boolean {
+    if (this.onWall && this.electricWallDashActive && !this.transitionActive && !this.stunned && !this.electrocuted) {
+      return true;
+    }
     const run = this.wallRun;
     if (!this.onWall || !run || this.transitionActive || this.stunned || this.electrocuted || run.ropeCrossing) {
       return false;
@@ -4358,6 +5389,14 @@ export class CatGoingOutGame {
   }
 
   private updateWallSpeed(_dt: number, groundTarget: number, _maxWallCap: number): void {
+    if (this.electricWallDashActive) {
+      this.wallBoost = true;
+      this.wallBoostTimer = 1.0;
+      this.wallCombo = 5;
+      this.wallTapRate = 8.0;
+      this.speed = Math.max(groundTarget * 1.32, this.electricWallCruiseSpeed);
+      return;
+    }
     const time = this.wallRun?.time ?? 1;
     this.wallBoostTimer = Math.max(0, this.currentWallBoostHoldSec() - (time - this.lastWallTapTime));
     this.wallBoost = this.wallCombo > 0 && this.wallBoostTimer > 0;
@@ -4373,6 +5412,8 @@ export class CatGoingOutGame {
     const sign = this.wallSide === 'left' ? -1 : 1;
     this.onWall = false;
     this.wallSide = 'none';
+    this.electricWallDashActive = false;
+    this.electricWallDashTimer = 0;
     this.electrifiedWallSide = 'none';
     this.pendingElectrifyWallSide = 'none';
     this.pendingElectrifyDelay = -1;
@@ -4420,13 +5461,15 @@ export class CatGoingOutGame {
   }
 
   private triggerWallStun(
-    reason: 'earlyDrop' | 'missedDrop' | 'wrongBeat' | 'missedCross' | 'missedSheet',
+    reason: 'missedSheet',
     centerDrop = false,
   ): void {
     const departedSide = this.wallSide;
     const sign = this.wallSide === 'left' ? -1 : 1;
     this.onWall = false;
     this.wallSide = 'none';
+    this.electricWallDashActive = false;
+    this.electricWallDashTimer = 0;
     this.electrifiedWallSide = 'none';
     this.pendingElectrifyWallSide = 'none';
     this.pendingElectrifyDelay = -1;
@@ -4463,11 +5506,7 @@ export class CatGoingOutGame {
     this.spawnBurst(this.catX, WORLD_METRICS.WALL_TOP_Y + 0.5, this.catZ, 'star', 12);
     if (!centerDrop) this.scheduleWallElectrifyOnDepart(departedSide);
 
-    const messages = {
-      earlyDrop: L('下墙太早！等最后的 ↓ 到线。', 'Too early! Wait for the final ↓.'),
-      missedDrop: L('漏按末拍 ↓，落地眩晕！', 'Missed the final ↓! Stunned on landing.'),
-      wrongBeat: L('按错或错拍，猫咪落地眩晕！', 'Wrong beat! Stunned off the wall!'),
-      missedCross: L('漏按晾衣绳跨街方向，摔进路中眩晕！', 'Missed clothesline cross! Dropped onto the street.'),
+    const messages: Record<'missedSheet', string> = {
       missedSheet: L('撞上晾衣绳大床单，摔落地面眩晕！', 'Hit the hanging sheet! Dropped onto the street.'),
     };
     this.emitToast(messages[reason], 'danger');
@@ -4480,14 +5519,49 @@ export class CatGoingOutGame {
     patrol.bump = 0.001;
     const dx = patrol.x - this.catX;
     const dir: DamageDirection = Math.abs(dx) > 0.65 ? (dx < 0 ? 'left' : 'right') : 'top';
+    const perk = getCatDefinition(this.activeCatId).perk;
+    if (perk.ramPeddler) {
+      patrol.frenzyFlyTimer = 0.001;
+      patrol.frenzyFlyDir = patrol.x >= this.catX ? 1 : -1;
+      patrol.frenzyFlyStartX = patrol.x;
+      patrol.frenzyFlyStartZ = patrol.z;
+      this.audio.playCatnipKnock();
+      this.shake.add(0.24);
+      this.kickSquash(-0.08, 3.8);
+      this.spawnBurst(patrol.x, 1.0, patrol.z, 'star', 10);
+      this.floatScore.show(L('重装撞开！', 'TANK RAM!'), patrol.x, 1.9, patrol.z);
+      this.vendorBarks.trigger('auntie_pushed', patrol.x, 0, patrol.z, { force: true });
+      return;
+    }
+    this.vendorBarks.trigger('auntie_bump', patrol.x, 0, patrol.z);
     if (this.isEndlessMode()) {
+      if (this.armorShieldCount > 0) {
+        this.armorShieldCount -= 1;
+        patrol.frenzyFlyTimer = 0.001;
+        patrol.frenzyFlyDir = patrol.x >= this.catX ? 1 : -1;
+        patrol.frenzyFlyStartX = patrol.x;
+        patrol.frenzyFlyStartZ = patrol.z;
+        this.audio.playVendorHit(true, this.panFromWorldX(patrol.x));
+        this.spawnBurst(this.catX, 0.9, this.catZ, 'crumb', 10);
+        this.floatScore.show(L('护盾抵消！', 'SHIELD SAVE!'), this.catX, 1.7, this.catZ);
+        this.emitToast(L('护盾碎裂，成功挡住挑担阿姨一撞！', 'Armor shield saved you from the peddler!'), 'boost');
+        this.hudDirty = true;
+        return;
+      }
+      if (this.tryConsumeFishImmunity(patrol.x)) {
+        patrol.frenzyFlyTimer = 0.001;
+        patrol.frenzyFlyDir = patrol.x >= this.catX ? 1 : -1;
+        patrol.frenzyFlyStartX = patrol.x;
+        patrol.frenzyFlyStartZ = patrol.z;
+        return;
+      }
       this.callbacks.onDamageFeedback?.(dir, true);
       this.triggerCaught(L('撞到挑担阿姨，本次挑战结束！', 'The peddler ended the run!'), 'patrol');
       return;
     }
-    const perk = getCatDefinition(this.activeCatId).perk;
-    const stun = this.currentLevelConfig.level >= 7;
-    const lost = this.loot.dropTopItem();
+    const immunityBlocked = this.loot.fishCount > 0 && this.tryConsumeFishImmunity(patrol.x);
+    const stun = !immunityBlocked && this.currentLevelConfig.level >= 7;
+    const lost = immunityBlocked ? null : this.loot.dropTopItem();
     this.recordDroppedItem(lost);
     const stunDur = this.config.stunDuration * perk.stunDurationMul;
     this.runHitCount++;
@@ -4546,11 +5620,215 @@ export class CatGoingOutGame {
     if (item === 'fish' || item === 'gold') {
       this.runFishLostCount++;
     }
+    this.pendingBogoFish = clampBogoFishOnDrop(this.pendingBogoFish, item, this.loot.fishValue);
   }
 
-  /** 一次接触只处理最后取得的一件货物；不退出墙上模式，也不叠加眩晕。 */
+  /** 护鱼金牌（免丢鱼次数）与「吃一送一」直接入篓与「带电闪电墙」3秒极速冲刺结算 */
+  private tryConsumeFishImmunity(sourceX = this.catX): boolean {
+    if (this.fishImmunityCharges <= 0) return false;
+    this.fishImmunityCharges -= 1;
+    this.chaserHitGrace = Math.max(this.chaserHitGrace, 1.05);
+    this.chaserHitFlashTimer = Math.max(this.chaserHitFlashTimer, 0.55);
+    this.audio.playVendorHit(true, this.panFromWorldX(sourceX));
+    this.spawnBurst(this.catX, this.catY + 0.85, this.catZ, 'star', 10);
+    this.floatScore.show(
+      L(`免丢鱼！(剩${this.fishImmunityCharges}次)`, `NO-DROP! (${this.fishImmunityCharges} left)`),
+      this.catX,
+      this.catY + 1.65,
+      this.catZ,
+    );
+    this.emitToast(
+      L(
+        `护鱼金牌生效！本次受击绝不掉鱼（剩余 ${this.fishImmunityCharges} 次）！`,
+        `No-Drop Shield saved your fish (${this.fishImmunityCharges} left)!`,
+      ),
+      'boost',
+    );
+    this.hudDirty = true;
+    return true;
+  }
+
+  private applyBuyOneGetOneFishBonus(worldX: number, worldZ: number, fishValue = 1): void {
+    const { nextPending, gain } = accumulateBogoFish(
+      this.pendingBogoFish,
+      this.getCardStack('buy_one_get_one') > 0,
+      fishValue,
+    );
+    if (gain <= 0) return;
+    this.pendingBogoFish = nextPending;
+    this.hudDirty = true;
+    this.spawnBurst(worldX, 1.55, worldZ, 'fish', gain > 1 ? 10 : 6);
+    this.floatScore.show(
+      this.currentLevelConfig.isBossLevel
+        ? L('吃一送一 · 下墙多+1伤', 'BOGO · +1 DMG ON BANK')
+        : L(`吃一送一 · 下墙送+${gain}鱼`, `BOGO · +${gain} ON BANK`),
+      worldX,
+      2.15,
+      worldZ,
+    );
+  }
+
+  private finishElectricWallDash(reason: 'manual' | 'timeout', elapsedOnPress = this.elapsedMs): void {
+    if (!this.onWall || !this.electricWallDashActive) return;
+    this.electricWallDashActive = false;
+    this.electricWallDashTimer = 0;
+
+    const wasOutrageOnBank = (this.stealLimitReached || this.loot.count >= 2) && this.activeChaserCount > 0;
+    const hadGolden = this.loot.hasGoldenFish;
+    this.audio.playWallFinish();
+    const clearedBread = this.loot.breadCount;
+    const count = this.loot.bankFish();
+    const bogoSettlement = settleWallBankWithBogo({
+      mouthBankedFish: count,
+      pendingBogoFish: this.pendingBogoFish,
+      isBossLevel: Boolean(this.currentLevelConfig.isBossLevel),
+      hasBogoCard: this.getCardStack('buy_one_get_one') > 0,
+    });
+    const bogoExtra = bogoSettlement.directBogoFish;
+    this.pendingBogoFish = 0;
+    if (bogoExtra > 0) {
+      this.loot.addDirectBankedFish(bogoExtra);
+      this.runBonusFishTotal += bogoExtra;
+    }
+    const bankedThisDrop = bogoSettlement.bankedThisDrop;
+    if (bankedThisDrop > this.bestSingleHaulCount) {
+      this.bestSingleHaulCount = bankedThisDrop;
+    }
+    this.cat.setMouthItem(this.loot.top);
+    if (count > 0 || clearedBread > 0) this.hudDirty = true;
+
+    let delivery: HudSnapshot['bankDelivery'] = null;
+    const perk = getCatDefinition(this.activeCatId).perk;
+    const talents = this.getShopTalents();
+
+    if (count > 0) {
+      if (this.currentLevelConfig.level === 1 && !this.firstFamilyMemoryEmitted) {
+        this.firstFamilyMemoryEmitted = true;
+        this.callbacks.onFamilyMemoryStep?.(1);
+      }
+      this.cat.mouthFish.getWorldPosition(this.projVec).project(this.camera);
+      delivery = {
+        total: this.loot.bankedFish,
+        count: bankedThisDrop,
+        originX: (this.projVec.x + 1) / 2,
+        originY: (1 - this.projVec.y) / 2,
+      };
+      this.mouthOpen = Math.max(this.mouthOpen, 0.7);
+      this.cat.setMouthOpen?.(this.mouthOpen);
+
+      if (bogoExtra > 0) {
+        this.spawnBurst(this.catX, this.catY + 0.85, this.catZ, 'fish', 8);
+        this.floatScore.show(
+          L(`吃一送一 +${bogoExtra}鱼！`, `BOGO +${bogoExtra} FISH!`),
+          this.catX,
+          this.catY + 1.85,
+          this.catZ - 0.3,
+        );
+      }
+
+      let bonus = bankedThisDrop >= 2 ? (bankedThisDrop >= 5 ? 5 : bankedThisDrop >= 4 ? 3 : bankedThisDrop - 1) : 0;
+      if (bankedThisDrop >= 2) {
+        bonus += perk.multiBankBonusFish ?? 0;
+        bonus += getTalentBountyExtra(talents.bounty_plus);
+      }
+      if (hadGolden && this.getCardStack('golden_fortune') > 0) {
+        bonus += this.getCardStack('golden_fortune');
+      }
+      bonus += 1;
+      const triggerFever = bankedThisDrop >= 2 && wasOutrageOnBank;
+      if (triggerFever) {
+        bonus = Math.max(3, bonus * 2);
+        this.triggerOutrageFeverShowdown(true);
+      }
+      if (bonus > 0) {
+        this.pendingBonusFish += bonus;
+        this.runBonusFishTotal += bonus;
+        this.hudDirty = true;
+        this.audio.playBigHaul();
+      }
+      if (bankedThisDrop >= 3) {
+        this.callbacks.onAchievementUnlock?.('big_haul');
+      }
+    }
+
+    let bossBlockedDamage = false;
+    if (bogoSettlement.bossDamage > 0) {
+      bossBlockedDamage = !this.damageBossByBankedFish(bogoSettlement.bossDamage, elapsedOnPress);
+      if (bossBlockedDamage) {
+        delivery = null;
+      }
+    }
+    const won =
+      !this.isEndlessMode() &&
+      (this.currentLevelConfig.isBossLevel
+        ? this.bossHp <= 0
+        : count > 0 && this.loot.bankedFish >= this.currentLevelConfig.targetFish);
+    if (won) {
+      this.elapsedMs = elapsedOnPress;
+      this.timeRemaining = Math.max(
+        0,
+        this.currentLevelConfig.timeLimitSec > 0
+          ? this.currentLevelConfig.timeLimitSec + this.bonusTimeLimitSec - elapsedOnPress / 1000
+          : 0,
+      );
+    }
+
+    this.dropFromWall(delivery);
+
+    if (!won) {
+      this.perfectDashTimer = Math.max(this.perfectDashTimer, 0.95 + perk.perfectDashBonusSec);
+      this.audio.playPerfectWall();
+      this.floatScore.show(
+        reason === 'manual' ? L('闪电下墙存鱼！', 'VOLT BANK!') : L('3秒满电存鱼！', 'MAX VOLT BANK!'),
+        this.catX,
+        1.8,
+        this.catZ - 0.8,
+      );
+      this.spawnBurst(this.catX, 0.65, this.catZ, 'lightning', 14);
+      if (!bossBlockedDamage) {
+        this.emitToast(
+          count > 0
+            ? L(
+                `带电冲刺安全存回 ${bankedThisDrop} 条鱼！获得余电疾跑！`,
+                `Electric Dash banked ${bankedThisDrop} fish + surge boost!`,
+              )
+            : L('带电闪电墙结束，落地余电加速！', 'Electric Wall Dash finished — surge speed on landing!'),
+          'score',
+        );
+      }
+    }
+
+    if (won) {
+      this.beginLevelClear();
+      return;
+    }
+    if (count > 0) {
+      this.maybeTriggerRoguelikeMilestone();
+    }
+  }
+
+  /** 一次接触优先消耗不占嘴容量的永久护盾，其次消耗护鱼金牌，最后消耗嘴部食物；不退出墙上模式，也不叠加眩晕。 */
   private takeChaserHit(byBoss = false, sourceX = this.catX): MouthItem | null {
     const hitPan = this.panFromWorldX(sourceX);
+    if (this.armorShieldCount > 0) {
+      this.armorShieldCount -= 1;
+      this.runHitCount++;
+      this.hudDirty = true;
+      this.audio.playVendorHit(true, hitPan);
+      this.spawnBurst(this.catX, this.catY + 0.85, this.catZ, 'crumb', 9);
+      this.floatScore.show(L('护盾挡扫把！', 'SHIELD BLOCK!'), this.catX, 1.65, this.catZ);
+      this.emitToast(
+        byBoss
+          ? L('重装护盾挡住鱼市总管一扫把！一条鱼都没掉！', 'Armor shield blocked the Boss’s broom—zero fish lost!')
+          : L('重装护盾稳稳挡住扫把！未损失嘴里任何一条鱼！', 'Armor shield absorbed the hit cleanly!'),
+        'boost',
+      );
+      return 'bread';
+    }
+    if ((this.loot.fishCount > 0 || this.loot.count === 0) && this.tryConsumeFishImmunity(sourceX)) {
+      this.repelNearbyChasersOnHit(null);
+      return 'bread';
+    }
     const item = this.loot.pop();
     if (!item) {
       this.audio.playVendorHit(false, hitPan);
@@ -4596,13 +5874,17 @@ export class CatGoingOutGame {
     return item;
   }
 
-  /** 仅在终局记账。此前 HUD 变动不触碰钱包、历史纪录或排行榜。 */
+  /** 仅在终局记账。此前 HUD 变动不触碰钱包、历史纪录或排行榜；复活后仅补发增量。 */
   private creditRemainingFish(): void {
     if (this.creditedRun) return;
     this.creditedRun = true;
     if (this.debugCheatedRun) return;
     const net = this.levelFishEaten;
-    if (net > 0) this.callbacks.onFishEarned?.(net, net, this.gameMode, this.currentLevelConfig.level);
+    const delta = Math.max(0, net - this.creditedNetFish);
+    if (delta > 0) {
+      this.creditedNetFish += delta;
+      this.callbacks.onFishEarned?.(delta, net, this.gameMode, this.currentLevelConfig.level);
+    }
     if (this.pendingBonusFish > 0) {
       const bonus = this.pendingBonusFish;
       this.pendingBonusFish = 0;
@@ -4613,6 +5895,7 @@ export class CatGoingOutGame {
 
   private triggerCaught(reason: string, kind: CaughtKind): void {
     if (this.phase !== 'playing' || this.levelClearPending) return;
+    if (this.reviveGraceTimer > 0 && kind !== 'timeout') return;
     this.creditRemainingFish();
     this.caught = true;
     this.caughtKind = kind;
@@ -4621,6 +5904,8 @@ export class CatGoingOutGame {
     this.speed = 0;
     this.wallBoost = false;
     this.wallTapRate = 0;
+    this.electricWallDashActive = false;
+    this.electricWallDashTimer = 0;
     this.pendingElectrifyWallSide = 'none';
     this.pendingElectrifyDelay = -1;
     this.pendingElectrocuteSide = null;
@@ -4639,6 +5924,9 @@ export class CatGoingOutGame {
       const rec = this.debugCheatedRun
         ? undefined
         : this.callbacks.onEndlessFinished?.(this.levelFishEaten, this.elapsedMs);
+      if (!this.debugCheatedRun && this.dailySpecial) {
+        this.callbacks.onDailySpecialSettled?.(this.dailySpecial.dateKey, this.levelFishEaten);
+      }
       if (rec) {
         this.isNewEndlessRecord = rec.isNewFishRecord || this.isNewEndlessRecord;
         this.endlessBestFishCache = Math.max(this.endlessBestFishCache, rec.bestFish);
@@ -4688,6 +5976,8 @@ export class CatGoingOutGame {
     const cleared = cfg.isBossLevel ? this.bossHp <= 0 : this.loot.bankedFish >= cfg.targetFish;
     if (this.levelClearPending || this.phase !== 'playing' || this.isEndlessMode() || !cleared) return;
     this.levelClearPending = true;
+    this.electricWallDashActive = false;
+    this.electricWallDashTimer = 0;
     this.pendingElectrifyWallSide = 'none';
     this.pendingElectrifyDelay = -1;
     this.creditRemainingFish();
@@ -4736,6 +6026,8 @@ export class CatGoingOutGame {
     this.levelClearDelay = 3.85;
     this.onWall = false;
     this.wallSide = 'none';
+    this.electricWallDashActive = false;
+    this.electricWallDashTimer = 0;
     this.electrifiedWallSide = 'none';
     this.pendingElectrifyWallSide = 'none';
     this.pendingElectrifyDelay = -1;
@@ -4753,10 +6045,12 @@ export class CatGoingOutGame {
     this.tableLeapStage = 'none';
     this.tableLeapStall = null;
 
-    // 在道路前方安置死胡同白墙与发着柔和白色亮光的圆拱猫洞，并隐藏墙后及紧邻处的障碍物
+    // 在道路前方安置暖米老石墙与散发柔和白色亮光的方形石洞，并隐藏墙后及紧邻处的障碍物
     this.finalePortalZ = this.catZ - 10.6;
     this.finaleCatDoor.root.position.set(0, 0, this.finalePortalZ);
     this.finaleCatDoor.root.visible = true;
+    this.finaleCatDoor.glowHalo.visible = true;
+    this.finaleCatDoor.floorGlow.visible = true;
     this.finaleCatDoor.glowHalo.scale.setScalar(1);
     this.finaleCatDoor.haloMat.opacity = 0.46;
     this.finaleCatDoor.floorGlowMat.opacity = 0.44;
@@ -4790,7 +6084,7 @@ export class CatGoingOutGame {
       net.active = false;
       net.rig.root.visible = false;
     }
-    this.finaleBossBasin.root.position.set(1.85, 0, this.finalePortalZ + 3.9);
+    this.finaleBossBasin.root.position.set(2.55, 0, this.finalePortalZ + 4.45);
     this.finaleBossBasin.root.visible = true;
     for (let i = 0; i < this.finaleBossBasin.fishes.length; i++) {
       const f = this.finaleBossBasin.fishes[i];
@@ -4798,7 +6092,7 @@ export class CatGoingOutGame {
       f.position.set(sx, 0.8, 0.1);
       f.rotation.set(0, 0, sx * 0.4);
     }
-    this.bossX = 1.65;
+    this.bossX = 2.25;
     this.bossZ = this.finalePortalZ + 11.2;
     this.bossRig.root.position.set(this.bossX, 0, this.bossZ);
     this.bossRig.root.rotation.set(0, Math.PI, 0);
@@ -4807,6 +6101,7 @@ export class CatGoingOutGame {
     this.bossRig.angryBrows.visible = true;
     this.bossRig.alertMark.visible = true;
     this.bossRig.root.visible = true;
+    this.vendorBarks.trigger('boss_entry', this.bossX, 0, this.bossZ, { force: true, durationSec: 2.3 });
 
     this.emitHud();
   }
@@ -5008,6 +6303,38 @@ export class CatGoingOutGame {
       bossIntroActive: this.bossIntroActive,
       endlessBossQuakeActive: this.endlessBossQuakeActive,
       endlessEventStage: this.getActiveMechanics().endlessStage,
+      runId: this.runSeq,
+      revivedThisRun: this.revivedThisRun,
+      canRevive: this.phase === 'gameover' && !this.revivedThisRun,
+      activeCards: [...this.activeCardOrder],
+      cardStacks: { ...this.activeCardStacks },
+      evolutionTier: this.evolutionTier,
+      armorShieldCount: this.armorShieldCount,
+      fishImmunityCharges: this.fishImmunityCharges,
+      electricWallCharges: this.electricWallCharges,
+      electricWallDashActive: this.electricWallDashActive,
+      electricWallDashRemainingSec: Number(Math.max(0, this.electricWallDashTimer).toFixed(2)),
+      wallReadyToBank: Boolean(
+        this.onWall &&
+          !this.electricWallDashActive &&
+          this.wallRun &&
+          this.wallRun.missCount === 0 &&
+          this.wallRun.cursor >= Math.max(0, this.wallRun.notes.length - 1),
+      ),
+      wallGraceShieldCount: this.wallGraceShieldCount,
+      isDailySpecial: Boolean(this.dailySpecial),
+      dailyDateKey: this.dailySpecial?.dateKey,
+      dailyThemeName: this.dailySpecial ? (L(this.dailySpecial.theme.nameZh, this.dailySpecial.theme.nameEn)) : undefined,
+      outrageFeverActive: this.outrageFeverTimer > 0,
+      goldenFishStolen: this.goldenFishStolenCount,
+      netCounters: this.netCounters,
+      produceHits: this.fruitHitCount,
+      catnipKnocks: this.catnipKnocks,
+      outrageCount: this.outrageCount,
+      shockSurvivedCount: this.shockSurvivedCount,
+      shockedThisRun: this.shockedThisRun,
+      bestSingleHaul: this.bestSingleHaulCount,
+      easyParkourActive: this.easyParkourMode,
     });
   }
 
@@ -5103,6 +6430,26 @@ export class CatGoingOutGame {
       return;
     }
 
+    if (this.roguelikePickPending && this.phase === 'playing') {
+      this.animateCatIdle(realDt * 0.5);
+      this.fx.update(realDt * 0.15);
+      this.floatScore.update(realDt);
+      this.updateCamera(realDt * 0.25);
+      this.vendorBarks.update(realDt, this.camera, false);
+      return;
+    }
+
+    if (this.outrageFeverTimer > 0) {
+      this.outrageFeverTimer = Math.max(0, this.outrageFeverTimer - realDt);
+    }
+    if (this.outrageFeverFreezeTimer > 0) {
+      this.outrageFeverFreezeTimer = Math.max(0, this.outrageFeverFreezeTimer - realDt);
+      dt *= 0.45;
+    }
+    if (this.autoSnatchCooldown > 0) {
+      this.autoSnatchCooldown = Math.max(0, this.autoSnatchCooldown - realDt);
+    }
+
     // 若之前因 GLB 尚未加载完成而降级生成了程序化商贩/扫把，待模型解码后按节流自动无缝热替换
     if (this.fallbackVendorPending) {
       this.fallbackUpgradeTimer -= realDt;
@@ -5145,6 +6492,9 @@ export class CatGoingOutGame {
     }
 
     if (this.phase === 'playing') {
+      if (this.reviveGraceTimer > 0 && !this.levelClearPending) {
+        this.reviveGraceTimer = Math.max(0, this.reviveGraceTimer - realDt);
+      }
       // 0a. 过关欢庆滑行：普通关啃完最后一口鱼后结算；第 10 关走入道路尽头白光猫洞并平滑白光转场
       if (this.levelClearPending) {
         if (this.finaleCutsceneActive) {
@@ -5162,11 +6512,11 @@ export class CatGoingOutGame {
           this.snakeMorph = THREE.MathUtils.lerp(this.snakeMorph, 0, 1 - Math.exp(-realDt * 10));
           this.lightningLevel = Math.max(0, this.lightningLevel - realDt * 3.5);
 
-          // 缓步稳稳走向并穿入圆拱白光猫洞
+          // 缓步稳稳走向并钻入深邃方形石洞
           const walkRamp = THREE.MathUtils.smoothstep(t, 0.15, 0.72);
           const walkSpeed = THREE.MathUtils.lerp(2.2, 3.25, walkRamp);
           this.speed = walkSpeed;
-          const stopZ = this.finalePortalZ - 1.15;
+          const stopZ = this.finalePortalZ - 0.95;
           if (this.catZ > stopZ) {
             this.catZ = Math.max(stopZ, this.catZ - walkSpeed * realDt);
           }
@@ -5175,14 +6525,12 @@ export class CatGoingOutGame {
           this.animateStallsIdle(realDt * 0.35);
           this.updateFinaleBossCutscene(t, realDt);
 
-          // 随靠近猫洞柔白光芒逐渐放大并点亮地面光晕，最后 1.15s 白光铺满全屏
           const distToDoor = Math.max(0, this.catZ - this.finalePortalZ);
           const proximity = clamp(1 - distToDoor / 10.6, 0, 1);
           const pulse = 0.05 * Math.sin(t * 5.2);
           this.finaleCatDoor.haloMat.opacity = clamp(0.42 + proximity * 0.46 + pulse, 0, 0.96);
           this.finaleCatDoor.glowHalo.scale.setScalar(1 + proximity * 0.34 + pulse * 0.2);
           this.finaleCatDoor.floorGlowMat.opacity = clamp(0.42 + proximity * 0.36, 0, 0.88);
-          // 洞口与地面光晕用原有发光材质；借用场景补光照亮靠近洞口的猫，灯数不变。
           this.finaleFillBoost = 0.75 * proximity * proximity;
           this.syncDynamicFillLight();
 
@@ -5378,6 +6726,7 @@ export class CatGoingOutGame {
     );
     this.floatScore.update(realDt);
     this.shake.update(realDt);
+    this.vendorBarks.update(realDt, this.camera, this.phase !== 'playing' || this.levelClearPending);
     stepSpringQuake(this.quakeState, realDt);
     this.updateCamera(dt, this.cameraAnchorZ - previousAnchorZ);
     this.updateQuantizedSunShadow();
@@ -5655,12 +7004,15 @@ export class CatGoingOutGame {
             highlightTarget = 'hopTable';
             waitingForInput = true;
             scale = 0.22;
-            message = L('按 Space / 点「上桌」跳上鱼摊偷鱼', 'Press Space / Hop to steal fish');
+            message = L('按 Space / 点「跳摊」跳上鱼摊偷鱼', 'Press Space / Hop to steal fish');
           } else {
             step = 'steer_to_fish';
             highlightTarget = 'move';
             scale = Math.abs(this.catX) > 2.35 ? 0.86 : nearest < 7 ? 0.30 : 0.7;
-            message = dir === 'left' ? L('靠左，去菱形鱼牌下按 Space 上桌', 'Steer left to the diamond fish sign') : L('靠右，去菱形鱼牌下按 Space 上桌', 'Steer right to the diamond fish sign');
+            message =
+              dir === 'left'
+                ? L('自动前跑中 · 靠左靠近菱形鱼牌后按 Space 跳摊', 'Auto-running! Steer left to fish sign, then press Space')
+                : L('自动前跑中 · 靠右靠近菱形鱼牌后按 Space 跳摊', 'Auto-running! Steer right to fish sign, then press Space');
           }
         }
       } else if (
@@ -5943,9 +7295,11 @@ export class CatGoingOutGame {
           this.snakeTargetOffset,
           Math.min(1, dt * snakeFollow),
         );
-        // 四足踩拍保留左右道 ±0.45m 错位；一旦变身闪电蛇形绕杆即刻归中锁准栏杆轴线左右穿梭
+        // 四足踩拍保留左右道 ±0.44m 安全槽位；换侧穿越中心线与近杆段自动沿蛇形波隙弧线绕柱，严禁穿栏
         const centerLock = THREE.MathUtils.smoothstep(this.snakeMorph, 0.05, 0.45);
-        const desiredX = baseWallX + this.snakeOffset * (1 - centerLock);
+        const barAvoidWeight = Math.max(0, 1 - Math.abs(this.snakeOffset) / 0.38) * (1 - centerLock);
+        const safeBarClearOffset = snakeWeaveX(this.catZ, 0.38) * barAvoidWeight;
+        const desiredX = baseWallX + this.snakeOffset * (1 - centerLock) + safeBarClearOffset;
         const vx = (desiredX - this.catX) / Math.max(dt, 0.008);
         this.catX = desiredX;
         const height = this.currentWallJumpHeight(this.wallRun);
@@ -5975,9 +7329,10 @@ export class CatGoingOutGame {
       this.catRoll = THREE.MathUtils.lerp(this.catRoll, targetRoll, Math.min(1, dt * 12));
     }
 
-    // 低关卡保留持续推挡；其他关卡每次接触只触发一次（猫薄荷狂奔期间直接无伤撞飞挑担阿姨）。
+    // 低关卡保留持续推挡；芋圆重装大团子全程无视推挡并直接撞飞挑担阿姨；猫薄荷狂奔期间直接无伤撞飞。
     const blockingPatrol = this.updatePatrolPassersby(dt);
-    const pushOnly = !this.isEndlessMode() && this.currentLevelConfig.level <= 3;
+    const activePerk = getCatDefinition(this.activeCatId).perk;
+    const pushOnly = !this.isEndlessMode() && this.currentLevelConfig.level <= 3 && !activePerk.ramPeddler;
     const previousContact = this.patrolContact;
     this.patrolContact = blockingPatrol;
     if (blockingPatrol && this.catnipState.frenzyTimer > 0 && !this.onWall) {
@@ -6161,6 +7516,17 @@ export class CatGoingOutGame {
 
     // 8. 更新鱼摊跳桌偷鱼、鱼盆倾覆、商贩追击
     this.updateStallsAndChasers(dt);
+    if (
+      this.isEndlessMode() &&
+      !this.onWall &&
+      !this.transitionActive &&
+      this.tableLeapStage === 'none' &&
+      !this.roguelikePickPending &&
+      !this.levelClearPending &&
+      this.loot.bankedFish >= this.nextRoguelikeMilestoneFish
+    ) {
+      this.maybeTriggerRoguelikeMilestone();
+    }
 
     // 9. 推进四大新机制与无限模式阶段事件
     this.updateStageMechanicsFrame(dt, realDt);
@@ -6213,6 +7579,11 @@ export class CatGoingOutGame {
       ) {
         obs.hit = true;
         if (this.currentWallJumpHeight(run) < 1.35) {
+          if (this.consumeWallGraceShield(this.catX, this.catY + 0.4)) {
+            obs.cleared = true;
+            this.emitToast(L('飞檐身法轻巧踏栏而过，不断连！', 'Acrobat Grace vaulted cleanly over the barrier!'), 'boost');
+            continue;
+          }
           this.triggerWallObstacleHit();
           return;
         }
@@ -6312,12 +7683,31 @@ export class CatGoingOutGame {
     if (produce) {
       const kind = stall.kind === 'fruit' ? 'orange' : 'leaf';
       const exitSide = -(Math.sign(this.catX) || (stall.side === 'left' ? -1 : 1));
-      const bossCanBeHit = this.bossActive && this.bossState !== 'inactive' && this.bossState !== 'finale_splash';
-      // 第 10 关或总管出击时向总管飞射真实直线微偏弹道果蔬（不一定砸中；打退总管但不扣血）
-      if (
-        bossCanBeHit &&
-        (this.currentLevelConfig.isBossLevel || this.bossState === 'windup' || this.bossState === 'strike')
-      ) {
+      const bossVulnerable = this.bossActive && this.bossState === 'pursuit';
+      const bossPresent = this.bossActive && this.bossState !== 'inactive' && this.bossState !== 'finale_splash';
+
+      let netTarget: Chaser | undefined;
+      let netBest = Infinity;
+      for (const c of this.chasers) {
+        if (c.mode !== 'pursuit' || !(c.netWindupTimer && c.netWindupTimer > 0)) continue;
+        const d2 = (c.x - this.catX) ** 2 + (c.z - this.catZ) ** 2;
+        if (d2 < netBest) {
+          netBest = d2;
+          netTarget = c;
+        }
+      }
+      let fallbackTarget: Chaser | undefined = netTarget;
+      let fallbackBest = netBest;
+      if (!fallbackTarget) {
+        for (const c of this.chasers) {
+          if (c.mode === 'settled' || (c.mode === 'alert' && (c.kind === 'fruit' || c.kind === 'veggie')) || c.z < this.catZ) continue;
+          const d2 = (c.x - this.catX) ** 2 + (c.z - this.catZ) ** 2;
+          if (d2 < fallbackBest) { fallbackBest = d2; fallbackTarget = c; }
+        }
+      }
+
+      // 第 10 关在总管可受击或场上无普通追兵时向总管飞射直线微偏弹道果蔬；无敌放技能期若场上有普通追兵则优先转火普通追兵
+      if (this.currentLevelConfig.isBossLevel && (bossVulnerable || (!fallbackTarget && bossPresent))) {
         const mesh = visuals.borrowProp(kind);
         const sx = stall.stallRig.root.position.x;
         const sz = stall.z;
@@ -6341,58 +7731,35 @@ export class CatGoingOutGame {
           vx: Math.sin(baseAngle + spread) * spd,
           vz: Math.cos(baseAngle + spread) * spd,
         });
-      } else {
-        let netTarget: Chaser | undefined;
-        let netBest = Infinity;
-        for (const c of this.chasers) {
-          if (c.mode !== 'pursuit' || !(c.netWindupTimer && c.netWindupTimer > 0)) continue;
-          const d2 = (c.x - this.catX) ** 2 + (c.z - this.catZ) ** 2;
-          if (d2 < netBest) {
-            netBest = d2;
-            netTarget = c;
-          }
-        }
-        let target: Chaser | undefined = netTarget;
-        let best = netBest;
-        if (!target && bossCanBeHit && this.bossState === 'pursuit') {
-          const mesh = visuals.borrowProp(kind);
-          mesh.position.set(stall.stallRig.root.position.x, 1.15, stall.z);
-          this.scene.add(mesh);
-          const bossDist = Math.hypot(this.bossX - mesh.position.x, this.bossZ - stall.z);
-          this.produceThrows.push({
-            kind,
-            targetBoss: true,
-            mesh,
-            x: mesh.position.x,
-            z: stall.z,
-            age: 0,
-            duration: clamp(bossDist / 30, 0.16, 0.42),
-            exitSide,
-          });
-        } else {
-          if (!target) {
-            for (const c of this.chasers) {
-              if (c.mode === 'settled' || (c.mode === 'alert' && (c.kind === 'fruit' || c.kind === 'veggie')) || c.z < this.catZ) continue;
-              const d2 = (c.x - this.catX) ** 2 + (c.z - this.catZ) ** 2;
-              if (d2 < best) { best = d2; target = c; }
-            }
-          }
-          if (target) {
-            const mesh = visuals.borrowProp(kind);
-            mesh.position.set(stall.stallRig.root.position.x, 1.15, stall.z);
-            this.scene.add(mesh);
-            this.produceThrows.push({
-              kind,
-              target,
-              mesh,
-              x: mesh.position.x,
-              z: stall.z,
-              age: 0,
-              duration: clamp(Math.sqrt(best) / 28, 0.18, 0.52),
-              exitSide,
-            });
-          }
-        }
+      } else if (!netTarget && bossVulnerable) {
+        const mesh = visuals.borrowProp(kind);
+        mesh.position.set(stall.stallRig.root.position.x, 1.15, stall.z);
+        this.scene.add(mesh);
+        const bossDist = Math.hypot(this.bossX - mesh.position.x, this.bossZ - stall.z);
+        this.produceThrows.push({
+          kind,
+          targetBoss: true,
+          mesh,
+          x: mesh.position.x,
+          z: stall.z,
+          age: 0,
+          duration: clamp(bossDist / 30, 0.16, 0.42),
+          exitSide,
+        });
+      } else if (fallbackTarget) {
+        const mesh = visuals.borrowProp(kind);
+        mesh.position.set(stall.stallRig.root.position.x, 1.15, stall.z);
+        this.scene.add(mesh);
+        this.produceThrows.push({
+          kind,
+          target: fallbackTarget,
+          mesh,
+          x: mesh.position.x,
+          z: stall.z,
+          age: 0,
+          duration: clamp(Math.sqrt(fallbackBest) / 28, 0.18, 0.52),
+          exitSide,
+        });
       }
     }
     // 原地摊主直接转身，不在首偷帧新建蒙皮。只临时出借外观，不共享位置或逻辑。
@@ -6474,9 +7841,11 @@ export class CatGoingOutGame {
     flank: number,
     outrage = false,
   ): void {
+    const charmSec = (post as StallEntity).charmedCooldown ? (getCatDefinition(this.activeCatId).perk.charmDazeSec ?? 0) : 0;
     const rig = post.vendorRig, { x, z } = rig.root.position;
     const c: Chaser = { kind, mode: 'alert', outrage, x, z, yaw: rig.root.rotation.y, age: 0, modeTime: 0,
-      phase, swatPhase: Math.random() * 0.35, swatStrike: 0, flank, steam: 0.45, anger: 0, exitSide: 0, countedActive: immediate, visualHome: post, view: { kind, rig } };
+      phase, swatPhase: Math.random() * 0.35, swatStrike: 0, flank, steam: 0.45, anger: 0, exitSide: 0, countedActive: immediate, visualHome: post, view: { kind, rig },
+      charmDazeTimer: charmSec > 0 ? charmSec : undefined };
     this.chaserAtStall.set(post, c); this.chasers.push(c);
     if (immediate) this.activeChaserCount++;
     if (this.isEndlessMode()) {
@@ -6519,8 +7888,13 @@ export class CatGoingOutGame {
     }
     if (!this.wasOutrageActive) {
       this.wasOutrageActive = true;
+      this.outrageCount += 1;
       this.shake.add(0.18);
       this.spawnBurst(this.catX, 0.25, this.catZ, 'steam', 8, { ring: true });
+      const nearestOutrage = this.chasers.find((ch) => ch.mode !== 'settled' && !this.isVendorOffScreen(ch));
+      if (nearestOutrage) {
+        this.vendorBarks.trigger('outrage_chase', nearestOutrage.x, 0, nearestOutrage.z);
+      }
       if (this.outrageAlertSfxCooldown <= 0) {
         this.outrageAlertSfxCooldown = 0.35;
         this.audio.playVendorAlert();
@@ -6553,6 +7927,11 @@ export class CatGoingOutGame {
     }
   }
 
+  /** 总管释放任何技能（蓄力前摇 windup + 招式释放 strike）期间全程处于技能霸体状态，不被攻击/控制打断，但完整下墙存鱼仍可扣血 */
+  private isBossSkillSuperArmor(): boolean {
+    return this.bossActive && isBossSkillSuperArmorState(this.bossState);
+  }
+
   /** 取消总管当前前摇中的技能预警与飞行网 */
   private clearActiveBossTelegraphs(): void {
     for (const net of this.netHazards) {
@@ -6569,19 +7948,86 @@ export class CatGoingOutGame {
     this.bossShockwaveRig.wallWarnRight.visible = false;
   }
 
+  /** 自动滚橙炮能力卡：每次偷到鱼立即朝身后最近追兵或总管甩出高能滚橙 */
+  private launchAutoOrangeCounter(originX: number, originZ: number): void {
+    const visuals = this.chaserVisuals ??= new ChaserVisuals(this.scene, this.mats,
+      (geo, kind) => this.buildVendorRig(geo, 0, false, kind));
+    const exitSide = -(Math.sign(this.catX) || 1);
+    const bossTargetable = this.bossActive && this.bossState === 'pursuit';
+    let target: Chaser | undefined;
+    let best = Infinity;
+    for (const c of this.chasers) {
+      if (c.mode === 'settled' || c.z < this.catZ - 1.5) continue;
+      const d2 = (c.x - this.catX) ** 2 + (c.z - this.catZ) ** 2;
+      if (d2 < best) { best = d2; target = c; }
+    }
+    if (target) {
+      const mesh = visuals.borrowProp('orange');
+      mesh.position.set(originX, 1.15, originZ);
+      this.scene.add(mesh);
+      this.produceThrows.push({
+        kind: 'orange',
+        target,
+        mesh,
+        x: originX,
+        z: originZ,
+        age: 0,
+        duration: clamp(Math.sqrt(best) / 30, 0.14, 0.44),
+        exitSide,
+      });
+    } else if (bossTargetable) {
+      const mesh = visuals.borrowProp('orange');
+      mesh.position.set(originX, 1.15, originZ);
+      this.scene.add(mesh);
+      this.produceThrows.push({
+        kind: 'orange',
+        targetBoss: true,
+        mesh,
+        x: originX,
+        z: originZ,
+        age: 0,
+        duration: clamp(Math.hypot(this.bossX - originX, this.bossZ - originZ) / 30, 0.16, 0.42),
+        exitSide,
+      });
+    }
+    const blockingNet = this.netHazards.find((n) => n.active && !n.ownerIsBoss);
+    if (blockingNet) {
+      blockingNet.active = false;
+      blockingNet.triggered = true;
+      this.hideNetVisuals(blockingNet);
+      this.detachNetOwner(blockingNet);
+      this.netCounters += 1;
+      this.spawnBurst(blockingNet.x, 0.65, blockingNet.z, 'fruit', 12);
+      this.floatScore.show(L('滚橙破网！', 'NET SMASH!'), blockingNet.x, 1.5, blockingNet.z);
+      this.hudDirty = true;
+    }
+  }
+
   private applyBossProduceHit(leaf: boolean): void {
     if (!this.bossActive || this.bossState === 'inactive' || this.bossState === 'finale_splash') return;
-    const wasWindup = this.bossState === 'windup' || this.bossState === 'strike';
+    if (this.isBossSkillSuperArmor()) {
+      this.spawnBurst(this.bossX, 1.5, this.bossZ, 'steam', 5, { speedScale: 0.85 });
+      if (this.bossInvincibleToastCooldown <= 0) {
+        this.bossInvincibleToastCooldown = 1.1;
+        this.floatScore.show(L('技能霸体！', 'SUPER ARMOR!'), this.bossX, 2.75, this.bossZ);
+      }
+      return;
+    }
     const isBossLevel = Boolean(this.currentLevelConfig.isBossLevel);
+    const powerMul =
+      getTalentCounterPowerMul(this.getShopTalents().orange_stun) +
+      this.getCardStack('orange_cannon') * 0.25;
     this.bossState = 'staggered';
-    this.bossStateTimer = isBossLevel
-      ? STAGE_MECHANIC_TUNING.BOSS_HIT_STAGGER_SEC
-      : STAGE_MECHANIC_TUNING.BOSS_STAGGER_SEC;
+    this.bossStateTimer =
+      (isBossLevel ? STAGE_MECHANIC_TUNING.BOSS_HIT_STAGGER_SEC : STAGE_MECHANIC_TUNING.BOSS_STAGGER_SEC) *
+      powerMul;
     this.bossAttack = 'none';
     this.clearActiveBossTelegraphs();
-    this.bossZ = Math.max(this.bossZ + 2.8, this.catZ + 4.4);
+    this.bossZ = isBossLevel
+      ? Math.max(this.bossZ + 2.8 * powerMul, this.catZ + 4.4)
+      : Math.max(this.bossZ + 4.2 * powerMul, this.catZ + this.getEndlessBossLayout().holdGapZ + 1.2);
+    this.vendorBarks.trigger(leaf ? 'hit_leaf' : 'hit_orange', this.bossX, 0, this.bossZ);
     this.bossStaggers++;
-    if (wasWindup) this.netCounters++;
     this.fruitHitCount++;
     if (this.fruitHitCount >= 3) {
       this.callbacks.onAchievementUnlock?.('fruit_trickster');
@@ -6606,7 +8052,7 @@ export class CatGoingOutGame {
     this.pendingBonusFish += 1;
     this.runBonusFishTotal += 1;
     this.floatScore.show(L('总管晕头 +1', 'BOSS STAGGER! +1'), this.bossX, 2.6, this.bossZ);
-    this.emitToast(L('果蔬反制打断鱼市总管！额外赏金 +1 鱼！', 'Counter hit! Staggered the Boss for +1 bonus fish!'), 'score');
+    this.emitToast(L('果蔬砸退追击总管！额外赏金 +1 鱼！', 'Produce hit pushed back the Boss! +1 bonus fish!'), 'score');
     this.hudDirty = true;
   }
 
@@ -6656,13 +8102,7 @@ export class CatGoingOutGame {
       if (c && c.mode !== 'settled') {
         const wasNetWindup = Boolean(c.netWindupTimer && c.netWindupTimer > 0);
         if (wasNetWindup) {
-          c.netWindupTimer = 0;
-          if (c.netHazard && c.netHazard.state === 'windup') {
-            c.netHazard.active = false;
-            c.netHazard.ownerChaser = undefined;
-            c.netHazard.rig.root.visible = false;
-          }
-          c.netHazard = undefined;
+          this.cancelWindupNetForChaser(c);
           this.netCounters++;
           this.pendingBonusFish += 1;
           this.runBonusFishTotal += 1;
@@ -6677,6 +8117,7 @@ export class CatGoingOutGame {
           this.callbacks.onAchievementUnlock?.('fruit_trickster');
         }
         if (!this.isVendorOffScreen(c)) {
+          this.vendorBarks.trigger(leaf ? 'hit_leaf' : 'hit_orange', c.x, 0, c.z);
           this.spawnBurst(c.x, leaf ? 1.7 : 0.34, c.z, leaf ? 'veggie' : 'fruit', 9);
           this.spawnBurst(c.x, 1.85, c.z, 'star', 5, { speedScale: 0.7 });
           this.floatScore.show(
@@ -6798,6 +8239,10 @@ export class CatGoingOutGame {
     const sampleMarkers = this.chaserMarkerTick <= 0;
     if (sampleMarkers) { this.chaserMarkerTick = 0.10; this.chaserMarkers.begin(); }
     const cfg = this.currentLevelConfig, { groundTarget, distanceSpeedBonus } = this.getDynamicSpeedProfile();
+    const counterPowerMul =
+      getTalentCounterPowerMul(this.getShopTalents().orange_stun) +
+      this.getCardStack('orange_cannon') * 0.25;
+    const charmPerkSec = getCatDefinition(this.activeCatId).perk.charmDazeSec ?? 0;
     // 上墙准备阶段也按追兵自身速度移动，不固定与猫的距离。
     const targetX = this.onWall ? (this.wallSide === 'left' ? -5.45 : 5.45) : this.catX;
     let closest = Infinity, tail = this.catZ;
@@ -6806,6 +8251,24 @@ export class CatGoingOutGame {
     for (let i = 0; i < this.chasers.length; i++) {
       const c = this.chasers[i];
       c.age += dt; c.modeTime += dt;
+      if (c.charmDazeTimer && c.charmDazeTimer > 0) {
+        c.charmDazeTimer = Math.max(0, c.charmDazeTimer - dt);
+      }
+      if (c.feverFallTimer && c.feverFallTimer > 0) {
+        c.feverFallTimer = Math.max(0, c.feverFallTimer - dt);
+        c.phase += dt * 1.4;
+        c.z += dt * 1.8;
+        if (!this.isVendorOffScreen(c)) {
+          this.showChaser(c, visuals, dt);
+          if (c.view) {
+            c.view.rig.bodyGroup.rotation.x = 0.85;
+            c.view.rig.bodyGroup.position.y = -0.32;
+          }
+        } else {
+          this.dropChaserView(c);
+        }
+        continue;
+      }
       if (c.mode === 'settled') c.phase += dt * 2.5;
       else if (c.mode === 'alert' || c.mode === 'orange') c.phase += dt * 6.5;
       if (c.swatStrike > 0 && c.swatStrike < 1) {
@@ -6825,7 +8288,8 @@ export class CatGoingOutGame {
           const pursuitBonus = Math.min(5.6 + c.anger * 1.8, Math.max(0, -dz - (c.anger ? 10 : 22)) * 0.085);
           // 迎面截击的商贩适度控速，留出清晰的 18m 上墙反应窗口；错身落到猫身后恢复全速紧追
           const interceptMul = dz > 0.6 ? 0.56 : 1.0;
-          const speed = (cfg.vendorBaseSpeed + distanceSpeedBonus + c.anger * 1.05 + pursuitBonus + (this.stunned ? 2.8 : 0)) * interceptMul;
+          const charmSlowMul = c.charmDazeTimer && c.charmDazeTimer > 0 ? 0.35 : 1.0;
+          const speed = (cfg.vendorBaseSpeed + distanceSpeedBonus + c.anger * 1.05 + pursuitBonus + (this.stunned ? 2.8 : 0)) * interceptMul * charmSlowMul;
           chaseStep = Math.min(1, speed * dt / Math.max(0.01, Math.sqrt(dx * dx + dz * dz)));
           if (-dz > 34 && c.z > this.camera.position.z + 7) {
             // 远后方仅做二维标量追踪，不投影、不算朝向、不做骨骼/粒子/碰撞。
@@ -6844,7 +8308,7 @@ export class CatGoingOutGame {
       if (c.mode === 'alert') {
         const delayed = !c.outrage && (c.kind === 'fruit' || c.kind === 'veggie');
         c.yaw = bearing;
-        const alertDur = c.outrage ? 0.28 : 0.46 + (delayed ? 0.30 : 0);
+        const alertDur = (c.outrage ? 0.28 : 0.46 + (delayed ? 0.30 : 0)) + (c.charmDazeTimer ? c.charmDazeTimer : 0);
         if (c.modeTime + 1e-7 >= alertDur) {
           if (delayed) {
             c.z = Math.max(c.z, tail + 1.9, this.catZ + 4.1);
@@ -6856,20 +8320,25 @@ export class CatGoingOutGame {
           tail = Math.max(tail, c.z); c.mode = 'pursuit'; c.modeTime = 0;
         }
       } else if (c.mode === 'orange') {
-        // 脚踩滚橙，一整圈后仍持续旋转后滑；真正离开当前相机后才恢复追击。
-        c.yaw += dt * Math.PI * 3.8; c.z += dt * 5.5;
-        if (c.modeTime >= 2 / 3.8 && this.isVendorOffScreen(c)) { c.mode = 'pursuit'; c.modeTime = 0; }
+        // 脚踩滚橙，一整圈后仍持续旋转后滑；结合果蔬反制增幅放大击退与后滑时间
+        c.yaw += dt * Math.PI * 3.8; c.z += dt * 5.5 * counterPowerMul;
+        if (c.modeTime >= (2 / 3.8) * counterPowerMul && this.isVendorOffScreen(c)) { c.mode = 'pursuit'; c.modeTime = 0; }
       } else if (c.mode === 'leaf') {
-        // 被菜叶蒙住脸，先横穿到猫的反侧，再沿那侧街边反跑出画，不穿墙。
+        // 被菜叶蒙住脸，先横穿到猫的反侧，再沿那侧街边反跑出画，结合果蔬反制增幅延长蒙蔽时间
         const prevX = c.x;
         const prevZ = c.z;
         const sideDelta = c.exitSide * 5.4 - c.x;
         const sx = Math.sign(sideDelta) * Math.min(Math.abs(sideDelta), 12.5 * dt);
-        const sz = (Math.abs(sideDelta) > 0.24 ? -Math.max(0, this.speed - 2.8) : 8.5) * dt;
+        const sz = (Math.abs(sideDelta) > 0.24 ? -Math.max(0, this.speed - 2.8) : 8.5 * counterPowerMul) * dt;
         c.x += sx; c.z += sz; c.yaw = Math.atan2(sx, sz);
         c.phase += Math.hypot(c.x - prevX, c.z - prevZ) * 1.48;
-        if (Math.abs(sideDelta) < 0.25 && c.modeTime >= 0.42 && this.isVendorOffScreen(c)) { c.mode = 'pursuit'; c.modeTime = 0; }
+        if (Math.abs(sideDelta) < 0.25 && c.modeTime >= 0.42 * counterPowerMul && this.isVendorOffScreen(c)) { c.mode = 'pursuit'; c.modeTime = 0; }
       } else if (c.mode === 'pursuit') {
+        if (charmPerkSec > 0 && !this.onWall && c.charmDazeTimer === undefined && Math.hypot(dx, dz) <= 4.8) {
+          c.charmDazeTimer = charmPerkSec;
+          this.spawnBurst(c.x, 2.2, c.z, 'star', 5, { speedScale: 0.65 });
+          this.vendorBarks.trigger('charmer_daze', c.x, 0, c.z);
+        }
         const prevX = c.x;
         const prevZ = c.z;
         c.x += dx * chaseStep; c.z += dz * chaseStep; c.yaw = bearing;
@@ -6986,7 +8455,12 @@ export class CatGoingOutGame {
       !this.transitionActive &&
       this.tableLeapStage === 'none';
     const isCatnipFrenzy = this.catnipState.frenzyTimer > 0;
+    const catPerk = getCatDefinition(this.activeCatId).perk;
+    const hasAutoSnatchCard = this.getCardStack('auto_snatch') > 0;
+    const magnetRadius = catPerk.autoFishMagnetRadius ?? 0;
+    const autoFishEnabled = !cfg.isTutorial && (this.easyParkourMode || hasAutoSnatchCard || magnetRadius > 0);
     let nextNearHopStall: StallEntity | null = null;
+    let autoSnatchTarget: StallEntity | null = null;
     this.expiredStallsBuf.length = 0;
     for (const stall of this.stalls) {
       stall.animPhase += dt * 2.6;
@@ -7003,10 +8477,37 @@ export class CatGoingOutGame {
             this.smashStallInFrenzy(stall);
           }
         } else {
+          // 05 云朵全街萌神：靠近地面静止摊贩 4.8m 触发 0.8s 萌化愣神
+          if (
+            catPerk.charmDazeSec &&
+            catPerk.charmDazeSec > 0 &&
+            stall.vendorState === 'idle' &&
+            !(stall.charmedCooldown && stall.charmedCooldown > 0) &&
+            Math.hypot(stall.vendorX - this.catX, stall.vendorZ - this.catZ) <= 4.8
+          ) {
+            stall.charmedCooldown = 999;
+            this.spawnBurst(stall.vendorX, 2.25, stall.vendorZ, 'star', 5, { speedScale: 0.6 });
+            this.vendorBarks.trigger('charmer_daze', stall.vendorX, 0, stall.vendorZ);
+          }
           const inZ = this.catZ <= stall.z + 2.95 && this.catZ >= stall.z - 1.15;
           const inSide = stall.side === 'left' ? this.catX < -2.35 : this.catX > 2.35;
           if (inZ && inSide) {
             nextNearHopStall = stall;
+          }
+          // 轻松跑酷 / 顺手牵鱼卡 / 云朵吸鱼光环：贴近鱼摊且嘴未满直接顺手入嘴（不自动踩错果蔬摊）
+          if (
+            autoFishEnabled &&
+            stall.kind === 'fish' &&
+            !this.stealLimitReached &&
+            this.autoSnatchCooldown <= 0 &&
+            this.lastAutoSnatchStall !== stall
+          ) {
+            const reach = Math.max(magnetRadius, hasAutoSnatchCard ? 3.0 : 0);
+            const sx = stall.stallRig.root.position.x;
+            const dToStall = Math.hypot(sx - this.catX, stall.z - this.catZ);
+            if ((inZ && inSide) || (reach > 0 && dToStall <= reach)) {
+              autoSnatchTarget = stall;
+            }
           }
         }
       }
@@ -7038,7 +8539,11 @@ export class CatGoingOutGame {
       ring.visible = true;
       ring.scale.setScalar(1.08 + 0.08 * Math.sin(this.mechGlowPulse * 12));
     }
-    if (nextNearHopStall && this.hopTableBufferTimer > 0) {
+    if (autoSnatchTarget && !this.stealLimitReached) {
+      this.lastAutoSnatchStall = autoSnatchTarget;
+      this.autoSnatchCooldown = 0.25;
+      this.performQuickAutoFishSnatch(autoSnatchTarget, hasAutoSnatchCard, magnetRadius > 0);
+    } else if (nextNearHopStall && this.hopTableBufferTimer > 0) {
       this.hopTableBufferTimer = 0;
       const isFoodStall = nextNearHopStall.kind === 'fish' || nextNearHopStall.kind === 'bakery';
       // 嘴里叼满食物后不能再跳鱼摊或面包摊；水果摊/蔬菜摊不占食物槽位，仍可正常上桌。
@@ -7096,7 +8601,10 @@ export class CatGoingOutGame {
         p.rig.root.rotation.set(u * 6.5, p.frenzyFlyDir * u * 5.2, p.frenzyFlyDir * u * 7.8);
         if (u >= 1) {
           p.frenzyFlyTimer = 0;
-          frontPatrolZ = Math.min(frontPatrolZ - patrolStep, this.cameraAnchorZ - 76);
+          frontPatrolZ = Math.min(
+            frontPatrolZ - patrolStep,
+            this.cameraAnchorZ - SHADOW_AND_CULLING_POLICY.patrolRespawnHorizonDz,
+          );
           p.z = frontPatrolZ;
           p.baseX = ((Math.abs(Math.floor(p.z)) % 3) - 1) * 1.1;
           p.x = p.baseX;
@@ -7145,7 +8653,10 @@ export class CatGoingOutGame {
       }
 
       if (p.z - this.cameraAnchorZ > 24) {
-        frontPatrolZ = Math.min(frontPatrolZ - patrolStep, this.cameraAnchorZ - 76);
+        frontPatrolZ = Math.min(
+          frontPatrolZ - patrolStep,
+          this.cameraAnchorZ - SHADOW_AND_CULLING_POLICY.patrolRespawnHorizonDz,
+        );
         p.z = frontPatrolZ;
         p.baseX = ((Math.abs(Math.floor(p.z)) % 3) - 1) * 1.1;
         p.x = p.baseX;
@@ -7485,12 +8996,12 @@ export class CatGoingOutGame {
     const visualLt = hitFlashActive ? Math.max(lt, this.reduceFlashing ? 0.42 : 0.5) : lt;
     const snakeCoat = this.cat.applyLightning(visualLt);
 
-    // 3. 闪电光轨尾迹与贴身动态电弧（与墙壁高压电流同源 InstancedMesh 体系）
+    // 3. 闪电光轨尾迹与贴身动态电弧（无尽进化满 3 张秘籍后升级为金色霸主电弧）
     // 黑色闪电使用普通混合，否则加色混合会让黑色电弧消失。
-    const lightningColor = getCatLightningColor(this.activeCatId);
+    const lightningColor = this.evolutionTier >= 1 ? '#ffd23f' : getCatLightningColor(this.activeCatId);
     this.mats.lightningCore.color.set(lightningColor);
     this.mats.lightningGlow.color.set(lightningColor);
-    const darkLightning = this.activeCatId === 'fantuan';
+    const darkLightning = this.activeCatId === 'fantuan' && this.evolutionTier === 0;
     this.mats.lightningGlow.blending = darkLightning ? THREE.NormalBlending : THREE.AdditiveBlending;
     this.cat.boostTrailMat.blending = darkLightning ? THREE.NormalBlending : THREE.AdditiveBlending;
     this.cat.boostTrailMat.color.copy(TRAIL_WARM_BASE).lerp(this.mats.lightningCore.color, lt);
@@ -7634,10 +9145,17 @@ export class CatGoingOutGame {
 
     this.poseRunningPaws();
 
-    // 柔焦接触阴影圆盘与定位微光圈紧贴当前支撑面
+    // 柔焦接触阴影圆盘与定位微光圈紧贴当前支撑面（电墙与高速飞檐在下方人行道投出伴随亮金地面锚定圈）
     const supportY = this.onWall && !this.transitionActive ? WORLD_METRICS.WALL_TOP_Y : 0;
     const heightAbove = Math.max(0, this.catY - supportY);
-    this.catFootHalo.position.y = supportY - this.catY + 0.014;
+    if (this.onWall && (this.electricWallDashActive || snakeTuck > 0.25)) {
+      const sign = this.wallSide === 'right' ? 1 : -1;
+      this.catFootHalo.position.set(sign * (WORLD_METRICS.SIDEWALK_OUTER_X - 0.52) - this.catX, 0.036 - this.catY, 0);
+      this.catFootHalo.scale.setScalar(1.32);
+    } else {
+      this.catFootHalo.position.set(0, supportY - this.catY + 0.014, 0);
+      this.catFootHalo.scale.setScalar(1);
+    }
     this.cat.shadowDisc.position.y = supportY - this.catY + 0.025;
     this.cat.shadowDisc.scale.set(
       clamp(1 - heightAbove * 0.24, 0.42, 1) * THREE.MathUtils.lerp(1, 0.78, snakeTuck),
@@ -8143,22 +9661,22 @@ export class CatGoingOutGame {
         desiredFov = THREE.MathUtils.lerp(44, 57, portraitFactor);
       }
     } else if (this.finaleCutsceneActive) {
-      // 第 10 关终章电影级运镜：从高位俯拍缓缓压低至猫咪正后方低角度，伴随推进走进白色发光猫洞
+      // 第 10 关终章电影级运镜：从高位俯拍压低至贴近视频首帧的石洞低机位，目送橘猫钻入老石洞
       const p = clamp(this.finaleCutsceneTime / 3.4, 0, 1);
       const easeP = 1 - Math.pow(1 - p, 2.4);
-      const camY = THREE.MathUtils.lerp(4.6 + portraitFactor * 1.4, 1.38 + portraitFactor * 0.28, easeP);
-      const camDist = THREE.MathUtils.lerp(7.6 + portraitFactor * 2.2, 2.55 + portraitFactor * 0.85, easeP);
+      const camY = THREE.MathUtils.lerp(4.4 + portraitFactor * 1.3, 1.06 + portraitFactor * 0.24, easeP);
+      const camDist = THREE.MathUtils.lerp(7.6 + portraitFactor * 2.2, 3.15 + portraitFactor * 1.15, easeP);
       this.desiredCamPos.set(
         this.catX * 0.25,
         camY,
-        Math.max(this.finalePortalZ + 1.35, this.catZ + camDist),
+        Math.max(this.finalePortalZ + 1.45, this.catZ + camDist),
       );
       this.desiredCamTarget.set(
         0,
-        THREE.MathUtils.lerp(0.95, 1.05, easeP),
+        THREE.MathUtils.lerp(0.88, 0.78, easeP),
         this.finalePortalZ - 0.35,
       );
-      desiredFov = THREE.MathUtils.lerp(46 + portraitFactor * 12, 37 + portraitFactor * 8, easeP);
+      desiredFov = THREE.MathUtils.lerp(46 + portraitFactor * 12, 38 + portraitFactor * 8, easeP);
     } else if (this.bossIntroActive) {
       // 第 10 关开场镜头：前 1.75s 在猫前方回看正后方总管单腿跺脚特写，1.75~2.85s 镜头向右螺旋上升至标准游戏俯视角
       const closePosX = -portraitFactor * 0.35;
@@ -8219,8 +9737,9 @@ export class CatGoingOutGame {
         onWall ? WORLD_METRICS.WALL_TOP_Y + 0.1 : 1.1,
         this.cameraAnchorZ - (onWall ? 3.9 : 3.8) - portraitFactor * 1.4,
       );
-      // 被抓：镜头朝翻车的猫咪推近
-      const zoom = this.reducedMotion ? 0 : easeOutCubic(this.catchZoom) * 0.24;
+      // 被抓或 Outrage Fever 爆发微距聚焦：镜头柔和朝猫咪推近
+      const feverZoom = this.outrageFeverFreezeTimer > 0 && !this.reducedMotion ? (this.outrageFeverFreezeTimer / 0.42) * 0.18 : 0;
+      const zoom = Math.max(this.reducedMotion ? 0 : easeOutCubic(this.catchZoom) * 0.24, feverZoom);
       if (zoom > 0) {
         this.focusVec.set(this.catX, this.catY + 0.6, this.catZ);
         this.desiredCamPos.lerp(this.focusVec, zoom);
@@ -8385,14 +9904,14 @@ export class CatGoingOutGame {
 
   private updateQuantizedSunShadow(): void {
     this.syncDynamicFillLight();
-    const portraitFactor = clamp((1.15 - Math.max(0.4, this.camera.aspect)) / 0.65, 0, 1);
     const isHorizonView =
       this.phase === 'title' ||
       this.coverShowcase ||
       this.finaleCutsceneActive ||
       this.titleIntroTimer > 0.01;
+    const windows = computeViewCullingWindows(this.camera.aspect, isHorizonView, WORLD_METRICS.SEGMENT_LENGTH);
     // 将 96m 阴影视锥盒中心前移至镜头前上方，使投影覆盖屏幕最底端至屏幕最顶边之外（并拉远平行光源 2.5x 防高屋顶被 near 裁影）
-    const forwardLead = isHorizonView ? 28 : THREE.MathUtils.lerp(20, 28, portraitFactor);
+    const forwardLead = windows.forwardLead;
     const center = this.shadowCenter.set(0, 0, this.cameraAnchorZ - forwardLead);
     const texelSize = this.shadowSpan / this.shadowMapSize;
     const x = center.dot(this.lightRight);
@@ -8408,9 +9927,11 @@ export class CatGoingOutGame {
       .addScaledVector(this.lightForward, z0);
 
     this.sunTarget.position.copy(snapped);
-    this.sunLight.position.copy(snapped).addScaledVector(this.sunBaseOffset, 2.5);
+    this.sunLight.position
+      .copy(snapped)
+      .addScaledVector(this.sunBaseOffset, SHADOW_AND_CULLING_POLICY.sunDistanceScale);
     this.sunTarget.updateMatrixWorld();
-    this.syncVendorShadowDetail();
+    this.syncVendorShadowDetail(windows);
   }
 
   /**
@@ -8418,17 +9939,23 @@ export class CatGoingOutGame {
    * - 将可见性与阴影激活阈值统一推至屏幕顶边视锥之外（与 96m 阴影视锥盒对齐），消除任何画面内阴影截断或元素后刷；
    * - 取消对近景商贩/追兵的实时阴影人数限额，确保同框角色与路人进入画面瞬间即携带完整太阳斜影。
    */
-  private syncVendorShadowDetail(): void {
+  private syncVendorShadowDetail(
+    windows = computeViewCullingWindows(
+      this.camera.aspect,
+      this.phase === 'title' || this.coverShowcase || this.finaleCutsceneActive || this.titleIntroTimer > 0.01,
+      WORLD_METRICS.SEGMENT_LENGTH,
+    ),
+  ): void {
     const camZ = this.camera.position.z;
-    const portraitFactor = clamp((1.15 - Math.max(0.4, this.camera.aspect)) / 0.65, 0, 1);
-    const isHorizonView =
-      this.phase === 'title' ||
-      this.coverShowcase ||
-      this.finaleCutsceneActive ||
-      this.titleIntroTimer > 0.01;
-    const maxStallDz = isHorizonView ? 88 : THREE.MathUtils.lerp(74, 98, portraitFactor);
-    const maxVendorDz = maxStallDz;
-    const maxShadowDz = isHorizonView ? 84 : THREE.MathUtils.lerp(66, 90, portraitFactor);
+    const {
+      maxStallDz,
+      maxVendorDz,
+      maxShadowDz,
+      limitSegDz: limitDz,
+      minBehindSegDz: minBehindDz,
+      segShadowDz,
+      buntingFarDz,
+    } = windows;
     const applyDetail = (rig: VendorRig, forceActive: boolean, allowShadow = true): void => {
       const dz = camZ - rig.root.position.z;
       const inDrawRange = forceActive || (dz >= -10 && dz <= maxVendorDz);
@@ -8488,11 +10015,11 @@ export class CatGoingOutGame {
           }
         }
         const showProps = true;
-        if (s.stallRig.root.userData.propsVisible !== showProps) {
+        const isSpilled = Boolean(s.spillActive || s.frenzyFlipped);
+        if (s.stallRig.root.userData.propsVisible !== showProps || s.stallRig.root.userData.spilledVisualMode !== isSpilled) {
           s.stallRig.root.userData.propsVisible = showProps;
-          for (const sp of s.stallRig.spilledFish) {
-            sp.mesh.visible = showProps;
-          }
+          s.stallRig.root.userData.spilledVisualMode = isSpilled;
+          s.stallRig.setSpilledVisualMode(isSpilled);
         }
       }
       const borrowed = this.chaserAtStall.has(s);
@@ -8521,10 +10048,6 @@ export class CatGoingOutGame {
       applyDetail(c.view.rig, true, dz >= -10 && dz <= maxShadowDz);
     }
     const segLen = WORLD_METRICS.SEGMENT_LENGTH;
-    const maxSegDz = THREE.MathUtils.lerp(92, 116, portraitFactor) + segLen * 0.55;
-    const fogMaxSegDz = 116 + segLen * 0.55;
-    const limitDz = isHorizonView ? fogMaxSegDz : maxSegDz;
-    const minBehindDz = isHorizonView ? -segLen * 1.15 : -segLen * 0.68;
     for (let i = 0; i < this.segments.length; i++) {
       const seg = this.segments[i];
       const segDz = camZ - seg.z;
@@ -8536,7 +10059,7 @@ export class CatGoingOutGame {
         const segCast =
           this.coverShowcase ||
           this.bossIntroActive ||
-          (segDz >= -segLen && segDz <= (isHorizonView ? 96 : THREE.MathUtils.lerp(76, 102, portraitFactor)));
+          (segDz >= -segLen && segDz <= segShadowDz);
         if (seg.group.userData.shadowEnabled !== segCast) {
           seg.group.userData.shadowEnabled = segCast;
           const casters = seg.group.userData.shadowCasters as THREE.Object3D[] | undefined;
@@ -8564,9 +10087,7 @@ export class CatGoingOutGame {
         const bunting = seg.group.userData.buntingGroup as THREE.Object3D | undefined;
         if (bunting) {
           const hideForTitle = this.phase === 'title' && !this.shopShowcase && segDz < 27 && segDz > -18;
-          const hideForFar =
-            !this.coverShowcase &&
-            segDz > (isHorizonView ? 96 : THREE.MathUtils.lerp(82, 108, portraitFactor));
+          const hideForFar = !this.coverShowcase && segDz > buntingFarDz;
           const showBunting = !(hideForTitle || hideForFar);
           if (bunting.visible !== showBunting) {
             bunting.visible = showBunting;
@@ -8698,6 +10219,18 @@ export class CatGoingOutGame {
         catnipPickups: this.catnipPickups,
         catnipKnocks: this.catnipKnocks,
         ropeCrossing: Boolean(this.wallRun?.ropeCrossing),
+        activeCards: [...this.activeCardOrder],
+        evolutionTier: this.evolutionTier,
+        armorShieldCount: this.armorShieldCount,
+        fishImmunityCharges: this.fishImmunityCharges,
+        electricWallCharges: this.electricWallCharges,
+        electricWallDashActive: this.electricWallDashActive,
+        electricWallDashRemainingSec: Number(Math.max(0, this.electricWallDashTimer).toFixed(2)),
+        wallGraceShieldCount: this.wallGraceShieldCount,
+        isDailySpecial: Boolean(this.dailySpecial),
+        dailyDateKey: this.dailySpecial?.dateKey,
+        outrageFeverActive: this.outrageFeverTimer > 0,
+        easyParkourActive: this.easyParkourMode,
         ropeCrossCount: this.ropeCrossCount,
         hasClotheslineThisWall: Boolean(this.wallRun?.hasClothesline),
         wallQueueSize: this.wallPlanQueue.size,
@@ -8719,6 +10252,14 @@ export class CatGoingOutGame {
             z: Number(s.z.toFixed(2)),
             intact: s.intact,
             isGoldenFish: s.isGoldenFish,
+          })),
+        upcomingPatrols: this.patrols
+          .filter((p) => p.active && p.frenzyFlyTimer <= 0 && p.z <= this.catZ + 3)
+          .sort((a, b) => b.z - a.z)
+          .slice(0, 6)
+          .map((p) => ({
+            x: Number(p.x.toFixed(2)),
+            z: Number(p.z.toFixed(2)),
           })),
         wallCruiseSpeed: Number((this.wallRun?.wallCruiseSpeed ?? this.computePlannedWallCruiseSpeed()).toFixed(3)),
         wallObstacles: this.wallObstacles
@@ -8777,7 +10318,11 @@ export class CatGoingOutGame {
   }
 
   private getActiveMechanics(): ActiveStageMechanics {
-    return resolveStageMechanics(this.gameMode, this.currentLevelConfig.level, this.elapsedMs * 0.001);
+    const mech = resolveStageMechanics(this.gameMode, this.currentLevelConfig.level, this.elapsedMs * 0.001);
+    if (!mech.catnip && (this.getCardStack('catnip_spawn') > 0 || this.getCardStack('catnip_duration') > 0)) {
+      return { ...mech, catnip: true };
+    }
+    return mech;
   }
 
   private resetStageMechanicsWorld(nextPhase: GamePhase): void {
@@ -8788,6 +10333,7 @@ export class CatGoingOutGame {
     this.catnipKnocks = 0;
     this.ropeCrossCount = 0;
     this.netGlobalCooldown = 3.2;
+    this.fruitHitCount = 0;
     this.netCounters = 0;
     this.netHits = 0;
     const bossMax = this.currentLevelConfig.bossMaxHp ?? STAGE_MECHANIC_TUNING.BOSS_MAX_HP;
@@ -8811,7 +10357,10 @@ export class CatGoingOutGame {
     this.bossHp = bossMax;
     this.bossHits = 0;
     this.bossSpawnGrace = 0;
+    this.bossEntryTimer = 0;
+    this.endlessBossPursuitSec = 0;
     this.bossStaggers = 0;
+    this.bossInvincibleToastCooldown = 0;
     this.bossSplashPlayed = false;
     this.bossWindowWasOpen = false;
     this.endlessBossQuakeActive = false;
@@ -8845,9 +10394,7 @@ export class CatGoingOutGame {
       net.active = false;
       net.triggered = false;
       net.ownerChaser = undefined;
-      net.rig.root.visible = false;
-      net.rig.flyingNet.visible = false;
-      for (const dot of net.rig.arcDots) dot.visible = false;
+      this.hideNetVisuals(net);
     }
     for (const line of this.clotheslines) {
       line.active = false;
@@ -8866,6 +10413,10 @@ export class CatGoingOutGame {
   private layoutCatnipPots(firstZOverride?: number): void {
     const mech = this.getActiveMechanics();
     const xs = [0, -2.25, 2.25];
+    const perkRate = getCatDefinition(this.activeCatId).perk.catnipSpawnRateMul ?? 1;
+    const totalRate = Math.max(1, perkRate) * (1 + this.getCardStack('catnip_spawn'));
+    const dailyMul = this.dailySpecial?.theme.catnipSpacingMul ?? 1;
+    const effectiveSpacing = (STAGE_MECHANIC_TUNING.CATNIP_SPAWN_SPACING * dailyMul) / totalRate;
     const startZ =
       firstZOverride !== undefined
         ? firstZOverride
@@ -8878,7 +10429,7 @@ export class CatGoingOutGame {
       const pot = this.catnipPots[i];
       pot.active = true;
       pot.x = xs[i % xs.length];
-      pot.z = startZ - i * STAGE_MECHANIC_TUNING.CATNIP_SPAWN_SPACING;
+      pot.z = startZ - i * effectiveSpacing;
       pot.rig.root.position.set(pot.x, 0, pot.z);
       pot.rig.root.visible = true;
     }
@@ -8892,6 +10443,7 @@ export class CatGoingOutGame {
     stall.spillActive = true;
     stall.spillTime = 0;
     stall.frenzyFlipped = true;
+    stall.stallRig.setSpilledVisualMode(true);
     stall.frenzyFlipTime = 0;
     stall.frenzyFlipDir = sign;
     this.spilledStalls += 1;
@@ -8910,6 +10462,17 @@ export class CatGoingOutGame {
     this.shake.add(0.24);
     this.kickSquash(-0.1, 4.5);
     this.spawnBurst(x, 1.35, stall.z, 'star', 12);
+    this.vendorBarks.trigger('catnip_smash', stall.vendorX, 0, stall.vendorZ);
+
+    const catnipPerk = getCatDefinition(this.activeCatId).perk;
+    const hasFrenzyCard = this.getCardStack('catnip_duration') > 0;
+    const dropChance = hasFrenzyCard ? 1.0 : (catnipPerk.catnipBashFishChance ?? 0);
+    if (dropChance > 0 && Math.random() < dropChance) {
+      this.pendingBonusFish += 1;
+      this.runBonusFishTotal += 1;
+      this.spawnBurst(x, 1.5, stall.z, 'fish', 8);
+      this.floatScore.show(L('撞摊爆鱼 +1！', 'BASH FISH +1!'), x, 2.15, stall.z);
+    }
 
     if (canTakeFish) {
       this.loot.push(stall.isGoldenFish ? 'gold' : 'fish');
@@ -8924,6 +10487,7 @@ export class CatGoingOutGame {
       );
       this.mouthFishPop = 0;
       this.cat.setMouthItem(this.loot.top);
+      this.applyBuyOneGetOneFishBonus(x, stall.z, stall.isGoldenFish ? 2 : 1);
       if (this.isOutrageActive()) {
         this.outrageAlertSfxCooldown = Math.max(this.outrageAlertSfxCooldown, 0.2);
         this.updateOutrageAggro();
@@ -8935,46 +10499,95 @@ export class CatGoingOutGame {
     this.emitHud();
   }
 
-  private damageBossByBankedFish(fishCount: number, elapsedOnPress: number): void {
-    if (!this.currentLevelConfig.isBossLevel || fishCount <= 0) return;
+  private damageBossByBankedFish(fishCount: number, elapsedOnPress: number): boolean {
+    if (!this.currentLevelConfig.isBossLevel || fishCount <= 0) return false;
     if (!this.bossActive) {
       this.spawnStageBoss();
     }
-    const dmg = Math.max(1, Math.min(this.bossHp, fishCount));
+    const outcome = resolveBossDamageOutcome({
+      bossHp: this.bossHp,
+      damage: fishCount,
+      bossState: this.bossState,
+    });
+    const dmg = outcome.actualDamage;
     this.bossHits = Math.min(this.bossMaxHp, this.bossHits + dmg);
-    this.bossHp = Math.max(0, this.bossHp - dmg);
-    this.bossState = 'staggered';
-    this.bossStateTimer = STAGE_MECHANIC_TUNING.BOSS_HIT_STAGGER_SEC;
-    this.bossAttack = 'none';
-    this.clearActiveBossTelegraphs();
-    this.bossZ = Math.max(this.bossZ + 3.2, this.catZ + 5.2);
+    this.bossHp = outcome.nextHp;
     this.audio.playCounterHit();
     this.shake.add(0.28);
     this.spawnBurst(this.bossX, 1.5, this.bossZ, 'fish', 10);
     this.spawnBurst(this.bossX, 2.2, this.bossZ, 'star', 10);
-    this.floatScore.show(L(`偷鱼破防 -${dmg}！`, `HEIST HIT -${dmg}!`), this.bossX, 2.75, this.bossZ);
-    this.hudDirty = true;
-    if (this.bossHp <= 0) {
+    if (outcome.defeated) {
+      this.bossState = 'staggered';
+      this.bossStateTimer = STAGE_MECHANIC_TUNING.BOSS_HIT_STAGGER_SEC;
+      this.bossAttack = 'none';
+      this.clearActiveBossTelegraphs();
       this.elapsedMs = elapsedOnPress;
       this.timeRemaining = Math.max(
         0,
-        this.currentLevelConfig.timeLimitSec > 0 ? this.currentLevelConfig.timeLimitSec - elapsedOnPress / 1000 : 0,
+        this.currentLevelConfig.timeLimitSec > 0
+          ? this.currentLevelConfig.timeLimitSec + this.bonusTimeLimitSec - elapsedOnPress / 1000
+          : 0,
       );
+      this.floatScore.show(L(`绝杀破防 -${dmg}！`, `FINISHER -${dmg}!`), this.bossX, 2.75, this.bossZ);
       this.emitToast(
         L('鱼市总管血条清零！看他扑空摔进大鱼盆啦！', 'Market Boss HP depleted! Watch him crash!'),
         'score',
       );
+    } else if (outcome.superArmorHit) {
+      // 技能霸体期间：照常扣血但不打断其正在释放的冲锋 / 巨网 / 跺地施法！
+      this.floatScore.show(L(`霸体破防 -${dmg}！`, `ARMOR HIT -${dmg}!`), this.bossX, 2.75, this.bossZ);
+      this.emitToast(
+        L(
+          `命中技能霸体态总管！扣血 -${dmg}（剩余 ${this.bossHp} 血 · 技能未被打断，注意走位！）`,
+          `Hit Super-Armor Boss for -${dmg} HP (${this.bossHp} left · his skill continues!)`,
+        ),
+        'score',
+      );
+    } else {
+      this.bossState = 'staggered';
+      this.bossStateTimer = STAGE_MECHANIC_TUNING.BOSS_HIT_STAGGER_SEC;
+      this.bossAttack = 'none';
+      this.clearActiveBossTelegraphs();
+      this.bossZ = Math.max(this.bossZ + 3.2, this.catZ + 5.2);
+      this.floatScore.show(L(`偷鱼破防 -${dmg}！`, `HEIST HIT -${dmg}!`), this.bossX, 2.75, this.bossZ);
+      this.vendorBarks.trigger('boss_hit', this.bossX, 0, this.bossZ, { force: true });
+    }
+    this.hudDirty = true;
+    return true;
+  }
+
+  private hideNetVisuals(net: NetPoolItem): void {
+    net.rig.root.visible = false;
+    net.rig.flyingNet.visible = false;
+    for (const dot of net.rig.arcDots) {
+      dot.visible = false;
+    }
+  }
+
+  private detachNetOwner(net: NetPoolItem): void {
+    const owner = net.ownerChaser;
+    if (owner) {
+      if (owner.netHazard === net) {
+        owner.netHazard = undefined;
+        owner.netWindupTimer = 0;
+      }
+      net.ownerChaser = undefined;
+    }
+  }
+
+  private cancelWindupNetForChaser(c: Chaser): void {
+    c.netWindupTimer = 0;
+    const net = c.netHazard;
+    c.netHazard = undefined;
+    if (net && net.state === 'windup') {
+      net.active = false;
+      net.ownerChaser = undefined;
+      this.hideNetVisuals(net);
     }
   }
 
   private knockChaserInFrenzy(c: Chaser): void {
-    c.netWindupTimer = 0;
-    if (c.netHazard && c.netHazard.state === 'windup') {
-      c.netHazard.active = false;
-      c.netHazard.ownerChaser = undefined;
-      c.netHazard.rig.root.visible = false;
-    }
-    c.netHazard = undefined;
+    this.cancelWindupNetForChaser(c);
     c.mode = 'orange';
     c.modeTime = 0;
     c.exitSide = this.catX >= c.x ? -1 : 1;
@@ -8985,6 +10598,13 @@ export class CatGoingOutGame {
     this.kickSquash(-0.1, 4.2);
     this.spawnBurst(c.x, 1.3, c.z, 'star', 10);
     this.floatScore.show(L('撞飞！', 'YEET!'), c.x, 2.2, c.z);
+    this.vendorBarks.trigger('catnip_smash', c.x, 0, c.z);
+    const bashChance = this.getCardStack('catnip_duration') > 0 ? 1.0 : (getCatDefinition(this.activeCatId).perk.catnipBashFishChance ?? 0);
+    if (bashChance > 0 && Math.random() < bashChance) {
+      this.pendingBonusFish += 1;
+      this.runBonusFishTotal += 1;
+      this.spawnBurst(c.x, 1.45, c.z, 'fish', 7);
+    }
     this.hudDirty = true;
   }
 
@@ -9024,6 +10644,21 @@ export class CatGoingOutGame {
       this.hudDirty = true;
     }
 
+    const orangeStacks = this.getCardStack('orange_cannon');
+    if (orangeStacks > 0 && !this.onWall && !this.stunned && !this.electrocuted) {
+      this.autoOrangeCooldown = Math.max(0, this.autoOrangeCooldown - dt);
+      if (this.autoOrangeCooldown <= 0) {
+        const hasTarget =
+          this.chasers.some((c) => c.mode !== 'settled' && c.z >= this.catZ - 1.5) ||
+          (this.bossActive && this.bossState === 'pursuit') ||
+          this.netHazards.some((n) => n.active && !n.ownerIsBoss);
+        if (hasTarget) {
+          this.autoOrangeCooldown = 2.8 / Math.max(1, 0.7 + orangeStacks * 0.45);
+          this.launchAutoOrangeCounter(this.catX, this.catZ);
+        }
+      }
+    }
+
     this.updateCatnipPots(dt, mech);
     this.updateNetHazards(dt, mech);
     this.updateBossShockwave(dt);
@@ -9035,14 +10670,25 @@ export class CatGoingOutGame {
     const stepRes = stepCatnipState(this.catnipState, dt, this.onWall);
     if (stepRes.enteredGroggy) {
       this.audio.playCatnipGroggy();
-      this.floatScore.show(L('头晕晕…', 'DIZZY...'), this.catX, this.catY + 1.15, this.catZ);
-      this.emitToast(L('猫薄荷药效退去，有点晕乎微减速 1 秒！', 'Catnip wore off — 1s dizzy slowdown!'), 'warn');
+      this.floatScore.show(L('晃晃脑袋…', 'SHAKE IT OFF!'), this.catX, this.catY + 1.15, this.catZ);
+      this.emitToast(L('猫薄荷余韵摇摇摆摆，保持全速继续冲刺！', 'Catnip wore off — shaky grin, still full speed ahead!'), 'boost');
       this.hudDirty = true;
     }
     if (this.catnipState.frenzyTimer > 0 && !this.onWall && Math.random() < dt * 16) {
       this.spawnBurst(this.catX, 0.35, this.catZ + 0.3, 'boost', 1, { speedScale: 0.65, sizeScale: 0.85 });
     }
     if (!mech.catnip) return;
+
+    const perkRate = getCatDefinition(this.activeCatId).perk.catnipSpawnRateMul ?? 1;
+    const totalRate = Math.max(1, perkRate) * (1 + this.getCardStack('catnip_spawn'));
+    const dailyMul = this.dailySpecial?.theme.catnipSpacingMul ?? 1;
+    const effectiveSpacing = (STAGE_MECHANIC_TUNING.CATNIP_SPAWN_SPACING * dailyMul) / totalRate;
+    const effectiveCooldown = STAGE_MECHANIC_TUNING.CATNIP_PICKUP_COOLDOWN_SEC / totalRate;
+    const talents = this.getShopTalents();
+    const effectiveDuration =
+      STAGE_MECHANIC_TUNING.CATNIP_DURATION_SEC +
+      getTalentCatnipExtraSec(talents.catnip_duration) +
+      this.getCardStack('catnip_duration') * 3.5;
 
     if (this.catnipPots.every((p) => !p.active)) {
       this.layoutCatnipPots(this.catZ - STAGE_MECHANIC_TUNING.CATNIP_VISION_HORIZON_M);
@@ -9075,25 +10721,22 @@ export class CatGoingOutGame {
         Math.hypot(this.catX - pot.x, this.catZ - pot.z) <= STAGE_MECHANIC_TUNING.CATNIP_PICKUP_RADIUS;
 
       if (picked) {
-        this.catnipState.frenzyTimer = STAGE_MECHANIC_TUNING.CATNIP_DURATION_SEC;
+        this.catnipState.frenzyTimer = effectiveDuration;
         this.catnipState.groggyTimer = 0;
-        this.catnipCooldownTimer = STAGE_MECHANIC_TUNING.CATNIP_PICKUP_COOLDOWN_SEC;
+        this.catnipCooldownTimer = effectiveCooldown;
         this.catnipPickups++;
         this.audio.playCatnipPickup();
         this.spawnBurst(pot.x, 0.7, pot.z, 'boost', 12);
         this.spawnBurst(pot.x, 0.9, pot.z, 'star', 8);
         this.floatScore.show(L('猫薄荷狂奔！', 'CATNIP FRENZY!'), pot.x, 1.75, pot.z);
         this.emitToast(
-          L('吸到猫薄荷！4 秒狂奔无敌、撞飞追兵且可直接掠走鲜鱼！', 'Catnip Frenzy! 4s speed burst — bash chasers and snatch fish on the run!'),
+          L(`吸到猫薄荷！${effectiveDuration.toFixed(1)} 秒狂奔无敌、撞飞追兵且可直接掠走鲜鱼！`, `Catnip Frenzy! ${effectiveDuration.toFixed(1)}s burst—bash chasers and snatch fish on the run!`),
           'boost',
         );
         this.hudDirty = true;
 
-        const minSafeDist = Math.max(
-          STAGE_MECHANIC_TUNING.CATNIP_SPAWN_SPACING,
-          curRunSpeed * STAGE_MECHANIC_TUNING.CATNIP_PICKUP_COOLDOWN_SEC,
-        );
-        frontZ = Math.min(frontZ, this.catZ - minSafeDist) - STAGE_MECHANIC_TUNING.CATNIP_SPAWN_SPACING;
+        const minSafeDist = Math.max(effectiveSpacing, curRunSpeed * effectiveCooldown);
+        frontZ = Math.min(frontZ, this.catZ - minSafeDist) - effectiveSpacing;
         pot.z = frontZ;
         pot.x = xs[(this.catnipPickups + i) % xs.length];
         pot.rig.root.position.set(pot.x, 0, pot.z);
@@ -9104,7 +10747,7 @@ export class CatGoingOutGame {
           const other = this.catnipPots[j];
           if (!other.active) continue;
           if (other.z < visionHorizonZ && other.z > this.catZ - minSafeDist) {
-            frontZ = Math.min(frontZ, this.catZ - minSafeDist) - STAGE_MECHANIC_TUNING.CATNIP_SPAWN_SPACING;
+            frontZ = Math.min(frontZ, this.catZ - minSafeDist) - effectiveSpacing;
             other.z = frontZ;
             other.x = xs[(this.catnipPickups + j) % xs.length];
             other.rig.root.position.set(other.x, 0, other.z);
@@ -9125,8 +10768,8 @@ export class CatGoingOutGame {
       }
 
       if (pot.z - this.cameraAnchorZ > 22) {
-        const minNextDist = Math.max(STAGE_MECHANIC_TUNING.CATNIP_SPAWN_SPACING, cooldownRemainDist);
-        frontZ = Math.min(frontZ, this.catZ - minNextDist) - STAGE_MECHANIC_TUNING.CATNIP_SPAWN_SPACING;
+        const minNextDist = Math.max(effectiveSpacing, cooldownRemainDist);
+        frontZ = Math.min(frontZ, this.catZ - minNextDist) - effectiveSpacing;
         pot.z = frontZ;
         pot.x = xs[i % xs.length];
         pot.rig.root.position.set(pot.x, 0, pot.z);
@@ -9143,7 +10786,7 @@ export class CatGoingOutGame {
     const net = this.netHazards.find((n) => !n.active);
     if (!net) return false;
     const windupSec = ownerIsBoss
-      ? this.bossHp <= 5
+      ? this.bossHp <= Math.ceil(this.bossMaxHp * 0.5)
         ? Math.max(0.95, STAGE_MECHANIC_TUNING.BOSS_NET_WINDUP_SEC - 0.2)
         : STAGE_MECHANIC_TUNING.BOSS_NET_WINDUP_SEC
       : STAGE_MECHANIC_TUNING.NET_WINDUP_SEC;
@@ -9232,14 +10875,9 @@ export class CatGoingOutGame {
     for (const net of this.netHazards) {
       if (!net.active) continue;
       if (net.z - this.cameraAnchorZ > 18) {
-        if (net.ownerChaser) {
-          net.ownerChaser.netWindupTimer = 0;
-          net.ownerChaser.netHazard = undefined;
-        }
+        this.detachNetOwner(net);
         net.active = false;
-        net.rig.root.visible = false;
-        net.rig.flyingNet.visible = false;
-        for (const dot of net.rig.arcDots) dot.visible = false;
+        this.hideNetVisuals(net);
         continue;
       }
 
@@ -9281,10 +10919,7 @@ export class CatGoingOutGame {
           net.rig.flyingNet.visible = false;
           for (const dot of net.rig.arcDots) dot.visible = false;
           net.rig.netMesh.visible = true;
-          if (net.ownerChaser) {
-            net.ownerChaser.netWindupTimer = 0;
-            net.ownerChaser.netHazard = undefined;
-          }
+          this.detachNetOwner(net);
           this.audio.playNetLand();
           this.spawnBurst(net.x, 0.25, net.z, 'dust', net.ownerIsBoss ? 14 : 7, { ring: net.ownerIsBoss });
         }
@@ -9322,11 +10957,21 @@ export class CatGoingOutGame {
           if (hitNet) {
             net.triggered = true;
             net.active = false;
-            net.rig.root.visible = false;
+            this.detachNetOwner(net);
+            this.hideNetVisuals(net);
             if (this.catnipState.frenzyTimer > 0) {
               this.audio.playCatnipKnock();
               this.spawnBurst(net.x, 0.5, net.z, 'boost', 8);
               this.floatScore.show(L('撕破渔网！', 'SHRED!'), net.x, 1.5, net.z);
+            } else if (this.armorShieldCount > 0) {
+              this.armorShieldCount -= 1;
+              this.audio.playVendorHit(true, 0);
+              this.spawnBurst(this.catX, 0.65, this.catZ, 'crumb', 10);
+              this.floatScore.show(L('护盾破网！', 'SHIELD SHRED!'), this.catX, 1.6, this.catZ);
+              this.emitToast(L('护盾直接扯破了鱼贩渔网！', 'Armor shield shredded the thrown fishnet!'), 'boost');
+              this.hudDirty = true;
+            } else if (this.loot.fishCount > 0 && this.tryConsumeFishImmunity(net.x)) {
+              /* 护鱼金牌生效（仅嘴中携鱼时触发），撕破渔网免掉鱼免眩晕 */
             } else {
               this.netHits++;
               const lost = this.loot.dropTopItem();
@@ -9355,9 +11000,8 @@ export class CatGoingOutGame {
         }
         if (net.timer <= 0) {
           net.active = false;
-          net.rig.root.visible = false;
-          net.rig.flyingNet.visible = false;
-          for (const dot of net.rig.arcDots) dot.visible = false;
+          this.detachNetOwner(net);
+          this.hideNetVisuals(net);
         }
       }
     }
@@ -9452,11 +11096,15 @@ export class CatGoingOutGame {
     }
 
     if (this.bossRig) {
-      this.bossRig.root.position.set(0, 0, bossIntroZ);
       this.bossRig.root.rotation.set(0, Math.PI, 0);
 
       if (t >= 1.94) {
-        // 镜头右转上升完成转向后，总管完全切入蓄势挥扫把起跑姿态
+        // 镜头右转上升完成转向后，总管完全切入蓄势挥扫把起跑姿态并恢复常态地面阴影比例
+        this.bossRig.root.position.set(0, 0, bossIntroZ);
+        if (this.bossRig.contactShadow) {
+          this.bossRig.contactShadow.position.y = 0.025;
+          this.bossRig.contactShadow.scale.setScalar(1.0);
+        }
         this.resetBossIntroBonePose(this.bossRig);
         this.bossRig.alertMark.visible = true;
         this.bossRig.alertMark.scale.setScalar(1.08 + 0.14 * Math.sin(t * 14));
@@ -9484,6 +11132,14 @@ export class CatGoingOutGame {
         const side = useSecond ? -1 : 1;
         const lift = useSecond ? s2.lift : s1.lift;
         const impact = useSecond ? s2.impact : s1.impact;
+        // 特写期间微沉根节点令支撑脚稳实踩地，同时将接触阴影随支撑脚侧横向锚定并放大中心暗核，消除单脚蓄力微浮错觉
+        const blendOut = t < 1.66 ? 1 : 1 - smooth01((t - 1.66) / 0.28);
+        const sinkY = (-0.045 - 0.028 * Math.max(0, impact)) * blendOut;
+        this.bossRig.root.position.set(0, sinkY, bossIntroZ);
+        if (this.bossRig.contactShadow) {
+          this.bossRig.contactShadow.position.set(-side * 0.26 * lift * blendOut, 0.025 - sinkY, 0);
+          this.bossRig.contactShadow.scale.setScalar(1.0 + (0.28 - 0.12 * lift) * blendOut);
+        }
 
         const bones = this.bossRig.bones;
         const rest = this.bossRig.boneRest;
@@ -9635,6 +11291,8 @@ export class CatGoingOutGame {
     this.bossStateTimer = 0;
     this.bossAttackCooldown = 1.8;
     this.bossSpawnGrace = 1.4;
+    this.bossEntryTimer = 0;
+    this.endlessBossPursuitSec = 0;
     this.bossMaxHp = maxHp;
     this.bossHp = maxHp;
     this.bossHits = 0;
@@ -9664,6 +11322,12 @@ export class CatGoingOutGame {
     );
   }
 
+  private getEndlessBossLayout() {
+    const aspect = Math.max(0.4, this.camera.aspect);
+    const portraitFactor = clamp((1.15 - aspect) / 0.65, 0, 1);
+    return computeEndlessBossSpawnLayout(portraitFactor);
+  }
+
   /** 无限模式 40s 总管登场前的三连重踏物理震动（力度递增、节奏清晰分离、带地震余波） */
   private triggerEndlessBossQuakeStomp(step: 1 | 2 | 3): void {
     // 收敛上一记余波速度后再注能，确保三记晃动彼此清晰分明而不互相抵消
@@ -9671,6 +11335,7 @@ export class CatGoingOutGame {
     this.quakeState.vy = 0;
     this.quakeState.pitch *= 0.22;
     this.quakeState.vpitch = 0;
+    const { dustOffsetZ } = this.getEndlessBossLayout();
 
     if (step === 1) {
       impulseSpringQuake(this.quakeState, -16.5, -1.3);
@@ -9687,7 +11352,7 @@ export class CatGoingOutGame {
       this.shake.add(0.36);
       this.audio.playBossStomp();
       this.callbacks.onDamageFeedback?.('bottom', false);
-      this.spawnBurst(clamp(this.catX * 0.4, -2.2, 2.2), 0.14, this.catZ + 7.8, 'dust', 14, {
+      this.spawnBurst(clamp(this.catX * 0.4, -2.2, 2.2), 0.14, this.catZ + dustOffsetZ + 0.35, 'dust', 14, {
         ring: true,
         speedScale: 1.15,
       });
@@ -9696,7 +11361,7 @@ export class CatGoingOutGame {
       this.shake.add(0.46);
       this.audio.playBossStomp();
       this.callbacks.onDamageFeedback?.('bottom', false);
-      this.spawnBurst(clamp(this.catX * 0.45, -2.0, 2.0), 0.14, this.catZ + 7.4, 'dust', 18, {
+      this.spawnBurst(clamp(this.catX * 0.45, -2.0, 2.0), 0.14, this.catZ + dustOffsetZ, 'dust', 18, {
         ring: true,
         speedScale: 1.3,
       });
@@ -9712,8 +11377,34 @@ export class CatGoingOutGame {
     this.bossState = 'pursuit';
     this.bossAttack = 'none';
     this.bossStateTimer = 0;
-    this.bossAttackCooldown = fromBottomEdge ? 2.4 : 1.8;
-    this.bossSpawnGrace = fromBottomEdge ? 1.6 : 1.35;
+    if (fromBottomEdge) {
+      const layout = this.getEndlessBossLayout();
+      let tailZ = -Infinity;
+      for (const c of this.chasers) {
+        if (c.mode !== 'settled') {
+          tailZ = Math.max(tailZ, c.z);
+        }
+      }
+      let spawnZ = this.catZ + layout.spawnOffsetZ;
+      if (Number.isFinite(tailZ) && tailZ > spawnZ - 1.2) {
+        spawnZ = Math.min(this.catZ + layout.spawnOffsetZ + 3.0, Math.max(spawnZ, tailZ + 1.8));
+      }
+      this.bossZ = spawnZ;
+      this.bossX = clamp(this.catX * 0.35, -1.6, 1.6);
+      this.bossEntryTimer = STAGE_MECHANIC_TUNING.ENDLESS_BOSS_ENTRY_DURATION_SEC;
+      this.endlessBossPursuitSec = 0;
+      this.bossSpawnGrace = STAGE_MECHANIC_TUNING.ENDLESS_BOSS_SPAWN_GRACE_SEC;
+      this.bossAttackCooldown = STAGE_MECHANIC_TUNING.ENDLESS_BOSS_FIRST_ATTACK_COOLDOWN_SEC;
+      this.bossPursuitRamp = 0;
+    } else {
+      this.bossEntryTimer = 0;
+      this.endlessBossPursuitSec = 0;
+      this.bossAttackCooldown = 1.8;
+      this.bossSpawnGrace = 1.35;
+      this.bossPursuitRamp = 0;
+      this.bossX = this.catX >= 0 ? -1.45 : 1.45;
+      this.bossZ = this.catZ + 6.8;
+    }
     this.bossMaxHp = maxHp;
     this.bossHp = maxHp;
     this.bossHits = 0;
@@ -9721,9 +11412,6 @@ export class CatGoingOutGame {
     this.bossSwatPhase = 0;
     this.bossSwatStrike = 0;
     this.bossNearWarned = false;
-    this.bossPursuitRamp = fromBottomEdge ? 0.65 : 0;
-    this.bossX = fromBottomEdge ? clamp(this.catX * 0.45, -1.8, 1.8) : (this.catX >= 0 ? -1.45 : 1.45);
-    this.bossZ = this.catZ + (fromBottomEdge ? 7.5 : 6.8);
     this.bossYaw = Math.PI;
     this.resetBossIntroBonePose(this.bossRig);
     this.bossRig.root.position.set(this.bossX, 0, this.bossZ);
@@ -9733,6 +11421,7 @@ export class CatGoingOutGame {
     this.bossRig.angryBrows.visible = true;
     this.bossRig.alertMark.visible = true;
     this.bossRig.root.visible = true;
+    this.vendorBarks.trigger('boss_entry', this.bossX, 0, this.bossZ, { force: true, durationSec: 2.3 });
     if (fromBottomEdge) {
       this.audio.playBroomWindup(
         this.panFromWorldX(this.bossX),
@@ -9764,6 +11453,8 @@ export class CatGoingOutGame {
     this.stopWallRhythm();
     this.onWall = false;
     this.wallSide = 'none';
+    this.electricWallDashActive = false;
+    this.electricWallDashTimer = 0;
     this.wallCombo = 0;
     this.wallBoost = false;
     this.wallBoostTimer = 0;
@@ -9818,14 +11509,16 @@ export class CatGoingOutGame {
     this.bossShockwaveRig.waveWall.position.set(this.bossWaveOriginX, 0.39 * wallScaleY, this.bossWaveOriginZ);
     this.bossShockwaveRig.waveWall.scale.set(waveR, wallScaleY, waveR);
 
-    if (Math.floor(waveR / 2.6) > Math.floor(prevR / 2.6)) {
+    if (Math.floor(waveR / 2.2) > Math.floor(prevR / 2.2)) {
       for (let i = 0; i < 4; i++) {
-        const ang = (i / 4) * Math.PI * 2 + waveR * 0.25;
+        const ang = (i / 4) * Math.PI * 2 + waveR * 0.35;
         const px = this.bossWaveOriginX + Math.cos(ang) * waveR;
         const pz = this.bossWaveOriginZ + Math.sin(ang) * waveR;
-        this.spawnBurst(px, 0.16, pz, i % 2 === 0 ? 'dust' : 'crumb', 1, {
-          speedScale: 0.72,
-          sizeScale: 1.05,
+        if (Math.abs(px) > 5.0) continue;
+        this.spawnBurst(px, 0.14, pz, i % 2 === 0 ? 'crumb' : 'star', 1, {
+          speedScale: 0.58,
+          sizeScale: 0.78,
+          color: i % 2 === 0 ? '#ffad45' : '#ffe07a',
         });
       }
     }
@@ -9842,7 +11535,8 @@ export class CatGoingOutGame {
         if (this.catnipState.frenzyTimer > 0) {
           this.floatScore.show(L('霸体震破！', 'SHATTER!'), this.catX, this.catY + 1.4, this.catZ);
         } else if (this.onWall) {
-          const safeOnWall = this.wallRun?.ropeCrossing || this.catY > WORLD_METRICS.WALL_TOP_Y + 0.42;
+          const safeOnWall =
+            this.electricWallDashActive || this.wallRun?.ropeCrossing || this.catY > WORLD_METRICS.WALL_TOP_Y + 0.42;
           if (!safeOnWall) {
             this.slamCatOffWallByShockwave();
           } else {
@@ -9852,26 +11546,30 @@ export class CatGoingOutGame {
           if (this.catY >= 0.62) {
             this.floatScore.show(L('跃过震波！', 'JUMPED WAVE!'), this.catX, this.catY + 1.3, this.catZ);
           } else if (!this.stunned && !this.electrocuted && this.chaserHitGrace <= 0) {
-            const lost = this.loot.dropTopItem();
-            this.recordDroppedItem(lost);
-            if (lost) {
-              this.mouthFishPop = 1;
-              this.cat.setMouthItem(this.loot.top);
+            if (this.loot.fishCount > 0 && this.tryConsumeFishImmunity(this.bossWaveOriginX)) {
+              /* 护鱼金牌免掉鱼免眩晕 */
+            } else {
+              const lost = this.loot.dropTopItem();
+              this.recordDroppedItem(lost);
+              if (lost) {
+                this.mouthFishPop = 1;
+                this.cat.setMouthItem(this.loot.top);
+              }
+              this.stunned = true;
+              this.runStunCount++;
+              this.runHitCount++;
+              this.stunRemaining = 0.72;
+              this.speed = 2.0;
+              this.chaserHitGrace = 0.75;
+              this.audio.playStun();
+              this.audio.musicStun(0.72);
+              this.shake.add(0.4);
+              this.spawnBurst(this.catX, 0.7, this.catZ, 'star', 10);
+              this.floatScore.show(lost ? L('震翻啦！', 'SHOCKED!') : L('震晕啦！', 'STUNNED!'), this.catX, 1.5, this.catZ);
+              this.emitToast(L('被总管跺地冲击波震翻！看准波环跳摊或上墙躲避！', 'Knocked down by Boss Shockwave! Jump or climb to dodge!'), 'danger');
+              this.syncControlsForState();
+              this.hudDirty = true;
             }
-            this.stunned = true;
-            this.runStunCount++;
-            this.runHitCount++;
-            this.stunRemaining = 0.72;
-            this.speed = 2.0;
-            this.chaserHitGrace = 0.75;
-            this.audio.playStun();
-            this.audio.musicStun(0.72);
-            this.shake.add(0.4);
-            this.spawnBurst(this.catX, 0.7, this.catZ, 'star', 10);
-            this.floatScore.show(lost ? L('震翻啦！', 'SHOCKED!') : L('震晕啦！', 'STUNNED!'), this.catX, 1.5, this.catZ);
-            this.emitToast(L('被总管跺地冲击波震翻！看准波环上桌或上墙躲避！', 'Knocked down by Boss Shockwave! Jump or climb to dodge!'), 'danger');
-            this.syncControlsForState();
-            this.hudDirty = true;
           }
         }
       }
@@ -9914,6 +11612,7 @@ export class CatGoingOutGame {
           this.endlessBossQuakeActive = false;
           if (!this.bossActive) {
             this.spawnStageBoss({ fromBottomEdge: true });
+            return;
           }
         }
       }
@@ -9933,8 +11632,18 @@ export class CatGoingOutGame {
 
     if (!this.bossActive) return;
 
+    const isEndless = this.isEndlessMode();
+    const endlessLayout = isEndless ? this.getEndlessBossLayout() : null;
     this.bossPhase += dt * 7.8;
     this.bossSpawnGrace = Math.max(0, this.bossSpawnGrace - dt);
+    this.bossInvincibleToastCooldown = Math.max(0, this.bossInvincibleToastCooldown - dt);
+    if (isEndless) {
+      if (this.bossEntryTimer > 0) {
+        this.bossEntryTimer = Math.max(0, this.bossEntryTimer - dt);
+      } else {
+        this.endlessBossPursuitSec += dt;
+      }
+    }
 
     // 总管头顶持续气冒白烟（生闷气特征）
     this.bossSmokeTimer -= dt;
@@ -9969,41 +11678,55 @@ export class CatGoingOutGame {
       return;
     }
 
-    // 地面猫薄荷狂奔撞飞鱼市总管令其暂时硬直退后（仍需偷鱼送回削减血条）
+    // 地面猫薄荷狂奔撞飞鱼市总管令其暂时硬直退后；释放技能期技能霸体绝不打断
     if (
       this.catnipState.frenzyTimer > 0 &&
       !this.onWall &&
       Math.hypot(this.catX - this.bossX, this.catZ - this.bossZ) <= STAGE_MECHANIC_TUNING.CATNIP_SMASH_RADIUS + 0.35
     ) {
-      this.bossState = 'staggered';
-      this.bossStateTimer = STAGE_MECHANIC_TUNING.BOSS_STAGGER_SEC;
-      this.bossAttack = 'none';
-      this.bossChargeLaneRig.root.visible = false;
-      this.bossShockwaveRig.chargeAura.visible = false;
-      this.bossZ = Math.max(this.bossZ + 4.5, this.catZ + 5.6);
-      this.bossStaggers++;
-      this.catnipKnocks++;
-      this.audio.playCatnipKnock();
-      this.spawnBurst(this.bossX, 1.5, this.bossZ, 'star', 10);
-      this.floatScore.show(L('撞飞总管！', 'BOSS YEET!'), this.bossX, 2.5, this.bossZ);
-      this.hudDirty = true;
-      return;
+      if (this.isBossSkillSuperArmor()) {
+        if (this.bossInvincibleToastCooldown <= 0) {
+          this.bossInvincibleToastCooldown = 1.1;
+          this.spawnBurst(this.bossX, 1.5, this.bossZ, 'steam', 6, { speedScale: 0.9 });
+          this.floatScore.show(L('技能霸体！', 'SUPER ARMOR!'), this.bossX, 2.75, this.bossZ);
+        }
+      } else {
+        this.bossState = 'staggered';
+        this.bossStateTimer = STAGE_MECHANIC_TUNING.BOSS_STAGGER_SEC;
+        this.bossAttack = 'none';
+        this.bossChargeLaneRig.root.visible = false;
+        this.bossShockwaveRig.chargeAura.visible = false;
+        this.bossZ =
+          isEndless && endlessLayout
+            ? Math.max(this.bossZ + 5.0, this.catZ + endlessLayout.holdGapZ + 1.6)
+            : Math.max(this.bossZ + 4.5, this.catZ + 5.6);
+        this.bossStaggers++;
+        this.catnipKnocks++;
+        this.audio.playCatnipKnock();
+        this.spawnBurst(this.bossX, 1.5, this.bossZ, 'star', 10);
+        this.floatScore.show(L('撞飞总管！', 'BOSS YEET!'), this.bossX, 2.5, this.bossZ);
+        this.hudDirty = true;
+        return;
+      }
     }
 
-    this.bossPursuitRamp = Math.min(1, this.bossPursuitRamp + dt / 0.6);
+    this.bossPursuitRamp = Math.min(1, this.bossPursuitRamp + dt / (isEndless ? 1.4 : 0.6));
     if (this.bossSwatStrike > 0) {
       this.bossSwatStrike += dt / 0.34;
       if (this.bossSwatStrike >= 1) this.bossSwatStrike = 0;
     }
 
-    // 贴身强力追击 + 平滑提速：地面真正迫近猫背狠劈扫把，上墙则贴墙紧随压迫
+    // 贴身强力追击 + 平滑提速：无限模式从底端先平稳走入再渐进加压；第 10 关维持贴背压迫
     const cfg = this.currentLevelConfig;
     const { distanceSpeedBonus } = this.getDynamicSpeedProfile();
     const isChargeWindup = this.bossState === 'windup' && this.bossAttack === 'charge';
     const isChargeStrike = this.bossState === 'strike' && this.bossAttack === 'charge';
     const isSlamWindup = this.bossState === 'windup' && this.bossAttack === 'wall_slam';
     const gapZ = this.bossZ - this.catZ;
-    const rubberBand = Math.max(0, gapZ - 5.0) * 1.45;
+    const rubberBand =
+      isEndless && endlessLayout
+        ? Math.min(2.8, Math.max(0, gapZ - endlessLayout.rubberBandThresholdZ) * 0.45)
+        : Math.max(0, gapZ - 5.0) * 1.45;
     const timeRampBonus = cfg.isBossLevel
       ? Math.min(
           STAGE_MECHANIC_TUNING.BOSS_SPEED_RAMP_MAX,
@@ -10011,15 +11734,29 @@ export class CatGoingOutGame {
         )
       : 0;
     let bossSpeed =
-      cfg.vendorBaseSpeed +
-      distanceSpeedBonus +
-      STAGE_MECHANIC_TUNING.BOSS_BASE_SPEED_BONUS +
-      timeRampBonus +
-      rubberBand +
-      (this.stunned ? 2.6 : 0);
+      isEndless && endlessLayout
+        ? computeEndlessBossPursuitSpeed({
+            catGroundBaseSpeed: cfg.baseSpeed + distanceSpeedBonus,
+            catCurrentSpeed: this.speed,
+            gapZ,
+            holdGapZ: endlessLayout.holdGapZ,
+            rubberBandThresholdZ: endlessLayout.rubberBandThresholdZ,
+            entryRemainingSec: this.bossEntryTimer,
+            pursuitElapsedSec: this.endlessBossPursuitSec,
+            pursuitRamp: this.bossPursuitRamp,
+            stunned: this.stunned,
+          })
+        : cfg.vendorBaseSpeed +
+          distanceSpeedBonus +
+          STAGE_MECHANIC_TUNING.BOSS_BASE_SPEED_BONUS +
+          timeRampBonus +
+          rubberBand +
+          (this.stunned ? 2.6 : 0);
 
     if (this.bossState === 'pursuit') {
-      bossSpeed = THREE.MathUtils.lerp(this.speed * 0.85, bossSpeed, this.bossPursuitRamp);
+      if (!isEndless) {
+        bossSpeed = THREE.MathUtils.lerp(this.speed * 0.85, bossSpeed, this.bossPursuitRamp);
+      }
     } else if (this.bossState === 'windup') {
       bossSpeed = isChargeWindup
         ? Math.max(10, this.speed * 0.92 + rubberBand)
@@ -10044,15 +11781,20 @@ export class CatGoingOutGame {
             : gapZ > 3.4
               ? clamp(this.catX * 0.9 + flankSide * 0.32, -3.9, 3.9)
               : clamp(this.catX, -4.1, 4.1);
-    const targetZ = this.onWall
-      ? this.catZ + 2.2
-      : this.transitionActive && !this.stunned
-        ? Math.max(this.catZ + 2.8, Math.min(this.bossZ, this.catZ + 3.6))
-        : isChargeStrike
-          ? this.catZ - 1.8
-          : isChargeWindup || isSlamWindup
-            ? Math.min(this.bossZ, this.catZ + 4.4)
-            : this.catZ;
+    const targetZ =
+      isEndless && endlessLayout && this.bossEntryTimer > 0
+        ? this.catZ + endlessLayout.holdGapZ
+        : this.onWall
+          ? this.catZ + (isEndless ? 4.2 : 2.2)
+          : this.transitionActive && !this.stunned
+            ? isEndless
+              ? Math.max(this.catZ + 4.2, Math.min(this.bossZ, this.catZ + 5.2))
+              : Math.max(this.catZ + 2.8, Math.min(this.bossZ, this.catZ + 3.6))
+            : isChargeStrike
+              ? this.catZ - 1.8
+              : isChargeWindup || isSlamWindup
+                ? Math.min(this.bossZ, this.catZ + 4.4)
+                : this.catZ;
 
     const prevBossZ = this.bossZ;
     const dx = targetX - this.bossX;
@@ -10110,6 +11852,7 @@ export class CatGoingOutGame {
       this.catnipState.frenzyTimer <= 0 &&
       this.catY < 0.85 &&
       this.bossSpawnGrace <= 0 &&
+      this.bossEntryTimer <= 0 &&
       this.chaserHitGrace <= 0 &&
       (!this.transitionActive || this.stunned);
     if (canCatch && (distToCat <= STAGE_MECHANIC_TUNING.BOSS_CATCH_RADIUS || hitDuringCharge)) {
@@ -10130,14 +11873,19 @@ export class CatGoingOutGame {
       this.chaserHitGrace = 0.65;
       this.chaserHitFlashTimer = 0.65;
       this.repelNearbyChasersOnHit(null);
-      this.bossZ = Math.max(this.bossZ, this.catZ + 5.0);
+      this.bossZ =
+        isEndless && endlessLayout
+          ? Math.max(this.bossZ + 4.5, this.catZ + endlessLayout.holdGapZ + 1.4)
+          : Math.max(this.bossZ, this.catZ + 5.0);
       this.bossPursuitRamp = 0.45;
       if (isChargeStrike) {
         this.bossState = 'pursuit';
         this.bossAttack = 'none';
         this.bossChargeLaneRig.root.visible = false;
         this.bossAttackCooldown =
-          this.currentLevelConfig.isBossLevel && this.bossHp <= 5 ? 2.4 : STAGE_MECHANIC_TUNING.BOSS_ATTACK_INTERVAL_SEC;
+          this.currentLevelConfig.isBossLevel && this.bossHp <= Math.ceil(this.bossMaxHp * 0.5)
+            ? 2.4
+            : STAGE_MECHANIC_TUNING.BOSS_ATTACK_INTERVAL_SEC;
         this.bossRig.alertMark.scale.setScalar(1);
         this.hudDirty = true;
       }
@@ -10155,7 +11903,9 @@ export class CatGoingOutGame {
         strikeIntensity: 0.82 + nearBoost * 0.43,
         swatStrike: this.bossSwatStrike,
       });
-      if (!wallImmune && !this.onWall && distToCat <= STAGE_MECHANIC_TUNING.BOSS_CATCH_RADIUS + 1.85) {
+      if (isEndless && this.bossEntryTimer > 0) {
+        // 入场亮相阶段仅稳步跟进展示压迫，不提前起手释放绝招
+      } else if (!wallImmune && !this.onWall && distToCat <= STAGE_MECHANIC_TUNING.BOSS_CATCH_RADIUS + 1.85) {
         this.bossAttackCooldown = Math.max(this.bossAttackCooldown, 0.45);
       } else {
         this.bossAttackCooldown -= dt;
@@ -10181,8 +11931,11 @@ export class CatGoingOutGame {
             true,
             STAGE_MECHANIC_TUNING.NET_RADIUS_BOSS_Z,
           );
+          if (castOk) {
+            this.vendorBarks.trigger('boss_net', this.bossX, 0, this.bossZ, { force: true });
+          }
           this.bossStateTimer =
-            this.bossHp <= 5
+            this.bossHp <= Math.ceil(this.bossMaxHp * 0.5)
               ? Math.max(0.95, STAGE_MECHANIC_TUNING.BOSS_NET_WINDUP_SEC - 0.2)
               : STAGE_MECHANIC_TUNING.BOSS_NET_WINDUP_SEC;
           if (!castOk) this.bossStateTimer = 0.25;
@@ -10301,7 +12054,9 @@ export class CatGoingOutGame {
         this.bossState = 'pursuit';
         this.bossAttack = 'none';
         this.bossAttackCooldown =
-          this.currentLevelConfig.isBossLevel && this.bossHp <= 5 ? 2.4 : STAGE_MECHANIC_TUNING.BOSS_ATTACK_INTERVAL_SEC;
+          this.currentLevelConfig.isBossLevel && this.bossHp <= Math.ceil(this.bossMaxHp * 0.5)
+            ? 2.4
+            : STAGE_MECHANIC_TUNING.BOSS_ATTACK_INTERVAL_SEC;
         this.bossRig.alertMark.scale.setScalar(1);
         this.hudDirty = true;
       }
@@ -10310,11 +12065,11 @@ export class CatGoingOutGame {
 
   private updateFinaleBossCutscene(t: number, dt: number): void {
     if (!this.bossActive) return;
-    const basinX = 1.85;
-    const basinZ = this.finalePortalZ + 3.9;
+    const basinX = 2.55;
+    const basinZ = this.finalePortalZ + 4.45;
     if (t < 0.95) {
       const u = smooth01(t / 0.95);
-      this.bossX = THREE.MathUtils.lerp(1.65, basinX, u);
+      this.bossX = THREE.MathUtils.lerp(2.25, basinX, u);
       this.bossZ = THREE.MathUtils.lerp(this.finalePortalZ + 11.2, basinZ, u);
       const jumpY = Math.sin(u * Math.PI) * 1.45;
       this.bossRig.root.position.set(this.bossX, jumpY, this.bossZ);
@@ -10347,7 +12102,7 @@ export class CatGoingOutGame {
         const f = this.finaleBossBasin.fishes[i];
         const dir = i === 0 ? -1 : 1;
         f.position.set(
-          dir * (0.52 + flyU * 1.15),
+          dir * (0.42 + flyU * 0.68),
           0.8 + Math.sin(flyU * Math.PI) * 2.1,
           0.1 + dir * flyU * 0.45,
         );
@@ -10418,6 +12173,7 @@ export class CatGoingOutGame {
     this.disposed = true;
     NIGHT_RIM_UNIFORM.value = 0;
     this.resetChasers();
+    this.vendorBarks.dispose();
     this.audio.dispose();
     this.cat.disposeCoat();
     this.textures.dispose();

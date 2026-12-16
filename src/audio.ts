@@ -292,6 +292,7 @@ export class GameAudio {
   private baseDecoding: Promise<void> | null = null;
   private chaseDecoding: Promise<void> | null = null;
   private meowsDecoding: Promise<void> | null = null;
+  private secondaryWarmed = false;
   private voice: MusicVoice | null = null;
   private ambienceSource: AudioBufferSourceNode | null = null;
   private ambienceSource2: AudioBufferSourceNode | null = null;
@@ -349,7 +350,17 @@ export class GameAudio {
   };
 
   constructor() {
-    // 首屏仅先拉主旋律；待主旋律完成后再在非演示时段顺次轻量预热追逐层、猫叫与语音（避免 6 请求同时并发挤爆弱网）
+    // 首屏仅先拉主旋律字节以秒开封面bgm；追逐层、猫叫、语音与拟音全部延后至揭幕稳定期按需温热
+    void preloadPrimaryMusicBytes();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', this.onNetworkOnline);
+    }
+  }
+
+  /** 在首屏稳定后或开跑时按顺序温和预拉次级 9 轨音效（幂等防重入） */
+  warmSecondaryAudio(): void {
+    if (this.secondaryWarmed) return;
+    this.secondaryWarmed = true;
     void preloadPrimaryMusicBytes().finally(async () => {
       await waitIfBackgroundPreloadPaused();
       await chaseMusicCache.load().catch(() => undefined);
@@ -366,9 +377,6 @@ export class GameAudio {
         foleyCaches.vendorHit.load(),
       ]).catch(() => undefined);
     });
-    if (typeof window !== 'undefined') {
-      window.addEventListener('online', this.onNetworkOnline);
-    }
   }
 
   // ───────────────────────── 生命周期 ─────────────────────────
@@ -398,11 +406,14 @@ export class GameAudio {
   }
 
   unlock(): void {
-    if (this.isSilenced()) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
+    if (this.isSilenced() && this.master) {
+      this.master.gain.setValueAtTime(0, ctx.currentTime);
+    }
     this.wakeAudioHardware(ctx);
     this.resumeContext();
+    if (this.isSilenced()) return;
     void this.ensureMusicDecoded(false);
     void this.ensureMeowsDecoded();
     void this.ensureVoicesDecoded();
@@ -596,6 +607,7 @@ export class GameAudio {
 
   /** 出门开跑：无论封面音乐播到第几小节，均重置到第 1 小节起播并低通由闷到亮扫开 */
   startRunMusic(tickSeconds: number): void {
+    this.warmSecondaryAudio();
     this.clearHomeTimer();
     this.wanted = 'outdoor';
     this.pendingRunReset = true;
@@ -1035,7 +1047,7 @@ export class GameAudio {
       if (!AudioCtx) return null;
       const ctx = new AudioCtx();
       const master = ctx.createGain();
-      master.gain.value = MASTER_LEVEL;
+      master.gain.value = this.isSilenced() ? 0 : MASTER_LEVEL;
       const glue = ctx.createDynamicsCompressor();
       glue.threshold.value = -10;
       glue.knee.value = 8;
@@ -1104,8 +1116,10 @@ export class GameAudio {
       ctx.onstatechange = () => {
         if (this.ctx !== ctx) return;
         if (ctx.state === 'running') {
-          this.tryStartWantedMusic();
-          this.flushPendingMeow();
+          if (!this.isSilenced()) {
+            this.tryStartWantedMusic();
+            this.flushPendingMeow();
+          }
         } else if (this.wallDj) {
           // 系统中断音频时游戏可能仍在前台；恢复后从当前箭头续播。
           this.wallDj.audio = null;
@@ -1256,7 +1270,7 @@ export class GameAudio {
         void ctx
           .resume()
           .then(() => {
-            if (this.ctx === ctx && ctx.state === 'running') {
+            if (this.ctx === ctx && ctx.state === 'running' && !this.isSilenced()) {
               this.tryStartWantedMusic();
               this.flushPendingMeow();
             }

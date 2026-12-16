@@ -18,11 +18,10 @@
         }
       },
       "mobile": {
-        "type": "joystick",
-        "radius": 178,
-        "deadZone": 0.2,
-        "deadZoneRing": true,
-        "directionHint": "quarter"
+        "type": "lr_buttons",
+        "width": 194,
+        "height": 194,
+        "gap": 56
       }
     }
   },
@@ -33,7 +32,7 @@
       ],
       "mobile": {
         "type": "button",
-        "label": "上桌",
+        "label": "跳摊",
         "x": -372,
         "y": -166,
         "radius": 94

@@ -8,16 +8,25 @@ import chalkFamilyUrl from './assets/textures/chalk-murals/chalk-family.webp';
 
 export type ChalkMuralId = 'yuzi' | 'lizi' | 'fantuan' | 'yuyuan' | 'yunduo' | 'family';
 
+export interface ChalkMuralUvRect {
+  readonly u0: number;
+  readonly v0: number;
+  readonly u1: number;
+  readonly v1: number;
+}
+
 export interface ChalkMuralEntry {
   readonly id: ChalkMuralId;
   readonly material: THREE.MeshStandardMaterial;
   readonly aspect: number;
   readonly wide: boolean;
+  readonly uvRect: ChalkMuralUvRect;
 }
 
 export interface ChalkMuralLibrary {
   readonly entries: readonly ChalkMuralEntry[];
   readonly textures: readonly THREE.Texture[];
+  readonly atlasMaterial: THREE.MeshStandardMaterial;
   readonly ready: Promise<void>;
   dispose(): void;
 }
@@ -100,31 +109,98 @@ export function preloadChalkMuralImages(): Promise<void> {
   return Promise.all(promises.values()).then(() => undefined);
 }
 
+const ATLAS_COLS = 3;
+const ATLAS_ROWS = 2;
+const ATLAS_CELL = 512;
+const ATLAS_PAD = 4;
+const ATLAS_WIDTH = ATLAS_COLS * ATLAS_CELL;
+const ATLAS_HEIGHT = ATLAS_ROWS * ATLAS_CELL;
+
+function computeAtlasUvRect(idx: number): ChalkMuralUvRect {
+  const col = idx % ATLAS_COLS;
+  const row = Math.floor(idx / ATLAS_COLS);
+  const px0 = col * ATLAS_CELL + ATLAS_PAD;
+  const px1 = col * ATLAS_CELL + ATLAS_CELL - ATLAS_PAD;
+  const pyTop = row * ATLAS_CELL + ATLAS_PAD;
+  const pyBot = row * ATLAS_CELL + ATLAS_CELL - ATLAS_PAD;
+  return {
+    u0: px0 / ATLAS_WIDTH,
+    u1: px1 / ATLAS_WIDTH,
+    v0: 1 - pyBot / ATLAS_HEIGHT,
+    v1: 1 - pyTop / ATLAS_HEIGHT,
+  };
+}
+
 /**
- * 加载并管理房屋外墙彩色粉笔画贴图材质库（支持无 DOM 的 Node 单测环境并防异步销毁泄漏）。
+ * 加载并管理房屋外墙彩色粉笔画 1536×1024 图集材质库（支持无 DOM Node 单测并防异步销毁泄漏）。
  */
 export function createChalkMuralLibrary(anisotropy = 1): ChalkMuralLibrary {
   const maxAniso = Math.min(16, Math.max(1, anisotropy));
   const textures: THREE.Texture[] = [];
-  const entries: ChalkMuralEntry[] = CHALK_MURAL_SPECS.map((spec) => {
-    const material = new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      map: null,
-      transparent: true,
-      opacity: 0,
-      visible: false,
-      roughness: 0.96,
-      metalness: 0,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    });
+  const atlasMaterial = new THREE.MeshStandardMaterial({
+    color: '#ffffff',
+    map: null,
+    transparent: true,
+    opacity: 0,
+    visible: false,
+    roughness: 0.96,
+    metalness: 0,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+
+  const canUseCanvasAtlas =
+    typeof document !== 'undefined' && typeof document.createElement === 'function';
+  let atlasCanvas: HTMLCanvasElement | null = null;
+  let atlasCtx: CanvasRenderingContext2D | null = null;
+  let atlasTex: THREE.CanvasTexture | null = null;
+
+  if (canUseCanvasAtlas) {
+    atlasCanvas = document.createElement('canvas');
+    atlasCanvas.width = ATLAS_WIDTH;
+    atlasCanvas.height = ATLAS_HEIGHT;
+    atlasCtx = atlasCanvas.getContext?.('2d') ?? null;
+    if (atlasCtx) {
+      atlasCtx.clearRect(0, 0, ATLAS_WIDTH, ATLAS_HEIGHT);
+      atlasTex = new THREE.CanvasTexture(atlasCanvas);
+      atlasTex.colorSpace = THREE.SRGBColorSpace;
+      atlasTex.anisotropy = maxAniso;
+      atlasTex.wrapS = THREE.ClampToEdgeWrapping;
+      atlasTex.wrapT = THREE.ClampToEdgeWrapping;
+      atlasTex.generateMipmaps = true;
+      atlasTex.minFilter = THREE.LinearMipmapLinearFilter;
+      atlasTex.needsUpdate = true;
+      textures.push(atlasTex);
+      atlasMaterial.map = atlasTex;
+    }
+  }
+
+  const extraMaterials = new Set<THREE.MeshStandardMaterial>([atlasMaterial]);
+  const entries: ChalkMuralEntry[] = CHALK_MURAL_SPECS.map((spec, idx) => {
+    const mat = atlasTex
+      ? atlasMaterial
+      : new THREE.MeshStandardMaterial({
+          color: '#ffffff',
+          map: null,
+          transparent: true,
+          opacity: 0,
+          visible: false,
+          roughness: 0.96,
+          metalness: 0,
+          depthWrite: false,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        });
+    extraMaterials.add(mat);
     return {
       id: spec.id,
-      material,
+      material: mat,
       aspect: spec.aspect,
       wide: spec.wide,
+      uvRect: computeAtlasUvRect(idx),
     };
   });
 
@@ -136,21 +212,43 @@ export function createChalkMuralLibrary(anisotropy = 1): ChalkMuralLibrary {
     const loadPromises = CHALK_MURAL_SPECS.map((spec, idx) =>
       (imagePromises.get(spec.id) ?? Promise.resolve(null)).then((img) => {
         if (!img || disposed) return;
-        const tex = new THREE.Texture(img);
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.anisotropy = maxAniso;
-        tex.wrapS = THREE.ClampToEdgeWrapping;
-        tex.wrapT = THREE.ClampToEdgeWrapping;
-        tex.generateMipmaps = true;
-        tex.minFilter = THREE.LinearMipmapLinearFilter;
-        tex.needsUpdate = true;
-        textures.push(tex);
+        if (atlasCtx && atlasTex) {
+          const col = idx % ATLAS_COLS;
+          const row = Math.floor(idx / ATLAS_COLS);
+          atlasCtx.drawImage(
+            img,
+            col * ATLAS_CELL + ATLAS_PAD,
+            row * ATLAS_CELL + ATLAS_PAD,
+            ATLAS_CELL - ATLAS_PAD * 2,
+            ATLAS_CELL - ATLAS_PAD * 2,
+          );
+          atlasTex.needsUpdate = true;
+          atlasMaterial.opacity = 0.97;
+          atlasMaterial.visible = true;
+          atlasMaterial.needsUpdate = true;
+        } else {
+          const tex = new THREE.Texture(img);
+          tex.colorSpace = THREE.SRGBColorSpace;
+          tex.anisotropy = maxAniso;
+          tex.wrapS = THREE.ClampToEdgeWrapping;
+          tex.wrapT = THREE.ClampToEdgeWrapping;
+          tex.generateMipmaps = true;
+          tex.minFilter = THREE.LinearMipmapLinearFilter;
+          tex.needsUpdate = true;
+          textures.push(tex);
 
-        const mat = entries[idx].material;
-        mat.map = tex;
-        mat.opacity = 0.97;
-        mat.visible = true;
-        mat.needsUpdate = true;
+          const mat = entries[idx].material;
+          mat.map = tex;
+          mat.opacity = 0.97;
+          mat.visible = true;
+          mat.needsUpdate = true;
+          if (!atlasMaterial.map) {
+            atlasMaterial.map = tex;
+            atlasMaterial.opacity = 0.97;
+            atlasMaterial.visible = true;
+            atlasMaterial.needsUpdate = true;
+          }
+        }
       }),
     );
     ready = Promise.all(loadPromises).then(() => undefined);
@@ -161,13 +259,14 @@ export function createChalkMuralLibrary(anisotropy = 1): ChalkMuralLibrary {
   return {
     entries,
     textures,
+    atlasMaterial,
     ready,
     dispose(): void {
       if (disposed) return;
       disposed = true;
       for (const tex of textures) tex.dispose();
       textures.length = 0;
-      for (const entry of entries) entry.material.dispose();
+      for (const mat of extraMaterials) mat.dispose();
     },
   };
 }

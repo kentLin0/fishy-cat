@@ -1,8 +1,8 @@
 /**
- * 画布渲染分辨率策略（防止手机、小屏与 Craft 手机演示框里画面发糊）。
+ * 画布渲染分辨率策略（防止手机、高分屏及容器缩放时画面发糊）。
  *
  * 旧做法按「CSS 尺寸 × min(设备像素比, 2)」渲染：DPR 3 的手机只有 2/3 分辨率；
- * 宿主再用 CSS transform 放大 iframe 显示时（Craft 手机演示框就是这样），WebGL 画布按位图被拉伸，
+ * 宿主再用 CSS transform 放大容器/iframe 显示时，WebGL 画布按位图被拉伸，
  * 屏幕越小、放大倍数越大，越糊。DOM 文字会按放大后的尺寸重新栅格化，所以只有 3D 画面糊。
  *
  * 新策略：
@@ -32,7 +32,7 @@ export interface RenderQualityState {
 
 const MIN_SHORT_EDGE_PX = 720;
 const MAX_RATIO = 3;
-const MAX_PIXELS = 2_400_000;
+const MAX_PIXELS = 1_850_000;
 const SLOW_FRAME_MS = 26;
 const SEVERE_FRAME_MS = 45;
 const SMOOTH_FRAME_MS = 18.5;
@@ -87,9 +87,12 @@ export class RenderQuality {
     const dpr = Math.max(1, Number.isFinite(devicePixelRatio) ? devicePixelRatio : 1);
     const isCoarseTouch =
       typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches === true;
+    const isSmallWindow = Math.max(w, h) < 960;
     const wanted = isCoarseTouch
       ? Math.min(dpr, 2)
-      : Math.min(MAX_RATIO, Math.max(dpr, MIN_SHORT_EDGE_PX / Math.min(w, h)));
+      : isSmallWindow
+        ? Math.min(MAX_RATIO, Math.max(dpr, MIN_SHORT_EDGE_PX / Math.min(w, h)))
+        : Math.min(MAX_RATIO, dpr);
     const budget = Math.sqrt(MAX_PIXELS / (w * h));
     const targetRatio = Math.max(1, Math.min(wanted, budget));
     const floorRatio = Math.min(targetRatio, Math.max(1, Math.min(dpr, 2)));

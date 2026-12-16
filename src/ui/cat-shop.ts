@@ -7,8 +7,24 @@ import {
 } from '../cats';
 import { getLocalizedCatCopy, L } from '../i18n';
 import { normalizeKeyboardCode } from '../input/input-primitives';
-import type { PlayerProgressState, RedeemResult } from '../progression';
+import type { PlayerProgressState, RedeemResult, UpgradeTalentResult } from '../progression';
+import {
+  ALL_SHOP_TALENT_IDS,
+  MAX_SHOP_TALENT_LEVEL,
+  SHOP_TALENT_SPECS,
+  createDefaultTalentLevels,
+  getNextTalentCost,
+  type ShopTalentId,
+} from '../shop-talents';
 import { hudIconHtml, uiGlyphSvg } from './hud-art';
+import { VIRAL_UI_ART } from './home-art';
+
+const SHOP_TALENT_ART: Readonly<Record<ShopTalentId, string>> = {
+  bounty_plus: VIRAL_UI_ART.icoBogoFish,
+  catnip_duration: VIRAL_UI_ART.icoCatnipPot,
+  orange_stun: VIRAL_UI_ART.icoOrange,
+  golden_chance: VIRAL_UI_ART.icoGoldfishBasket,
+};
 import yuziAvatar from '../assets/ui/shop/yuzi.webp';
 import liziAvatar from '../assets/ui/shop/lizi.webp';
 import fantuanAvatar from '../assets/ui/shop/fantuan.webp';
@@ -28,9 +44,11 @@ import { retryBrokenImages, runPausedQueue, waitImageDecoded } from './asset-pre
 export interface CatShopHandlers {
   onSelectCat: (catId: CatId) => boolean;
   onRedeemCat: (catId: CatId) => RedeemResult;
+  onUpgradeTalent?: (talentId: ShopTalentId) => UpgradeTalentResult;
   onPreloadCat?: (catId: CatId) => void;
   onEnsureCatReady?: (catId: CatId) => Promise<boolean>;
   onOpenAchievements?: () => void;
+  onWatchFishPackAd?: () => Promise<boolean>;
   onVisibilityChange: () => void;
   onNotice: (text: string, tone: 'score' | 'warn' | 'boost') => void;
 }
@@ -127,6 +145,11 @@ export class CatShopOverlay {
 
   private readonly handlers: CatShopHandlers;
   private readonly gridEl: HTMLDivElement;
+  private readonly footerEl: HTMLDivElement;
+  private readonly talentsPanelEl: HTMLDivElement;
+  private readonly tabCatsBtn: HTMLButtonElement;
+  private readonly tabTalentsBtn: HTMLButtonElement;
+  private readonly talentCardMap = new Map<ShopTalentId, HTMLDivElement>();
   private readonly detailName: HTMLSpanElement;
   private readonly detailTagline: HTMLSpanElement;
   private readonly actionBtn: HTMLButtonElement;
@@ -135,14 +158,19 @@ export class CatShopOverlay {
   private readonly bgImg: HTMLImageElement;
   private readonly shopLoaderEl: HTMLDivElement;
   private readonly shopLoaderTextEl: HTMLSpanElement;
+  private readonly adFishBtn: HTMLButtonElement;
+  private readonly adFishLabelEl: HTMLSpanElement;
   private readonly cardMap = new Map<CatId, HTMLButtonElement>();
   private readonly figureMap = new Map<CatId, HTMLImageElement>();
 
   private visible = false;
+  private activeTab: 'cats' | 'talents' = 'cats';
   private previewCatId: CatId = DEFAULT_CAT_ID;
   private switchTimer = 0;
   private openLoadToken = 0;
   private busyAction = false;
+  private rewardedAdAvailable = false;
+  private rewardedAdBusy = false;
   private unlockedAchCount = 0;
   private totalAchCount = 9;
   private progress: PlayerProgressState = {
@@ -160,6 +188,9 @@ export class CatShopOverlay {
     endlessBestTimeMs: 0,
     unlockedCats: [DEFAULT_CAT_ID],
     selectedCat: DEFAULT_CAT_ID,
+    talents: createDefaultTalentLevels(),
+    familyMemoriesCount: 0,
+    dailyBestFish: {},
     lastSyncSource: 'none',
   };
 
@@ -175,6 +206,10 @@ export class CatShopOverlay {
         <div class="shop-wallet-pills" data-role="shop-wallet-pills" aria-label="我的鲜鱼">
           <span class="wallet-pill shop-rank-pill" data-role="shop-hoarder-rank"></span>
           <span class="wallet-pill wallet-balance" data-role="shop-balance-wrap">${hudIconHtml('fish', 'chip-ico')} 可用 <b data-role="shop-balance">0</b> 条</span>
+          <button type="button" class="shop-ad-fish-btn hidden" data-qa="shop-ad-fish">
+            <span class="ad-play-badge" aria-hidden="true">▶</span>
+            <span data-role="shop-ad-fish-label">观看激励视频 +10 鲜鱼</span>
+          </button>
         </div>
       </div>
       <div class="shop-loading-overlay hidden" data-role="shop-loading" data-qa="shop-loading" role="status" aria-live="polite">
@@ -196,9 +231,16 @@ export class CatShopOverlay {
         </div>
       </div>
       <div class="shop-drawer" data-role="shop-drawer">
-        <div class="shop-roster-title"><img data-src="${pawIcon}" alt=""><span data-role="shop-roster-title">选择伙伴</span></div>
+        <div class="shop-drawer-head-row">
+          <div class="shop-roster-title"><img data-src="${pawIcon}" alt=""><span data-role="shop-roster-title">选择伙伴</span></div>
+          <div class="shop-tabs-bar" role="tablist" aria-label="猫舍分页">
+            <button type="button" class="shop-tab-btn is-active" role="tab" aria-selected="true" data-qa="shop-tab-cats">${uiGlyphSvg('cat', 'shop-tab-ico')}<span>选猫出战</span></button>
+            <button type="button" class="shop-tab-btn" role="tab" aria-selected="false" data-qa="shop-tab-talents">${uiGlyphSvg('bolt', 'shop-tab-ico')}<span>永久小天赋</span></button>
+          </div>
+        </div>
         <div class="shop-grid" data-role="shop-grid" role="listbox" aria-label="猫咪角色列表"></div>
-        <div class="shop-footer">
+        <div class="shop-talents-panel hidden" data-role="shop-talents-panel"></div>
+        <div class="shop-footer" data-role="shop-footer">
           <div class="shop-detail">
             <span class="shop-detail-name" data-role="shop-detail-name">01 柚子 · 元气胖橘</span>
             <span class="shop-detail-tagline" data-role="shop-detail-tagline"></span>
@@ -212,6 +254,8 @@ export class CatShopOverlay {
     this.bgImg = this.root.querySelector<HTMLImageElement>('[data-role="shop-bg-img"]')!;
     this.shopLoaderEl = this.root.querySelector<HTMLDivElement>('[data-role="shop-loading"]')!;
     this.shopLoaderTextEl = this.root.querySelector<HTMLSpanElement>('[data-role="shop-loading-text"]')!;
+    this.adFishBtn = this.root.querySelector<HTMLButtonElement>('[data-qa="shop-ad-fish"]')!;
+    this.adFishLabelEl = this.adFishBtn.querySelector<HTMLSpanElement>('[data-role="shop-ad-fish-label"]')!;
     this.drawer = this.root.querySelector<HTMLDivElement>('[data-role="shop-drawer"]')!;
     this.headingEl = this.root.querySelector<HTMLDivElement>('[data-role="shop-heading"]')!;
     this.walletPillsEl = this.root.querySelector<HTMLDivElement>('[data-role="shop-wallet-pills"]')!;
@@ -219,9 +263,39 @@ export class CatShopOverlay {
     this.shadowEl = figureStage.querySelector<HTMLDivElement>('.shop-figure-shadow')!;
     this.figureLoader = figureStage.querySelector<HTMLDivElement>('[data-role="shop-figure-loader"]')!;
     this.gridEl = this.root.querySelector<HTMLDivElement>('[data-role="shop-grid"]')!;
+    this.footerEl = this.root.querySelector<HTMLDivElement>('[data-role="shop-footer"]')!;
+    this.talentsPanelEl = this.root.querySelector<HTMLDivElement>('[data-role="shop-talents-panel"]')!;
+    this.tabCatsBtn = this.root.querySelector<HTMLButtonElement>('[data-qa="shop-tab-cats"]')!;
+    this.tabTalentsBtn = this.root.querySelector<HTMLButtonElement>('[data-qa="shop-tab-talents"]')!;
     this.detailName = this.root.querySelector<HTMLSpanElement>('[data-role="shop-detail-name"]')!;
     this.detailTagline = this.root.querySelector<HTMLSpanElement>('[data-role="shop-detail-tagline"]')!;
     this.actionBtn = this.root.querySelector<HTMLButtonElement>('[data-qa="shop-action"]')!;
+
+    this.tabCatsBtn.addEventListener('click', () => this.switchTab('cats'));
+    this.tabTalentsBtn.addEventListener('click', () => this.switchTab('talents'));
+
+    for (const talentId of ALL_SHOP_TALENT_IDS) {
+      const talentArtUrl = SHOP_TALENT_ART[talentId];
+      const item = document.createElement('div');
+      item.className = 'shop-talent-card';
+      item.dataset.talentId = talentId;
+      item.innerHTML = `
+        <div class="shop-talent-head">
+          <img class="shop-talent-ico-img" data-src="${talentArtUrl}" alt="" loading="lazy" decoding="async" draggable="false" />
+          <div class="shop-talent-meta">
+            <strong class="shop-talent-name" data-role="talent-name"></strong>
+            <span class="shop-talent-lv" data-role="talent-lv">Lv.0/5</span>
+          </div>
+        </div>
+        <p class="shop-talent-desc" data-role="talent-desc"></p>
+        <div class="shop-talent-pips" data-role="talent-pips" aria-hidden="true"></div>
+        <button type="button" class="shop-talent-buy-btn" data-qa="shop-talent-${talentId}">强化</button>
+      `;
+      const buyBtn = item.querySelector<HTMLButtonElement>(`[data-qa="shop-talent-${talentId}"]`)!;
+      buyBtn.addEventListener('click', () => this.handleUpgradeTalent(talentId));
+      this.talentsPanelEl.append(item);
+      this.talentCardMap.set(talentId, item);
+    }
 
     // 全部公开猫咪立绘先挂 data-src 延后按需加载，切换时只切显隐类名，实现零卡顿秒切。
     for (const cat of SHOP_CAT_LIST) {
@@ -245,6 +319,10 @@ export class CatShopOverlay {
     this.actionBtn.addEventListener('click', () => {
       this.actionBtn.blur();
       this.handlePrimaryAction();
+    });
+    this.adFishBtn.addEventListener('click', () => {
+      this.adFishBtn.blur();
+      void this.handleWatchFishPackAd();
     });
 
     // 仅渲染公开猫舍列表（SHOP_CAT_LIST 不含 05 云朵）
@@ -306,6 +384,33 @@ export class CatShopOverlay {
     this.unlockedAchCount = Math.max(0, unlocked);
     this.totalAchCount = Math.max(1, total);
     if (this.visible) this.renderState();
+  }
+
+  setRewardedAdAvailable(available: boolean): void {
+    this.rewardedAdAvailable = Boolean(available);
+    this.syncAdButton();
+  }
+
+  private syncAdButton(): void {
+    const show = this.rewardedAdAvailable && Boolean(this.handlers.onWatchFishPackAd);
+    this.adFishBtn.classList.toggle('hidden', !show);
+    this.adFishBtn.disabled = !show || this.rewardedAdBusy;
+    this.adFishBtn.classList.toggle('is-busy', this.rewardedAdBusy);
+    this.adFishLabelEl.textContent = this.rewardedAdBusy
+      ? L('激励视频播放中…', 'Watching Ad…')
+      : L('观看激励视频 +10 鲜鱼', 'Watch Ad · +10 Fish');
+  }
+
+  private async handleWatchFishPackAd(): Promise<void> {
+    if (!this.rewardedAdAvailable || this.rewardedAdBusy || !this.handlers.onWatchFishPackAd) return;
+    this.rewardedAdBusy = true;
+    this.syncAdButton();
+    try {
+      await this.handlers.onWatchFishPackAd();
+    } finally {
+      this.rewardedAdBusy = false;
+      this.syncAdButton();
+    }
   }
 
   stepPreviewBy(delta: 1 | -1): void {
@@ -527,9 +632,96 @@ export class CatShopOverlay {
     const title = this.root.querySelector<HTMLElement>('[data-role="shop-title"]');
     if (title) title.textContent = L('猫舍', 'Cat Shelter');
     const rosterTitle = this.root.querySelector<HTMLElement>('[data-role="shop-roster-title"]');
-    if (rosterTitle) rosterTitle.textContent = L('选择伙伴', 'Choose a companion');
+    if (rosterTitle) {
+      rosterTitle.textContent =
+        this.activeTab === 'talents' ? L('永久小天赋', 'Permanent Talents') : L('选择伙伴', 'Choose a companion');
+    }
+    this.tabCatsBtn.innerHTML = `${uiGlyphSvg('cat', 'shop-tab-ico')}<span>${L('选猫出战', 'Cats')}</span>`;
+    this.tabTalentsBtn.innerHTML = `${uiGlyphSvg('bolt', 'shop-tab-ico')}<span>${L('永久小天赋', 'Talents')}</span>`;
+    this.root
+      .querySelector<HTMLDivElement>('.shop-tabs-bar')
+      ?.setAttribute('aria-label', L('猫舍分页', 'Cat shelter tabs'));
     this.gridEl.setAttribute('aria-label', L('猫咪角色列表', 'Cat roster'));
+    this.syncAdButton();
     this.renderState();
+  }
+
+  private switchTab(tab: 'cats' | 'talents'): void {
+    this.activeTab = tab;
+    const isTalents = tab === 'talents';
+    this.tabCatsBtn.classList.toggle('is-active', !isTalents);
+    this.tabCatsBtn.setAttribute('aria-selected', String(!isTalents));
+    this.tabTalentsBtn.classList.toggle('is-active', isTalents);
+    this.tabTalentsBtn.setAttribute('aria-selected', String(isTalents));
+    this.gridEl.classList.toggle('hidden', isTalents);
+    this.footerEl.classList.toggle('hidden', isTalents);
+    this.talentsPanelEl.classList.toggle('hidden', !isTalents);
+    this.renderState();
+  }
+
+  private handleUpgradeTalent(talentId: ShopTalentId): void {
+    if (!this.handlers.onUpgradeTalent) return;
+    const res = this.handlers.onUpgradeTalent(talentId);
+    const spec = SHOP_TALENT_SPECS[talentId];
+    const name = L(spec.nameZh, spec.nameEn);
+    if (res.ok) {
+      this.handlers.onNotice(
+        L(`「${name}」已强化至 Lv.${res.level}！`, `${name} upgraded to Lv.${res.level}!`),
+        'score',
+      );
+    } else if (res.reason === 'insufficient_fish') {
+      this.handlers.onNotice(
+        L(
+          `还差 ${res.needed ?? 0} 条鲜鱼才能强化「${name}」`,
+          `Need ${res.needed ?? 0} more fish for ${name}`,
+        ),
+        'warn',
+      );
+    } else if (res.reason === 'max_level') {
+      this.handlers.onNotice(
+        L(`「${name}」已满级！`, `${name} is already maxed!`),
+        'boost',
+      );
+    }
+    this.renderState();
+  }
+
+  private renderTalents(): void {
+    const levels = this.progress.talents ?? createDefaultTalentLevels();
+    for (const talentId of ALL_SHOP_TALENT_IDS) {
+      const spec = SHOP_TALENT_SPECS[talentId];
+      const card = this.talentCardMap.get(talentId);
+      if (!card) continue;
+      const lv = Math.max(0, Math.min(MAX_SHOP_TALENT_LEVEL, levels[talentId] ?? 0));
+      const cost = getNextTalentCost(lv);
+      const isMax = cost === null || lv >= MAX_SHOP_TALENT_LEVEL;
+      const canBuy = !isMax && this.progress.fishBalance >= cost;
+
+      card.classList.toggle('is-max', isMax);
+      card.classList.toggle('is-affordable', canBuy);
+
+      const nameEl = card.querySelector<HTMLElement>('[data-role="talent-name"]')!;
+      const lvEl = card.querySelector<HTMLSpanElement>('[data-role="talent-lv"]')!;
+      const descEl = card.querySelector<HTMLParagraphElement>('[data-role="talent-desc"]')!;
+      const pipsEl = card.querySelector<HTMLDivElement>('[data-role="talent-pips"]')!;
+      const buyBtn = card.querySelector<HTMLButtonElement>(`[data-qa="shop-talent-${talentId}"]`)!;
+
+      nameEl.textContent = L(spec.nameZh, spec.nameEn);
+      lvEl.textContent = `Lv.${lv}/${MAX_SHOP_TALENT_LEVEL}`;
+      descEl.textContent = L(spec.descZh(lv), spec.descEn(lv));
+      pipsEl.innerHTML = Array.from({ length: MAX_SHOP_TALENT_LEVEL }, (_, i) =>
+        `<span class="shop-talent-pip${i < lv ? ' is-lit' : ''}"></span>`,
+      ).join('');
+
+      buyBtn.classList.toggle('is-max', isMax);
+      buyBtn.classList.toggle('is-affordable', canBuy);
+      buyBtn.disabled = isMax;
+      if (isMax) {
+        buyBtn.textContent = L('已满级', 'MAX');
+      } else {
+        buyBtn.innerHTML = `${hudIconHtml('fish', 'chip-ico')} <span>${cost} · ${L('升级', 'Upgrade')}</span>`;
+      }
+    }
   }
 
   private renderState(): void {
@@ -553,6 +745,13 @@ export class CatShopOverlay {
         `${hudIconHtml('fish', 'chip-ico')} Fish <b data-role="shop-balance">${this.progress.fishBalance}</b>`,
       );
     }
+
+    const rosterTitle = this.root.querySelector<HTMLElement>('[data-role="shop-roster-title"]');
+    if (rosterTitle) {
+      rosterTitle.textContent =
+        this.activeTab === 'talents' ? L('永久小天赋', 'Permanent Talents') : L('选择伙伴', 'Choose a companion');
+    }
+    this.renderTalents();
 
     for (const cat of SHOP_CAT_LIST) {
       const card = this.cardMap.get(cat.id);

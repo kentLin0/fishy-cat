@@ -6,6 +6,7 @@ import {
   createJoystick,
   createKeyboard,
   sanitizePressTime,
+  type Keyboard,
 } from './input-primitives';
 import { applyPlatformAttr } from './input-platform';
 import type { InputPlatform } from './input-platform';
@@ -27,20 +28,27 @@ import {
   type KeyBindingMap,
 } from '../settings';
 
-export type ActiveInputDevice = 'keyboard' | 'xbox' | 'playstation';
+export type ActiveInputDevice = 'touch' | 'keyboard' | 'xbox' | 'playstation';
 
 export interface InputAxisConfig {
   pc: {
     horizontal: { negative: readonly string[]; positive: readonly string[] };
     vertical: { negative: readonly string[]; positive: readonly string[] };
   };
-  mobile: {
-    type: 'joystick';
-    radius: number;
-    deadZone?: number;
-    deadZoneRing?: boolean;
-    directionHint?: 'quarter' | 'eighth';
-  };
+  mobile:
+    | {
+        type: 'joystick';
+        radius: number;
+        deadZone?: number;
+        deadZoneRing?: boolean;
+        directionHint?: 'quarter' | 'eighth';
+      }
+    | {
+        type: 'lr_buttons';
+        width: number;
+        height: number;
+        gap?: number;
+      };
 }
 
 export interface InputActionConfig {
@@ -114,9 +122,20 @@ export interface GameInput {
   setAxisControlVisible(axis: string, visible: boolean): void;
   setAxisGuideHighlight(axis: string, dir: 'left' | 'right' | null): void;
   getControlLogicalRect(
-    target: 'move' | 'hopTable' | 'jumpWall' | 'wallLeft' | 'wallUp' | 'wallRight' | 'dropWall',
+    target:
+      | 'move'
+      | 'moveLeft'
+      | 'moveRight'
+      | 'hopTable'
+      | 'jumpWall'
+      | 'wallLeft'
+      | 'wallUp'
+      | 'wallRight'
+      | 'dropWall',
   ): ControlLogicalRect | null;
   setControlsVisible(visible: boolean): void;
+  /** 轻松跑酷模式下开启墙上全屏四向滑动手势（与虚拟十字键完美兼容） */
+  setWallSwipeEnabled(enabled: boolean): void;
   setKeyBindings(bindings: KeyBindingMap): void;
   setGamepadDeadzone(deadzone: number): void;
   getActiveDevice(): ActiveInputDevice;
@@ -156,7 +175,7 @@ interface MobileButtonHandle {
 interface MobileAxisHandle {
   setVisible(visible: boolean): void;
   setGuideHighlight(dir: 'left' | 'right' | null): void;
-  getLogicalRect(): ControlLogicalRect | null;
+  getLogicalRect(sub?: 'left' | 'right'): ControlLogicalRect | null;
   updateLayout(): void;
   reset(): void;
   dispose(): void;
@@ -212,7 +231,7 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
 
   let activeBindings: KeyBindingMap = { ...DEFAULT_KEY_BINDINGS };
   let gamepadDeadzone = 0.2;
-  let activeDevice: ActiveInputDevice = 'keyboard';
+  let activeDevice: ActiveInputDevice = platform === 'mobile' ? 'touch' : 'keyboard';
   const deviceListeners = new Set<(device: ActiveInputDevice) => void>();
   const setDevice = (next: ActiveInputDevice): void => {
     if (activeDevice === next) return;
@@ -224,6 +243,16 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
         /* 忽略监听器异常 */
       }
     }
+  };
+  let keyboard: Keyboard | undefined;
+  const collectEffectivePreventDefault = (bindings: KeyBindingMap): string[] => {
+    const codes = new Set<string>(collectPreventDefault(config));
+    codes.add(bindings.moveLeft);
+    codes.add(bindings.moveRight);
+    codes.add(bindings.dropWall);
+    codes.add(bindings.hopTable);
+    codes.add(bindings.jumpWall);
+    return [...codes];
   };
   const applyKeyBindingsToMaps = (bindings: KeyBindingMap): void => {
     activeBindings = { ...bindings };
@@ -240,12 +269,13 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
     pcActions.hopTable = uniq([bindings.hopTable]);
     pcActions.jumpWall = uniq([bindings.jumpWall, ...auxUp]);
     pcActions.wallUp = uniq([bindings.jumpWall, ...auxUp]);
+    keyboard?.setPreventDefault?.(collectEffectivePreventDefault(bindings));
   };
 
-  const keyboard = createKeyboard(window, {
+  keyboard = createKeyboard(window, {
     blurTarget: window,
     visibilityTarget: document,
-    preventDefault: collectPreventDefault(config),
+    preventDefault: collectEffectivePreventDefault(activeBindings),
     onPress: (code, time) => {
       setDevice('keyboard');
       for (const [action, codes] of Object.entries(pcActions)) {
@@ -255,7 +285,11 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
     onClear: () => { presses.length = 0; },
   });
   const onAnyPointerToKb = (e: PointerEvent): void => {
-    if (e.pointerType === 'mouse') setDevice('keyboard');
+    if (e.pointerType === 'mouse') {
+      setDevice('keyboard');
+    } else if (platform === 'mobile' && (e.pointerType === 'touch' || e.pointerType === 'pen')) {
+      setDevice('touch');
+    }
   };
   window.addEventListener('pointerdown', onAnyPointerToKb, { passive: true });
 
@@ -295,8 +329,22 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
   }
 
   let controls: HTMLElement | null = null;
+  let wallSwipeEnabled = false;
+  let wallSwipeZone: HTMLDivElement | null = null;
+  let swipePointerId: number | null = null;
+  let swipeStartX = 0;
+  let swipeStartY = 0;
+  let swipeTriggered = false;
+  let swipeHeldAction: string | null = null;
+
+  const clearSwipeGesture = (): void => {
+    swipePointerId = null;
+    swipeTriggered = false;
+    swipeHeldAction = null;
+  };
 
   const clearMobileTouchStates = (): void => {
+    clearSwipeGesture();
     presses.length = 0;
     pendingButtonPulses.clear();
     for (const pad of lookPads.values()) pad.reset();
@@ -319,9 +367,14 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
     for (const axis of mobileAxes.values()) axis.updateLayout();
     if (mobileButtons.size === 0) return;
     const logical = ui.logical;
+    const isPortrait = logical.orientation === 'portrait';
     const scale = Math.max(0.05, logical.scale);
     const insets = getDeviceInsets?.() ?? { top: 0, right: 0, bottom: 0, left: 0 };
     const exclusions = getExclusions?.() ?? [];
+
+    if (!isPortrait) {
+      ui.stage.style.removeProperty('--portrait-wall-rhythm-bottom');
+    }
 
     // 缩放后保证所有交互圆形按钮直径不低于 44 CSS px（大于 40 CSS px 规范下限）
     const minDesignRadius = Math.max(40, Math.ceil(22 / scale));
@@ -345,8 +398,16 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
           ? logical.logicH + mobile.y - safeBottomLogic
           : mobile.y;
 
-      // 墙头四向节奏键（↑ / ← → / ↓）采用半透明圆形十字布局，拉大键间距防误触并远离左侧屏幕边缘。
       const slot = el.dataset.action;
+      if (isPortrait && (slot === 'hopTable' || slot === 'jumpWall')) {
+        // 移动端竖屏左右键与 hopTable 底边严格齐平（左键中心约 0.805H、半高 97px），jumpWall 舒适错落上置
+        const actionClusterCenterY =
+          Math.round(logical.logicH * 0.805) - Math.round(safeBottomLogic * 0.45);
+        const lrBottomEdge = actionClusterCenterY + 97;
+        centerY = slot === 'hopTable' ? lrBottomEdge - radius : actionClusterCenterY - 156;
+      }
+
+      // 墙头四向节奏键（↑ / ← → / ↓）采用半透明圆形十字布局，拉大键间距防误触并远离左侧屏幕边缘。
       const isWallArrow =
         slot === 'wallLeft' || slot === 'wallRight' || slot === 'wallUp' || slot === 'dropWall';
       if (isWallArrow) {
@@ -354,7 +415,7 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
         let dpadCenterY: number;
         let arm: number;
 
-        if (logical.orientation === 'portrait') {
+        if (isPortrait) {
           const btnRadius = Math.max(mobile.radius, minDesignRadius);
           radius = btnRadius;
           size = btnRadius * 2;
@@ -368,8 +429,15 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
             Math.min(desiredArm, Math.floor(maxPadSpan / 2) - btnRadius),
           );
           const bottomPad = 60;
+          const maxCenterY = logical.logicH - safeBottomLogic - bottomPad - btnRadius - arm;
+          const minCenterY = Math.round(logical.logicH * 0.56);
+          const targetCenterY =
+            Math.round(logical.logicH * 0.80) - Math.round(safeBottomLogic * 0.5);
           dpadCenterX = logical.logicW / 2;
-          dpadCenterY = logical.logicH - safeBottomLogic - bottomPad - btnRadius - arm;
+          dpadCenterY = Math.max(minCenterY, Math.min(maxCenterY, targetCenterY));
+          const dpadTopEdge = dpadCenterY - arm - btnRadius;
+          const rhythmBottom = Math.max(624, Math.round(logical.logicH - dpadTopEdge + 36));
+          ui.stage.style.setProperty('--portrait-wall-rhythm-bottom', `${rhythmBottom}px`);
         } else {
           const rhythmW = Math.min(700, logical.logicW * 0.5);
           const availRight = Math.floor((logical.logicW - rhythmW) / 2) - 24;
@@ -452,6 +520,57 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
     const root = document.createElement('div');
     root.id = 'touch-controls';
 
+    // 0. 轻松跑酷模式下的墙头全屏滑动热区（放在最底层，优先保证按钮命中；空白处滑动 >= 22px 触发四向动作并保持按压支持晾衣绳长按）
+    const swipeZone = document.createElement('div');
+    swipeZone.className = 'touch-wall-swipe-zone is-hidden';
+    swipeZone.dataset.qa = 'touch-wall-swipe-zone';
+    swipeZone.style.cssText = 'position:absolute;inset:0;pointer-events:none;touch-action:none;z-index:0;';
+    swipeZone.addEventListener('pointerdown', (ev) => {
+      if (!wallSwipeEnabled) return;
+      if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+      if (!canStartAtClientPoint({ x: ev.clientX, y: ev.clientY })) return;
+      if (swipePointerId !== null) return;
+      swipePointerId = ev.pointerId;
+      swipeStartX = ev.clientX;
+      swipeStartY = ev.clientY;
+      swipeTriggered = false;
+      swipeHeldAction = null;
+      try {
+        swipeZone.setPointerCapture(ev.pointerId);
+      } catch {
+        /* ignore */
+      }
+      ev.preventDefault();
+    });
+    swipeZone.addEventListener('pointermove', (ev) => {
+      if (!wallSwipeEnabled || ev.pointerId !== swipePointerId || swipeTriggered) return;
+      const dx = ev.clientX - swipeStartX;
+      const dy = ev.clientY - swipeStartY;
+      if (Math.hypot(dx, dy) < 22) return;
+      const action =
+        Math.abs(dx) >= Math.abs(dy)
+          ? dx < 0
+            ? 'wallLeft'
+            : 'wallRight'
+          : dy < 0
+            ? 'wallUp'
+            : 'dropWall';
+      swipeTriggered = true;
+      swipeHeldAction = action;
+      pendingButtonPulses.add(action);
+      recordPress(action, ev.timeStamp);
+      ev.preventDefault();
+    });
+    const endSwipe = (ev: PointerEvent): void => {
+      if (ev.pointerId !== swipePointerId) return;
+      clearSwipeGesture();
+    };
+    swipeZone.addEventListener('pointerup', endSwipe);
+    swipeZone.addEventListener('pointercancel', endSwipe);
+    swipeZone.addEventListener('lostpointercapture', endSwipe);
+    root.appendChild(swipeZone);
+    wallSwipeZone = swipeZone;
+
     // 1. 视角滑动区（如配置中声明）
     for (const [name, look] of Object.entries(config.looks ?? {})) {
       const zone = document.createElement('div');
@@ -471,10 +590,201 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
       );
     }
 
-    // 2. 浮动摇杆区（左侧 50% 宽、下方 65% 高，扣除宿主排除起点）
+    // 2. 移动端水平移动操控（优先支持独立左右三角形箭头按钮；保留摇杆配置兼容）
     for (const [name, axis] of Object.entries(config.axes ?? {})) {
+      if (axis.mobile?.type === 'lr_buttons') {
+        const btnW = Math.max(124, axis.mobile.width);
+        const btnH = Math.max(124, axis.mobile.height);
+        const gap = Math.max(12, axis.mobile.gap ?? 24);
+        const totalW = btnW * 2 + gap;
+
+        const pad = document.createElement('div');
+        pad.className = 'touch-lr-pad';
+        pad.dataset.axis = name;
+        pad.dataset.qa = `touch-lr-${name}`;
+
+        const createTriButton = (dir: 'left' | 'right'): HTMLButtonElement => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.tabIndex = -1;
+          btn.className = `touch-lr-btn is-${dir}`;
+          btn.dataset.dir = dir;
+          btn.dataset.qa = dir === 'left' ? 'touch-move-left' : 'touch-move-right';
+          btn.setAttribute('aria-label', dir === 'left' ? '向左移动' : '向右移动');
+          const pathD =
+            dir === 'left'
+              ? 'M 22 46 Q 14 50 22 54 L 68 78 Q 75 82 75 74 L 75 26 Q 75 18 68 22 Z'
+              : 'M 78 46 Q 86 50 78 54 L 32 78 Q 25 82 25 74 L 25 26 Q 25 18 32 22 Z';
+          btn.innerHTML = `<svg class="touch-lr-tri-svg" viewBox="0 0 100 100" aria-hidden="true"><path d="${pathD}" fill="#6b3e18" stroke="#6b3e18" stroke-width="5" stroke-linejoin="round"/></svg>`;
+          return btn;
+        };
+
+        const leftBtn = createTriButton('left');
+        const rightBtn = createTriButton('right');
+        leftBtn.style.width = `${btnW}px`;
+        leftBtn.style.height = `${btnH}px`;
+        rightBtn.style.width = `${btnW}px`;
+        rightBtn.style.height = `${btnH}px`;
+        pad.style.width = `${totalW}px`;
+        pad.style.height = `${btnH}px`;
+        pad.style.gap = `${gap}px`;
+        pad.append(leftBtn, rightBtn);
+        root.appendChild(pad);
+
+        let padLeft = 40;
+        let padTop = 1000;
+        const computePadLayout = (): void => {
+          const logical = ui.logical;
+          const isPortrait = logical.orientation === 'portrait';
+          const scale = Math.max(0.05, logical.scale);
+          const insets = getDeviceInsets?.() ?? { top: 0, right: 0, bottom: 0, left: 0 };
+          const safeBottomLogic = Math.ceil(insets.bottom / scale);
+          const safeLeftLogic = Math.ceil(insets.left / scale);
+          const edgePad = 32;
+
+          padLeft = isPortrait
+            ? Math.max(28 + safeLeftLogic, Math.min(Math.round(logical.logicW * 0.52) - totalW, 36 + safeLeftLogic))
+            : 44 + safeLeftLogic;
+          const centerY = isPortrait
+            ? Math.max(
+                btnH * 0.5 + edgePad,
+                Math.min(
+                  logical.logicH - btnH * 0.5 - edgePad - safeBottomLogic,
+                  Math.round(logical.logicH * 0.805) - Math.round(safeBottomLogic * 0.45),
+                ),
+              )
+            : Math.min(
+                logical.logicH - btnH * 0.5 - edgePad - safeBottomLogic,
+                logical.logicH - 185 - safeBottomLogic,
+              );
+          padTop = Math.round(centerY - btnH * 0.5);
+          pad.style.left = `${padLeft}px`;
+          pad.style.top = `${padTop}px`;
+        };
+        computePadLayout();
+
+        const activePointers = new Map<number, 'left' | 'right'>();
+        const pointerOrder: number[] = [];
+        let currentDir: 'left' | 'right' | null = null;
+        let axisX = 0;
+
+        const syncPadState = (): void => {
+          let nextDir: 'left' | 'right' | null = null;
+          for (let i = pointerOrder.length - 1; i >= 0; i--) {
+            const d = activePointers.get(pointerOrder[i]);
+            if (d) {
+              nextDir = d;
+              break;
+            }
+          }
+          currentDir = nextDir;
+          axisX = currentDir === 'left' ? -1 : currentDir === 'right' ? 1 : 0;
+          leftBtn.classList.toggle('is-pressed', currentDir === 'left');
+          rightBtn.classList.toggle('is-pressed', currentDir === 'right');
+        };
+
+        const resolveDirFromEvent = (
+          ev: PointerEvent,
+          prevDir?: 'left' | 'right',
+        ): 'left' | 'right' => {
+          const rect = pad.getBoundingClientRect();
+          const midX = rect.left + rect.width * 0.5;
+          const hysteresis = prevDir ? 6 : 0;
+          if (ev.clientX < midX - hysteresis) return 'left';
+          if (ev.clientX > midX + hysteresis) return 'right';
+          return prevDir ?? (ev.clientX < midX ? 'left' : 'right');
+        };
+
+        const resetPointers = (): void => {
+          activePointers.clear();
+          pointerOrder.length = 0;
+          syncPadState();
+        };
+
+        const onPointerDown = (ev: PointerEvent): void => {
+          if (ev.pointerType === 'mouse' && ev.button !== 0) return;
+          if (!canStartAtClientPoint({ x: ev.clientX, y: ev.clientY })) return;
+          const dir = resolveDirFromEvent(ev);
+          try {
+            pad.setPointerCapture(ev.pointerId);
+          } catch {
+            /* ignore */
+          }
+          activePointers.set(ev.pointerId, dir);
+          const idx = pointerOrder.indexOf(ev.pointerId);
+          if (idx >= 0) pointerOrder.splice(idx, 1);
+          pointerOrder.push(ev.pointerId);
+          syncPadState();
+          ev.preventDefault();
+        };
+
+        const onPointerMove = (ev: PointerEvent): void => {
+          const prevDir = activePointers.get(ev.pointerId);
+          if (!prevDir) return;
+          const nextDir = resolveDirFromEvent(ev, prevDir);
+          if (nextDir !== prevDir) {
+            activePointers.set(ev.pointerId, nextDir);
+            syncPadState();
+          }
+        };
+
+        const onPointerRelease = (ev: PointerEvent): void => {
+          if (!activePointers.delete(ev.pointerId)) return;
+          const idx = pointerOrder.indexOf(ev.pointerId);
+          if (idx >= 0) pointerOrder.splice(idx, 1);
+          syncPadState();
+        };
+
+        pad.addEventListener('pointerdown', onPointerDown);
+        pad.addEventListener('pointermove', onPointerMove);
+        pad.addEventListener('pointerup', onPointerRelease);
+        pad.addEventListener('pointercancel', onPointerRelease);
+        pad.addEventListener('lostpointercapture', onPointerRelease);
+
+        mobileAxes.set(name, {
+          setVisible(visible: boolean) {
+            const nowHidden = pad.classList.toggle('is-hidden', !visible);
+            if (nowHidden) {
+              resetPointers();
+            } else {
+              computePadLayout();
+            }
+          },
+          setGuideHighlight(dir: 'left' | 'right' | null) {
+            leftBtn.classList.toggle('is-guide-highlight', dir === 'left');
+            leftBtn.classList.toggle('is-guide-dim', dir === 'right');
+            rightBtn.classList.toggle('is-guide-highlight', dir === 'right');
+            rightBtn.classList.toggle('is-guide-dim', dir === 'left');
+          },
+          getLogicalRect(sub?: 'left' | 'right'): ControlLogicalRect | null {
+            if (pad.classList.contains('is-hidden')) return null;
+            if (sub === 'left') {
+              return { x: padLeft, y: padTop, width: btnW, height: btnH };
+            }
+            if (sub === 'right') {
+              return { x: padLeft + btnW + gap, y: padTop, width: btnW, height: btnH };
+            }
+            return { x: padLeft, y: padTop, width: totalW, height: btnH };
+          },
+          updateLayout: computePadLayout,
+          reset: resetPointers,
+          dispose() {
+            resetPointers();
+            pad.removeEventListener('pointerdown', onPointerDown);
+            pad.removeEventListener('pointermove', onPointerMove);
+            pad.removeEventListener('pointerup', onPointerRelease);
+            pad.removeEventListener('pointercancel', onPointerRelease);
+            pad.removeEventListener('lostpointercapture', onPointerRelease);
+          },
+        });
+
+        analog[`${name}.h`] = () => axisX;
+        analog[`${name}.v`] = () => 0;
+        continue;
+      }
+
       if (axis.mobile?.type !== 'joystick') {
-        console.warn(`[input] 轴 ${name} 的 mobile.type 不是 'joystick'，已跳过`);
+        console.warn(`[input] 轴 ${name} 的 mobile.type 未受支持，已跳过`);
         continue;
       }
       const zone = document.createElement('div');
@@ -537,6 +847,7 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
       };
       const computeRestPosition = (): void => {
         const logical = ui.logical;
+        const isPortrait = logical.orientation === 'portrait';
         const scale = Math.max(0.05, logical.scale);
         const insets = getDeviceInsets?.() ?? { top: 0, right: 0, bottom: 0, left: 0 };
         const safeBottomLogic = Math.ceil(insets.bottom / scale);
@@ -550,10 +861,18 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
           radius + edgePad + safeLeftLogic,
           Math.min(zoneWLogic - radius - 16, 210 + safeLeftLogic),
         );
-        const centerY = Math.min(
-          logical.logicH - radius - edgePad - safeBottomLogic,
-          logical.logicH - 205 - safeBottomLogic,
-        );
+        const centerY = isPortrait
+          ? Math.max(
+              zoneTopLogic + radius + 16,
+              Math.min(
+                logical.logicH - radius - edgePad - safeBottomLogic,
+                Math.round(logical.logicH * 0.75) - Math.round(safeBottomLogic * 0.35),
+              ),
+            )
+          : Math.min(
+              logical.logicH - radius - edgePad - safeBottomLogic,
+              logical.logicH - 205 - safeBottomLogic,
+            );
         restLeft = centerX;
         restTop = Math.max(radius + 16, Math.min(zoneHLogic - radius - edgePad, centerY - zoneTopLogic));
         if (!base.classList.contains('is-active')) {
@@ -936,7 +1255,8 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
       gamepadPressed.clear();
       keyboard?.endFrame();
     },
-    isDown: (action) => latched.get(action) ?? (actionInput.isDown(action) || gamepadDown.has(action)),
+    isDown: (action) =>
+      latched.get(action) ?? (actionInput.isDown(action) || gamepadDown.has(action) || swipeHeldAction === action),
     wasPressed: (action) =>
       latched.has(action)
         ? latchEdge.get(action) === true
@@ -996,8 +1316,9 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
     },
     getControlLogicalRect(target) {
       if (platform !== 'mobile' || !controls || controls.style.display === 'none') return null;
-      if (target === 'move') {
-        return mobileAxes.get('move')?.getLogicalRect() ?? null;
+      if (target === 'move' || target === 'moveLeft' || target === 'moveRight') {
+        const sub = target === 'moveLeft' ? 'left' : target === 'moveRight' ? 'right' : undefined;
+        return mobileAxes.get('move')?.getLogicalRect(sub) ?? null;
       }
       return mobileButtons.get(target)?.getLogicalRect() ?? null;
     },
@@ -1012,6 +1333,16 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
         keyboard?.clear();
         mouse?.clear();
         actionInput.reset();
+      }
+    },
+    setWallSwipeEnabled(enabled) {
+      wallSwipeEnabled = Boolean(enabled) && platform === 'mobile';
+      if (wallSwipeZone) {
+        wallSwipeZone.classList.toggle('is-hidden', !wallSwipeEnabled);
+        wallSwipeZone.style.pointerEvents = wallSwipeEnabled ? 'auto' : 'none';
+      }
+      if (!wallSwipeEnabled) {
+        clearSwipeGesture();
       }
     },
     resetInputs() {

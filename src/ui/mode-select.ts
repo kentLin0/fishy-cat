@@ -1,3 +1,4 @@
+import { resolveDailySpecialConfig } from '../daily-special';
 import { L } from '../i18n';
 import { normalizeKeyboardCode } from '../input/input-primitives';
 import { STAGE_TIME_LIMIT_SEC, TOTAL_LEVELS } from '../levels';
@@ -14,6 +15,16 @@ export interface HomeModeSelectorHandlers {
   /** 是否允许处理左右方向键切换聚焦模式 */
   canHandleKeyboard?: () => boolean;
 }
+
+const DAILY_MODE_BADGE_EN: Readonly<Record<number, string>> = {
+  0: 'ELECTRIC',
+  1: 'GOLD SALE',
+  2: 'BIG BELLY',
+  3: 'CATNIP',
+  4: 'CITRUS',
+  5: 'BOSS RUSH',
+  6: 'NIGHT MKT',
+};
 
 interface ModeCardRefs {
   slot: HTMLButtonElement;
@@ -207,21 +218,26 @@ export class HomeModeSelector {
       L(`进入闯关模式（已通 ${cleared}/${TOTAL_LEVELS} 关）`, `Enter Stage Mode (${cleared}/${TOTAL_LEVELS} cleared)`),
     );
 
-    // 无限模式卡片文案
+    // 无限模式卡片文案（融入每日菜市场特供轮换主题）
+    const dailyCfg = resolveDailySpecialConfig();
+    const dailyTheme = dailyCfg.theme;
     const endlessRefs = this.cards.endless;
-    const endlessTitle = L('无限模式', 'Endless');
-    endlessRefs.badge.textContent = L('越跑越快', 'SPEED UP');
+    const endlessTitle = L('肉鸽无限', 'Endless');
+    endlessRefs.badge.textContent = L(
+      `今日 · ${dailyTheme.nameZh}`,
+      `TODAY · ${DAILY_MODE_BADGE_EN[dailyTheme.weekday] ?? 'SPECIAL'}`,
+    );
     endlessRefs.nameEl.textContent = endlessTitle;
     endlessRefs.nameEl.setAttribute('data-text', endlessTitle);
     endlessRefs.chipPrimary.innerHTML =
       endlessBest > 0
         ? `${hudIconHtml('fish', 'chip-ico')} ${L(`最高 ${endlessBest} 条`, `Best ${endlessBest}`)}`
-        : `${hudIconHtml('bolt', 'chip-ico')} ${L('即点即跑', 'Instant Run')}`;
+        : `${hudIconHtml('bolt', 'chip-ico')} ${L('满5鱼三选一', 'Draft Cards')}`;
     endlessRefs.slot.setAttribute(
       'aria-label',
       L(
-        `开启无限模式（最高偷鱼 ${endlessBest} 条）`,
-        `Start Endless Mode (best ${endlessBest} fish)`,
+        `开启肉鸽无限模式（今日特供：${dailyTheme.nameZh}，最高偷鱼 ${endlessBest} 条）`,
+        `Start Roguelike Endless (Today: ${dailyTheme.nameEn}, best ${endlessBest} fish)`,
       ),
     );
   }

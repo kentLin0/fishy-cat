@@ -1,8 +1,11 @@
 /**
  * 首页裸眼 3D 关卡卡片、首页 3D 软黏土角标挂件与 3D 木牌排行榜视觉资产清单。
- * 全部使用离线高画质透明 WebP，零外部网络请求，并由 sync-craft.mjs 自动同步至 Craft 壳。
+ * 全部使用离线高画质透明 WebP，零外部网络请求。
  */
 import type { AchievementId } from '../achievements';
+import type { CatId } from '../cats';
+import type { RoguelikeCardId } from '../roguelike-cards';
+import { HUD_ICONS } from './hud-art';
 import lv01CardUrl from '../assets/ui/cards/lv01-card.webp';
 import lv02CardUrl from '../assets/ui/cards/lv02-card.webp';
 import lv03CardUrl from '../assets/ui/cards/lv03-card.webp';
@@ -53,6 +56,38 @@ import liziAvatarUrl from '../assets/ui/shop/lizi.webp';
 import fantuanAvatarUrl from '../assets/ui/shop/fantuan.webp';
 import yuyuanAvatarUrl from '../assets/ui/shop/yuyuan.webp';
 import yunduoAvatarUrl from '../assets/ui/shop/yunduo.webp';
+import figureYuziUrl from '../assets/ui/shop/figure-yuzi.webp';
+import figureLiziUrl from '../assets/ui/shop/figure-lizi.webp';
+import figureFantuanUrl from '../assets/ui/shop/figure-fantuan.webp';
+import figureYuyuanUrl from '../assets/ui/shop/figure-yuyuan.webp';
+import figureYunduoUrl from '../assets/ui/shop/figure-yunduo.webp';
+
+import viralNestFrameUrl from '../assets/ui/viral/nest-frame.webp';
+import viralDailyFrameUrl from '../assets/ui/viral/daily-frame.webp';
+import viralWantedFrameUrl from '../assets/ui/viral/wanted-frame.webp';
+import viralWantedParchmentUrl from '../assets/ui/viral/wanted-parchment.webp';
+import viralHeaderBannerUrl from '../assets/ui/viral/header-banner.webp';
+import viralBlindboxBackUrl from '../assets/ui/viral/blindbox-back.webp';
+import viralCodexCommonUrl from '../assets/ui/viral/codex-card-common.webp';
+import viralCodexRareUrl from '../assets/ui/viral/codex-card-rare.webp';
+import viralCodexLegendUrl from '../assets/ui/viral/codex-card-legend.webp';
+import viralBtnClayGreenUrl from '../assets/ui/viral/btn-clay-green.webp';
+import viralBtnClayAmberUrl from '../assets/ui/viral/btn-clay-amber.webp';
+import viralBtnShareWantedUrl from '../assets/ui/viral/btn-share-wanted.webp';
+import viralIcoGoldfishBasketUrl from '../assets/ui/viral/ico-goldfish-basket.webp';
+import viralIcoMagnetUrl from '../assets/ui/viral/ico-magnet.webp';
+import viralIcoCatnipUrl from '../assets/ui/viral/ico-catnip.webp';
+import viralIcoOrangeUrl from '../assets/ui/viral/ico-orange.webp';
+import viralIcoCroissantUrl from '../assets/ui/viral/ico-croissant.webp';
+import viralIcoLanternUrl from '../assets/ui/viral/ico-lantern.webp';
+import viralIcoFeastBowlUrl from '../assets/ui/viral/ico-feast-bowl.webp';
+import viralIcoCatnipPotUrl from '../assets/ui/viral/ico-catnip-pot.webp';
+import viralIcoBogoFishUrl from '../assets/ui/viral/ico-bogo-fish.webp';
+import wantedPawYuziUrl from '../assets/ui/viral/wanted-paw-yuzi.webp';
+import wantedPawLiziUrl from '../assets/ui/viral/wanted-paw-lizi.webp';
+import wantedPawFantuanUrl from '../assets/ui/viral/wanted-paw-fantuan.webp';
+import wantedPawYuyuanUrl from '../assets/ui/viral/wanted-paw-yuyuan.webp';
+import wantedPawYunduoUrl from '../assets/ui/viral/wanted-paw-yunduo.webp';
 import { STALL_ART } from './stall-modal';
 
 export const LEVEL_CARD_ART: Readonly<Record<number, string>> = {
@@ -83,6 +118,9 @@ export interface LevelCardTheme {
   outerRight: string;
   outerBottom: string;
   outerLeft: string;
+  stampTop?: string;
+  stampRight?: string;
+  stampWidth?: string;
 }
 
 export const LEVEL_CARD_THEMES: Readonly<Record<number, LevelCardTheme>> = {
@@ -115,6 +153,9 @@ export const LEVEL_CARD_THEMES: Readonly<Record<number, LevelCardTheme>> = {
     outerRight: '11.67%',
     outerBottom: '4.50%',
     outerLeft: '8.33%',
+    stampTop: '4.8%',
+    stampRight: '34.5%',
+    stampWidth: '13.4%',
   },
   3: {
     accent: '#1e8a9c',
@@ -245,6 +286,69 @@ export const CAT_AVATAR_ART = {
   yuyuan: yuyuanAvatarUrl,
   yunduo: yunduoAvatarUrl,
 } as const;
+
+export const CAT_FIGURE_ART: Readonly<Record<CatId, string>> = {
+  yuzi: figureYuziUrl,
+  lizi: figureLiziUrl,
+  fantuan: figureFantuanUrl,
+  yuyuan: figureYuyuanUrl,
+  yunduo: figureYunduoUrl,
+};
+
+export const WANTED_ROOF_PAW_ART: Readonly<Record<CatId, string>> = {
+  yuzi: wantedPawYuziUrl,
+  lizi: wantedPawLiziUrl,
+  fantuan: wantedPawFantuanUrl,
+  yuyuan: wantedPawYuyuanUrl,
+  yunduo: wantedPawYunduoUrl,
+};
+
+export const VIRAL_UI_ART = {
+  nestFrame: viralNestFrameUrl,
+  dailyFrame: viralDailyFrameUrl,
+  wantedFrame: viralWantedFrameUrl,
+  wantedParchment: viralWantedParchmentUrl,
+  headerBanner: viralHeaderBannerUrl,
+  blindboxBack: viralBlindboxBackUrl,
+  codexCardCommon: viralCodexCommonUrl,
+  codexCardRare: viralCodexRareUrl,
+  codexCardLegend: viralCodexLegendUrl,
+  btnClayGreen: viralBtnClayGreenUrl,
+  btnClayAmber: viralBtnClayAmberUrl,
+  btnShareWanted: viralBtnShareWantedUrl,
+  icoGoldfishBasket: viralIcoGoldfishBasketUrl,
+  icoMagnet: viralIcoMagnetUrl,
+  icoCatnip: viralIcoCatnipUrl,
+  icoOrange: viralIcoOrangeUrl,
+  icoCroissant: viralIcoCroissantUrl,
+  icoLantern: viralIcoLanternUrl,
+  icoFeastBowl: viralIcoFeastBowlUrl,
+  icoCatnipPot: viralIcoCatnipPotUrl,
+  icoBogoFish: viralIcoBogoFishUrl,
+} as const;
+
+export const ROGUELIKE_CARD_ICON_ART: Readonly<Record<RoguelikeCardId, string>> = {
+  time_extend: HUD_ICONS.clock,
+  fish_immunity: coinShockSurvivorUrl,
+  auto_snatch: viralIcoMagnetUrl,
+  orange_cannon: viralIcoOrangeUrl,
+  catnip_spawn: viralIcoCatnipPotUrl,
+  catnip_duration: viralIcoCatnipUrl,
+  bottomless_stomach: viralIcoFeastBowlUrl,
+  golden_fortune: viralIcoGoldfishBasketUrl,
+  buy_one_get_one: viralIcoBogoFishUrl,
+  high_voltage: HUD_ICONS.bolt,
+};
+
+export const DAILY_THEME_ICON_ART: Readonly<Record<number, string>> = {
+  1: viralIcoGoldfishBasketUrl,
+  2: viralIcoFeastBowlUrl,
+  3: viralIcoCatnipUrl,
+  4: viralIcoOrangeUrl,
+  5: HUD_ICONS.anger,
+  6: viralIcoLanternUrl,
+  0: HUD_ICONS.bolt,
+};
 
 export const HOME_UI_ART = {
   fishBadge: hudFishBadgeUrl,

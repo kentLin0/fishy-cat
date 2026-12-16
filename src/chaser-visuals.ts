@@ -4,7 +4,7 @@ import { GeometryTracker, type MaterialLibrary, type VendorRig } from './geometr
 import type { StallKind } from './types';
 import type { MouthItem } from './run-loot';
 import { HUD_PARTS } from './ui/hud-art';
-import { isBroomGlbReady, isVendorGlbReady, resolveVendorGlbId } from './vendor-glb';
+import { resolveVendorGlbId } from './vendor-glb';
 
 export type ChaserProp = 'orange' | 'leaf' | MouthItem;
 export interface ChaserView { kind: StallKind; rig: VendorRig; prop?: ChaserProp; attachment?: THREE.Group }
@@ -119,7 +119,7 @@ export class ChaserMarkers {
     if (!this.root || !this.grid) {
       const root = document.createElement('div');
       root.dataset.role = 'offscreen-chasers';
-      root.style.cssText = 'position:absolute;left:50%;bottom:8%;transform:translateX(-50%);overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:thin;color:#fff6dc;font:700 29px/1 Fredoka,system-ui,sans-serif;font-variant-numeric:tabular-nums;';
+      root.style.cssText = 'position:absolute;left:50%;bottom:calc(var(--stage-safe-bottom-logic, 0px) + 8px);transform:translateX(-50%);overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:thin;color:#fff6dc;font:700 29px/1 Fredoka,system-ui,sans-serif;font-variant-numeric:tabular-nums;';
       const grid = document.createElement('div');
       grid.style.position = 'relative'; root.append(grid); stage.layer('hud').append(root);
       this.root = root; this.grid = grid;
@@ -131,7 +131,26 @@ export class ChaserMarkers {
     const sortedMeters = this.meters.slice(0, this.used).sort((a, b) => a - b);
     const visibleCount = Math.min(sortedMeters.length, maxCols * maxRows);
     const cols = Math.min(visibleCount, maxCols), rows = Math.ceil(visibleCount / cols);
-    root.style.display = ''; root.style.width = `${cols * cellW}px`;
+    const gridW = cols * cellW;
+    root.style.display = ''; root.style.width = `${gridW}px`;
+    let centerXLogic = stage.logical.logicW * 0.5;
+    if (stage.logical.orientation === 'landscape') {
+      const hint = stage.stage.querySelector<HTMLElement>('.controls-hint:not(.hidden)');
+      if (hint && hint.offsetWidth > 0) {
+        const minLeft = hint.offsetLeft + hint.offsetWidth + 24;
+        if (centerXLogic - gridW * 0.5 < minLeft) {
+          centerXLogic = Math.min(
+            stage.logical.logicW - 32 - gridW * 0.5,
+            minLeft + gridW * 0.5,
+          );
+        }
+      }
+    }
+    root.style.left = `${Math.round(centerXLogic)}px`;
+    const hasSafeBottomVar = stage.stage.style.getPropertyValue('--stage-safe-bottom-logic').trim() !== '';
+    root.style.bottom = hasSafeBottomVar
+      ? 'calc(var(--stage-safe-bottom-logic, 0px) + 8px)'
+      : `${-Math.round(stage.logical.offsetY / Math.max(0.05, stage.logical.scale)) + 8}px`;
     root.style.height = `${rows * cellH}px`; root.style.overflowY = 'hidden';
     root.style.pointerEvents = 'none';
     grid.style.height = `${rows * cellH}px`;
@@ -145,8 +164,12 @@ export class ChaserMarkers {
         const text = document.createTextNode(''); node.append(arrow, text); grid.append(node);
         cell = this.cells[i] = { node, text };
       }
-      cell.node.style.display = 'flex'; cell.node.style.left = `${(i % cols) * cellW + 3}px`;
-      cell.node.style.top = `${Math.floor(i / cols) * cellH + 3}px`;
+      const rowIdx = Math.floor(i / cols);
+      const colIdx = i % cols;
+      const itemsInRow = Math.min(cols, visibleCount - rowIdx * cols);
+      const rowOffsetX = Math.round(((cols - itemsInRow) * cellW) * 0.5);
+      cell.node.style.display = 'flex'; cell.node.style.left = `${rowOffsetX + colIdx * cellW + 3}px`;
+      cell.node.style.top = `${rowIdx * cellH + 3}px`;
       const value = `${sortedMeters[i]} m`; if (cell.text.data !== value) cell.text.data = value;
     }
     for (let i = visibleCount; i < this.cells.length; i++) this.cells[i].node.style.display = 'none';

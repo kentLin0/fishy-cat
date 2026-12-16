@@ -193,37 +193,37 @@ test('新兑换按当前 100 鱼价格扣费并保存', async () => {
   progress.dispose();
 });
 
-test('五只猫拥有差异化被动特长与合法数值', () => {
-  assert.equal(CAT_DEFINITIONS.yuzi.perk.wallWindowBonusMs, 0);
-  assert.equal(CAT_DEFINITIONS.yuzi.perk.laneSpeedMul, 1);
-  assert.equal(CAT_DEFINITIONS.yuzi.perk.wallSpeedCapMul, 1);
-  assert.equal(CAT_DEFINITIONS.yuzi.perk.perfectDashBonusSec, 0);
-  assert.equal(CAT_DEFINITIONS.yuzi.perk.stunDurationMul, 1);
-  assert.equal(CAT_DEFINITIONS.yuzi.perk.peddlerPushMul, 1);
-  assert.equal(CAT_DEFINITIONS.yuzi.perk.labelZh, '特爱吃鱼');
+test('五只猫拥有差异化机制流派专属特技与合法数值', () => {
+  assert.equal(CAT_DEFINITIONS.yuzi.perk.specialSkill, 'glutton_sprint');
+  assert.equal(CAT_DEFINITIONS.yuzi.perk.mouthSpeedBonusPerItem, 0.04);
+  assert.equal(CAT_DEFINITIONS.yuzi.perk.multiBankBonusFish, 1);
 
-  assert.equal(CAT_DEFINITIONS.lizi.perk.wallWindowBonusMs, 20);
-  assert.equal(CAT_DEFINITIONS.lizi.perk.laneSpeedMul, 1.15);
+  assert.equal(CAT_DEFINITIONS.lizi.perk.specialSkill, 'acrobat_grace');
+  assert.equal(CAT_DEFINITIONS.lizi.perk.wallGraceShield, 1);
+  assert.equal(CAT_DEFINITIONS.lizi.perk.wallWindowBonusMs, 15);
+  assert.equal(CAT_DEFINITIONS.lizi.perk.laneSpeedMul, 1.12);
 
-  assert.equal(CAT_DEFINITIONS.fantuan.perk.wallWindowBonusMs, 20);
-  assert.equal(CAT_DEFINITIONS.fantuan.perk.wallSpeedCapMul, 1.12);
-  assert.equal(CAT_DEFINITIONS.fantuan.perk.perfectDashBonusSec, 0.5);
+  assert.equal(CAT_DEFINITIONS.fantuan.perk.specialSkill, 'catnip_maniac');
+  assert.equal(CAT_DEFINITIONS.fantuan.perk.catnipSpawnRateMul, 2);
+  assert.equal(CAT_DEFINITIONS.fantuan.perk.catnipBashFishChance, 0.55);
+  assert.equal(CAT_DEFINITIONS.fantuan.perk.perfectDashBonusSec, 0.3);
 
-  assert.equal(CAT_DEFINITIONS.yuyuan.perk.wallWindowBonusMs, 20);
-  assert.equal(CAT_DEFINITIONS.yuyuan.perk.stunDurationMul, 0.7);
-  assert.equal(CAT_DEFINITIONS.yuyuan.perk.peddlerPushMul, 0.55);
+  assert.equal(CAT_DEFINITIONS.yuyuan.perk.specialSkill, 'armored_chonker');
+  assert.equal(CAT_DEFINITIONS.yuyuan.perk.startingArmorShield, 1);
+  assert.equal(CAT_DEFINITIONS.yuyuan.perk.ramPeddler, true);
+  assert.equal(CAT_DEFINITIONS.yuyuan.perk.peddlerPushMul, 0);
 
-  assert.equal(CAT_DEFINITIONS.yunduo.perk.wallWindowBonusMs, 30);
-  assert.equal(CAT_DEFINITIONS.yunduo.perk.laneSpeedMul, 1.15);
-  assert.equal(CAT_DEFINITIONS.yunduo.perk.wallSpeedCapMul, 1.15);
-  assert.equal(CAT_DEFINITIONS.yunduo.perk.perfectDashBonusSec, 0.5);
-  assert.equal(CAT_DEFINITIONS.yunduo.perk.stunDurationMul, 0.65);
-  assert.equal(CAT_DEFINITIONS.yunduo.perk.peddlerPushMul, 0.55);
+  assert.equal(CAT_DEFINITIONS.yunduo.perk.specialSkill, 'street_charmer');
+  assert.equal(CAT_DEFINITIONS.yunduo.perk.charmDazeSec, 0.8);
+  assert.equal(CAT_DEFINITIONS.yunduo.perk.autoFishMagnetRadius, 2.35);
 
+  const skillSet = new Set();
   for (const id of ['yuzi', 'lizi', 'fantuan', 'yuyuan', 'yunduo']) {
+    skillSet.add(CAT_DEFINITIONS[id].perk.specialSkill);
     assert.ok(CAT_DEFINITIONS[id].perk.labelZh.length > 0);
     assert.ok(CAT_DEFINITIONS[id].perk.labelEn.length > 0);
   }
+  assert.equal(skillSet.size, 5);
 });
 
 test('连送赏金入账钱包、成就解锁去重并持久化到本地缓存', async () => {
@@ -291,7 +291,7 @@ test('关卡最高星级记录、取高合并及本地与云端往返同步，�
   legacyFree.dispose();
 });
 
-test('3★解锁下一关：1~2★通关记星级但不解锁下关，第10关及老存档不倒退', async () => {
+test('通关（≥1★）即解锁下一关，同时保留最高星级与老存档不倒退', async () => {
   const { progress } = setup({ local: { fishBalance: 0, totalFishEarned: 0, fishSpent: 0 } });
   await settle();
 
@@ -301,30 +301,28 @@ test('3★解锁下一关：1~2★通关记星级但不解锁下关，第10关�
   assert.equal(progress.isLevelUnlocked(2), true);
   assert.equal(progress.getState().currentLevel, 2);
 
-  // 第 2 关先拿 1★，再拿 2★：保留成绩但第 3 关保持锁定，currentLevel 留在第 2 关
+  // 第 2 关先拿 1★ 即解锁第 3 关，并更新 currentLevel 与星级
   progress.recordLevelCleared(2, 2, 42000, 1);
-  assert.equal(progress.getState().highestLevelCleared, 1);
+  assert.equal(progress.getState().highestLevelCleared, 2);
   assert.equal(progress.getState().levelBestStars[2], 1);
   assert.equal(progress.getState().levelBestTimesMs[2], 42000);
-  assert.equal(progress.isLevelUnlocked(3), false);
-  assert.equal(progress.getState().currentLevel, 2);
+  assert.equal(progress.isLevelUnlocked(3), true);
+  assert.equal(progress.getState().currentLevel, 3);
 
+  // 第 2 关再刷出 2★、3★：更新最高星级与最快纪录，进度保持不倒退
   progress.recordLevelCleared(2, 2, 31000, 2);
-  assert.equal(progress.getState().highestLevelCleared, 1);
   assert.equal(progress.getState().levelBestStars[2], 2);
   assert.equal(progress.getState().levelBestTimesMs[2], 31000);
-  assert.equal(progress.isLevelUnlocked(3), false);
-  assert.equal(progress.getState().currentLevel, 2);
 
-  // 第 2 关拿满 3★ 后才解锁第 3 关
-  progress.recordLevelCleared(2, 2, 21000, 3);
+  progress.recordLevelCleared(2, 2, 19000, 3);
   assert.equal(progress.getState().highestLevelCleared, 2);
   assert.equal(progress.getState().levelBestStars[2], 3);
+  assert.equal(progress.getState().levelBestTimesMs[2], 19000);
   assert.equal(progress.isLevelUnlocked(3), true);
   assert.equal(progress.getState().currentLevel, 3);
   progress.dispose();
 
-  // 老存档（已通第 5 关、缺省星级）不倒退；第 6 关需 3★ 才开第 7 关
+  // 老存档（已通第 5 关、缺省星级）不倒退；第 6 关 2★ 通关即解锁第 7 关
   const legacyTimes = {};
   for (let i = 1; i <= 9; i++) legacyTimes[i] = 20000;
   const { progress: legacyProg } = setup({
@@ -343,11 +341,12 @@ test('3★解锁下一关：1~2★通关记星级但不解锁下关，第10关�
   assert.equal(legacyProg.isLevelUnlocked(7), false);
 
   legacyProg.recordLevelCleared(6, 4, 41000, 2);
-  assert.equal(legacyProg.getState().highestLevelCleared, 5);
-  assert.equal(legacyProg.isLevelUnlocked(7), false);
-
-  legacyProg.recordLevelCleared(6, 4, 34000, 3);
   assert.equal(legacyProg.getState().highestLevelCleared, 6);
+  assert.equal(legacyProg.getState().levelBestStars[6], 2);
+  assert.equal(legacyProg.isLevelUnlocked(7), true);
+
+  legacyProg.recordLevelCleared(6, 4, 29000, 3);
+  assert.equal(legacyProg.getState().levelBestStars[6], 3);
   assert.equal(legacyProg.isLevelUnlocked(7), true);
 
   // 第 10 关 1★ 通关仍计入通关及 10 关总速通时长
@@ -356,4 +355,62 @@ test('3★解锁下一关：1~2★通关记星级但不解锁下关，第10关�
   assert.equal(legacyProg.getState().levelBestStars[10], 1);
   assert.equal(legacyProg.getState().bestTotalClearMs, 9 * 20000 + 88000);
   legacyProg.dispose();
+});
+
+test('猫舍天赋升级、盲盒扣鱼、暖光猫窝解锁与每日特供纪录及云端合并', async () => {
+  const { progress, saved } = setup({
+    local: {
+      fishBalance: 50,
+      totalFishEarned: 50,
+      fishSpent: 0,
+      talents: { bounty_plus: 1 },
+      familyMemoriesCount: 1,
+      dailyBestFish: { '2026-12-13': 6 },
+    },
+    cloud: {
+      fish_balance: 50,
+      total_fish: 50,
+      fish_spent: 0,
+      talent_levels: 'catnip_duration:2,bounty_plus:0',
+      family_memories: 3,
+      daily_best_fish: '2026-12-13:9,2026-12-14:4',
+    },
+  });
+  await settle();
+
+  // 取高合并校验
+  assert.equal(progress.getState().talents.bounty_plus, 1);
+  assert.equal(progress.getState().talents.catnip_duration, 2);
+  assert.equal(progress.getState().familyMemoriesCount, 3);
+  assert.equal(progress.getState().dailyBestFish['2026-12-13'], 9);
+  assert.equal(progress.getState().dailyBestFish['2026-12-14'], 4);
+
+  // upgradeTalent：bounty_plus Lv.1 -> Lv.2 消耗 25 鱼
+  const up1 = progress.upgradeTalent('bounty_plus');
+  assert.deepEqual(up1, { ok: true, talentId: 'bounty_plus', level: 2 });
+  assert.equal(progress.getState().fishBalance, 25);
+  assert.equal(progress.getState().fishSpent, 25);
+
+  // 花 5 鱼抽盲盒
+  assert.equal(progress.spendFish(5), true);
+  assert.equal(progress.getState().fishBalance, 20);
+  assert.equal(progress.spendFish(25), false);
+  assert.equal(progress.getState().fishBalance, 20);
+
+  // 暖光猫窝单调递增解锁
+  assert.equal(progress.unlockFamilyMemory(2), false);
+  assert.equal(progress.unlockFamilyMemory(5), true);
+  assert.equal(progress.getState().familyMemoriesCount, 5);
+
+  // 今日特供纪录取高
+  assert.deepEqual(progress.recordDailySpecialRun('2026-12-14', 2), { isNewRecord: false, bestFish: 4 });
+  assert.deepEqual(progress.recordDailySpecialRun('2026-12-14', 12), { isNewRecord: true, bestFish: 12 });
+  assert.equal(progress.getState().dailyBestFish['2026-12-14'], 12);
+
+  await settle();
+  const latestCloud = saved.at(-1)?.fields;
+  assert.ok(latestCloud?.talent_levels.includes('bounty_plus:2'));
+  assert.equal(latestCloud?.family_memories, 5);
+  assert.ok(latestCloud?.daily_best_fish.includes('2026-12-14:12'));
+  progress.dispose();
 });

@@ -106,6 +106,10 @@ export interface AccessibilityAndAudioSettings {
   zeroHud: boolean;
   /** 手柄左摇杆死区 (0.10..0.35) */
   gamepadDeadzone: number;
+  /** 轻松跑酷模式：贴近鱼摊自动顺鱼 + 移动端墙头滑动手势（移动端默认开启，PC 默认关闭） */
+  easyParkourMode: boolean;
+  /** 记录用户是否主动改过轻松跑酷开关，未手动修改前随平台自动取默认值 */
+  easyParkourUserSet: boolean;
   /** 自定义 PC 主按键映射（方向键作为辅助保底始终可用） */
   keyBindings: KeyBindingMap;
 }
@@ -131,8 +135,19 @@ export function getDefaultSettings(): AccessibilityAndAudioSettings {
     relaxedWallBeat: false,
     zeroHud: false,
     gamepadDeadzone: 0.2,
+    easyParkourMode: false,
+    easyParkourUserSet: false,
     keyBindings: { ...DEFAULT_KEY_BINDINGS },
   };
+}
+
+/** 根据运行平台解析当前是否启用轻松跑酷模式：用户未手动切换过时移动端默认开启、PC 默认关闭 */
+export function resolveEasyParkourMode(
+  settings: AccessibilityAndAudioSettings,
+  platform: 'pc' | 'mobile',
+): boolean {
+  if (settings.easyParkourUserSet) return Boolean(settings.easyParkourMode);
+  return platform === 'mobile';
 }
 
 function clamp01(v: unknown, fallback: number): number {
@@ -182,6 +197,8 @@ export function loadGameSettings(): AccessibilityAndAudioSettings {
       relaxedWallBeat: typeof parsed.relaxedWallBeat === 'boolean' ? parsed.relaxedWallBeat : defaults.relaxedWallBeat,
       zeroHud: typeof parsed.zeroHud === 'boolean' ? parsed.zeroHud : defaults.zeroHud,
       gamepadDeadzone: clampDeadzone(parsed.gamepadDeadzone, defaults.gamepadDeadzone),
+      easyParkourMode: typeof parsed.easyParkourMode === 'boolean' ? parsed.easyParkourMode : defaults.easyParkourMode,
+      easyParkourUserSet: typeof parsed.easyParkourUserSet === 'boolean' ? parsed.easyParkourUserSet : false,
       keyBindings: sanitizeKeyBindings(parsed.keyBindings),
     };
   } catch {

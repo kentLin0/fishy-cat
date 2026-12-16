@@ -4,12 +4,12 @@
   font-family: var(--ui-font-art); color: #fff3cb;
 }
 .wall-rhythm-mobile { bottom: calc(8% + 60px); }
-#ui-stage[data-orientation="portrait"] .wall-rhythm-mobile { bottom: 624px; width: min(720px, 88%); }
+#ui-stage[data-orientation="portrait"] .wall-rhythm-mobile { bottom: var(--portrait-wall-rhythm-bottom, 740px); width: min(720px, 88%); }
 .wr-board { border: 6px solid #785038; border-radius: 28px; padding: 9px 14px 12px; background: #392e31; box-shadow: 0 6px 0 #482f26, inset 0 3px 0 #a2734e; }
-.wr-head { height: 38px; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 0 9px; font-size: 23px; line-height: 1; }
+.wr-head { height: 38px; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 9px; font-size: 23px; line-height: 1; }
 .wr-head b { display: inline-flex; align-items: center; gap: 4px; color: #ffe19a; white-space: nowrap; flex-shrink: 0; }
 .wr-head img { width: 34px; height: 34px; object-fit: contain; }
-.wr-head span { color: #f2d5af; font-size: 18px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.wr-head span { font-family: var(--ui-font-body); color: #f2d5af; font-size: clamp(14px, 1.45vw, 17px); font-weight: 600; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .wr-head strong { min-width: 42px; text-align: right; color: #9ef1d2; flex-shrink: 0; }
 .wr-rail { position: relative; height: 78px; overflow: hidden; border-radius: 14px; border: 2px solid #805c4f; background: repeating-linear-gradient(90deg, transparent 0 calc(10% - 2px), #5b4944 calc(10% - 2px) 10%), #30282b; }
 .wr-line { position: absolute; left: 12%; top: 0; bottom: 0; width: 5px; transform: translateX(-50%); background: #fff1af; box-shadow: 0 0 0 2px #886442, 0 0 9px #ffcb73; }
@@ -109,16 +109,18 @@
   box-shadow: 0 0 0 3px #b85617, 0 0 16px rgba(255, 198, 72, 0.8), inset 0 -6px 0 #0002;
 }
 .wr-carriage[data-special="rope_up"] > button::after {
-  content: '⚑';
+  content: '';
   position: absolute;
-  top: -10px;
-  right: -10px;
-  font-size: 14px;
-  line-height: 1;
-  padding: 3px 5px;
+  top: -11px;
+  right: -11px;
+  width: 24px;
+  height: 24px;
   border-radius: 999px;
-  background: #4b1d07;
-  color: #ffe88a;
+  background-color: #4b1d07;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 3v10M4 3.5l8 2.2-2.2 2.1L12 10H4' fill='%23ffe88a' stroke='%23ffe88a' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 14px 14px;
   border: 2px solid #fff6cf;
 }
 .wr-cue[data-state="cross"] {

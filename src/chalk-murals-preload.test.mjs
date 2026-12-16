@@ -96,8 +96,28 @@ test('浏览器环境下支持并发预取解码、失败自动重试与二次�
     }
   }
 
+  const drawCalls = [];
+  const createMockCanvas = () => ({
+    width: 0,
+    height: 0,
+    getContext(kind) {
+      if (kind !== '2d') return null;
+      return {
+        clearRect() {},
+        drawImage(img, x, y, w, h) {
+          drawCalls.push({ src: img?.src, x, y, w, h });
+        },
+      };
+    },
+  });
+
   try {
-    globalThis.document = {};
+    globalThis.document = {
+      createElement(tag) {
+        if (tag === 'canvas') return createMockCanvas();
+        return {};
+      },
+    };
     globalThis.Image = MockImage;
 
     await preloadChalkMuralImages();
@@ -105,15 +125,23 @@ test('浏览器环境下支持并发预取解码、失败自动重试与二次�
     await libA.ready;
 
     assert.equal(libA.entries.length, 6);
-    assert.equal(libA.textures.length, 6);
-    for (const entry of libA.entries) {
-      assert.equal(entry.material.visible, true, `${entry.id} 材质加载完应立即可见`);
-      assert.ok(entry.material.map, `${entry.id} 材质应已绑定贴图`);
-      assert.equal(entry.material.opacity, 0.97);
-    }
-    for (const tex of libA.textures) {
-      assert.equal(tex.anisotropy, 4);
-      assert.equal(tex.colorSpace, THREE.SRGBColorSpace);
+    assert.equal(libA.textures.length, 1, '6 张粉笔画应合批为 1 张 1536×1024 图集贴图');
+    assert.equal(drawCalls.length, 6, '每张壁画应合绘进图集画布');
+    assert.equal(libA.atlasMaterial.visible, true);
+    assert.equal(libA.atlasMaterial.opacity, 0.97);
+    assert.equal(libA.textures[0].anisotropy, 4);
+    assert.equal(libA.textures[0].colorSpace, THREE.SRGBColorSpace);
+    for (let i = 0; i < libA.entries.length; i++) {
+      const entry = libA.entries[i];
+      assert.equal(entry.material, libA.atlasMaterial, `${entry.id} 应复用共享 atlasMaterial`);
+      assert.ok(entry.uvRect.u0 >= 0 && entry.uvRect.u1 <= 1 && entry.uvRect.u1 > entry.uvRect.u0);
+      assert.ok(entry.uvRect.v0 >= 0 && entry.uvRect.v1 <= 1 && entry.uvRect.v1 > entry.uvRect.v0);
+      for (let j = i + 1; j < libA.entries.length; j++) {
+        const other = libA.entries[j];
+        const overlapU = Math.min(entry.uvRect.u1, other.uvRect.u1) - Math.max(entry.uvRect.u0, other.uvRect.u0);
+        const overlapV = Math.min(entry.uvRect.v1, other.uvRect.v1) - Math.max(entry.uvRect.v0, other.uvRect.v0);
+        assert.ok(overlapU <= 0 || overlapV <= 0, `${entry.id} 与 ${other.id} 的图集 UV 区域不应重叠`);
+      }
     }
 
     // 所有 6 张图均已被预取解码且最多只多 1 次受控失败重试
@@ -128,11 +156,9 @@ test('浏览器环境下支持并发预取解码、失败自动重试与二次�
 
     const totalRequestsAfterSecond = [...requestCounts.values()].reduce((a, b) => a + b, 0);
     assert.equal(totalRequestsAfterSecond, 7, '二次建库不应重复发起网络图片请求');
-    assert.equal(libB.textures.length, 6);
-    for (const entry of libB.entries) {
-      assert.equal(entry.material.visible, true);
-      assert.ok(entry.material.map);
-    }
+    assert.equal(libB.textures.length, 1);
+    assert.equal(libB.atlasMaterial.visible, true);
+    assert.ok(libB.atlasMaterial.map);
     libB.dispose();
   } finally {
     if (prevDoc === undefined) delete globalThis.document;
@@ -145,26 +171,15 @@ test('浏览器环境下支持并发预取解码、失败自动重试与二次�
 test('街段几何构造的粉笔画与防盗栏杆默认均可见且数量覆盖全段房屋', () => {
   const dummyTex = new THREE.Texture();
   const textures = {
-    road: dummyTex,
-    sidewalk: dummyTex,
-    curbStone: dummyTex,
     yardGrass: dummyTex,
+    streetSurfaceAtlas: dummyTex,
     whiteWall: dummyTex,
-    houseStuccoWhite: dummyTex,
-    houseStuccoCream: dummyTex,
-    roofTile: dummyTex,
-    roofTileTeal: dummyTex,
-    awningRed: dummyTex,
-    awningBlue: dummyTex,
-    awningOrange: dummyTex,
-    awningGreen: dummyTex,
-    awningBrown: dummyTex,
+    roofTileGray: dummyTex,
+    awningAtlas: dummyTex,
     wood: dummyTex,
-    wallTile: dummyTex,
     contactShadow: dummyTex,
     boostTrail: dummyTex,
     foliagePainterly: dummyTex,
-    groundRoughness: dummyTex,
     warmGlowHalo: dummyTex,
     dispose() {},
   };
@@ -185,9 +200,23 @@ test('街段几何构造的粉笔画与防盗栏杆默认均可见且数量覆�
   mats.dispose();
 });
 
-test('syncVendorShadowDetail 不再对可见街段内的粉笔画进行近距裁剪隐藏', () => {
+test('syncVendorShadowDetail 不再对可见街段内的粉笔画进行近距裁剪隐藏', async () => {
+  const { build } = await import('esbuild');
+  const { fileURLToPath } = await import('node:url');
+  const built = await build({
+    stdin: {
+      contents: "export { SHADOW_AND_CULLING_POLICY, computeViewCullingWindows } from './run-rules.ts';",
+      resolveDir: fileURLToPath(new URL('.', import.meta.url)),
+      loader: 'ts',
+    },
+    bundle: true,
+    write: false,
+    platform: 'node',
+    format: 'esm',
+  });
+  const rules = await import(`data:text/javascript;base64,${Buffer.from(built.outputFiles[0].text).toString('base64')}`);
   const gameSource = fs.readFileSync(new URL('./game.ts', import.meta.url), 'utf8');
-  const fnStart = gameSource.indexOf('private syncVendorShadowDetail()');
+  const fnStart = gameSource.indexOf('private syncVendorShadowDetail(');
   assert.ok(fnStart >= 0, '应能定位 syncVendorShadowDetail 方法');
   const fnEnd = gameSource.indexOf('markFrameRendered()', fnStart);
   const fnBody = gameSource.slice(fnStart, fnEnd);
@@ -199,6 +228,7 @@ test('syncVendorShadowDetail 不再对可见街段内的粉笔画进行近距裁
     /const showMurals\s*=[^;]*segDz\s*<=/,
     '不应再使用 segDz 阈值把可见街段里的粉笔画提前隐藏',
   );
-  assert.match(fnBody, /const maxSegDz\s*=\s*THREE\.MathUtils\.lerp\(92,\s*116/);
+  assert.ok(rules.SHADOW_AND_CULLING_POLICY.maxSegDzPlayMin >= 92);
+  assert.ok(rules.computeViewCullingWindows(16 / 9, false, 24).limitSegDz >= 92 + 24 * 0.55);
   assert.match(fnBody, /const showFences\s*=\s*true;/, '可见街段内的围墙防盗栏杆应始终保持 visible = true');
 });

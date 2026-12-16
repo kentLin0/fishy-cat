@@ -1,6 +1,9 @@
 import { og, type ScoreEntry } from '@opengamehq/sdk';
-import opengameManifest from '../../opengame.json';
+import opengameManifest from '../../../opengame.json';
+import { isOpenGameHosted } from '../../i18n';
+import { createNoopRewardedAdAdapter } from '../noop-ad';
 import type {
+  AuthState,
   CloudLoadResult,
   CloudSaveAdapter,
   CloudWriteResult,
@@ -13,7 +16,7 @@ import type {
   PlatformState,
   PreviewBridge,
   PreviewConnectOptions,
-} from './contracts';
+} from '../contracts';
 
 declare global {
   interface Window {
@@ -25,7 +28,8 @@ declare global {
  * OpenGame / 独立 Web 平台适配器（基于官方 `@opengamehq/sdk`）：
  * - 在 OpenGame 线上环境与 `opengame dev` 本地沙盒中自动完成握手、首帧 `og.ready()`、
  *   宿主海报暂停/静音控制（`og.onPause` / `og.audio.onHostMute`）、全服速通与无限鱼数排行榜、成就与事件上报；
- * - 在普通独立浏览器打开时，`og.init()` 立即以离线模式返回，自动平滑回退为本机纪录模式，零报错畅玩。
+ * - 在普通独立浏览器打开时，`og.init()` 立即以离线模式返回，自动平滑回退为本机纪录模式，零报错畅玩；
+ * - OpenGame 渠道严格保持零广告、零外链，激励视频适配器固定返回不支持。
  */
 export function createOpenGamePlatformBridge(): PlatformBridge {
   let disposed = false;
@@ -43,9 +47,35 @@ export function createOpenGamePlatformBridge(): PlatformBridge {
     }
   })();
 
-  // OpenGame 嵌入框在玩家点击 Play 前处于海报静音与暂停态：在 init 完成前先保持静音，避免抢播音频
+  // 仅当真正嵌入 OpenGame 线上宿主或 opengame dev 沙盒（4590/4591）时才预设海报静音；
+  // 普通浏览器或 IDE 侧边栏预览打开独立 localhost 时不预设静音，避免 4 秒握手期间吞掉首次点击的音频解锁手势。
+  const isLikelyOpenGameEmbed = (() => {
+    if (!isEmbedded) return false;
+    if (isOpenGameHosted()) return true;
+    try {
+      const parentUrl = document.referrer || window.location.ancestorOrigins?.[0] || '';
+      if (parentUrl) {
+        const u = new URL(parentUrl);
+        return (
+          u.hostname === 'opengame.io' ||
+          u.hostname.endsWith('.opengame.io') ||
+          u.hostname.endsWith('.opengame.gg') ||
+          ((u.hostname === 'localhost' || u.hostname === '127.0.0.1') &&
+            (u.port === '4590' || u.port === '4591'))
+        );
+      }
+      const selfHost = window.location.hostname;
+      if (selfHost === 'localhost' || selfHost === '127.0.0.1') {
+        return false;
+      }
+    } catch {
+      // 忽略 URL 解析异常
+    }
+    return true;
+  })();
+
   let hostPaused = false;
-  let hostMuted = isEmbedded;
+  let hostMuted = isLikelyOpenGameEmbed;
 
   const stateListeners = new Set<(next: PlatformState) => void>();
   const playerListeners = new Set<(player: { id: string; name: string }) => void>();
@@ -260,6 +290,8 @@ export function createOpenGamePlatformBridge(): PlatformBridge {
 
   return {
     target: 'opengame',
+    defaultLocale: 'en',
+    preferHostedEnglishFallback: isOpenGameHosted(),
     init() {
       return startInit();
     },
@@ -274,6 +306,15 @@ export function createOpenGamePlatformBridge(): PlatformBridge {
     },
     getPlayerName() {
       return playerName;
+    },
+    getAuthState(): AuthState {
+      return {
+        status: state === 'active' ? 'ready' : 'anonymous',
+        platformMode: 'standalone',
+        playable: true,
+        playerId: playerId || (state === 'active' ? '__og_self__' : ''),
+        playerName,
+      };
     },
     onStateChange(listener: (next: PlatformState) => void) {
       stateListeners.add(listener);
@@ -356,6 +397,9 @@ export function createOpenGamePlatformBridge(): PlatformBridge {
     createLeaderboard() {
       return createOgLeaderboard();
     },
+    createRewardedAd() {
+      return createNoopRewardedAdAdapter();
+    },
     dispose() {
       if (disposed) return;
       disposed = true;
@@ -374,3 +418,5 @@ export function createOpenGamePlatformBridge(): PlatformBridge {
     },
   };
 }
+
+export const createAdapterPlatformBridge = createOpenGamePlatformBridge;

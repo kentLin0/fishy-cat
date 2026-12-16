@@ -71,10 +71,12 @@ export function hudIconHtml(id: HudIconId, extraClass = '', alt = ''): string {
   return `<img class="${cls}" src="${HUD_ICONS[id]}" alt="${alt}" draggable="false" />`;
 }
 
-export function hudArrowHtml(dir: 'up' | 'right', extraClass = ''): string {
-  const url = dir === 'up' ? HUD_PARTS.arrowUp : HUD_PARTS.arrowRight;
+export function hudArrowHtml(dir: 'up' | 'right' | 'down' | 'left', extraClass = ''): string {
+  const url = dir === 'up' || dir === 'down' ? HUD_PARTS.arrowUp : HUD_PARTS.arrowRight;
+  const rotStyle =
+    dir === 'down' || dir === 'left' ? ' style="transform:rotate(180deg)"' : '';
   const cls = extraClass ? `hud-art-arrow hud-art-arrow-${dir} ${extraClass}` : `hud-art-arrow hud-art-arrow-${dir}`;
-  return `<img class="${cls}" src="${url}" alt="" draggable="false" />`;
+  return `<img class="${cls}" src="${url}" alt="" draggable="false"${rotStyle} />`;
 }
 
 // ── 复刻「柚子集市-HUD卡片设计与切图/02-透明切图/引导共用符号.svg」的可复用矢量符号 ──
@@ -131,7 +133,10 @@ export type UiGlyphKind =
   | 'sunset'
   | 'moon'
   | 'leaf'
-  | 'net';
+  | 'net'
+  | 'scroll'
+  | 'calendar'
+  | 'magnet';
 
 const UI_GLYPH_BODY: Record<UiGlyphKind, string> = {
   fire: '<path d="M12.6 2.2c.6 3.5-2.1 5.4-2.1 8.1 0 1.4.9 2.4 2 2.4 1.4 0 2.1-1.3 2-3.4 2.4 1.7 3.9 4.2 3.9 6.8a6.4 6.4 0 0 1-12.8 0c0-4.2 2.9-8 7-13.9Z" fill="#ff7d3b" stroke="#5b3b24" stroke-width="1.8" stroke-linejoin="round"/><path d="M12 11.4c.5 1.8-.9 2.9-.9 4.4a2.9 2.9 0 0 0 5.8 0c0-1.9-1.1-3.4-2.8-4.4-.1 1-.7 1.7-1.4 1.7-.5 0-.8-.5-.7-1.7Z" fill="#ffe174"/>',
@@ -159,6 +164,9 @@ const UI_GLYPH_BODY: Record<UiGlyphKind, string> = {
   moon: '<path d="M15.8 14.8a6 6 0 0 1-6.6-9.4 6.5 6.5 0 1 0 9.4 6.6 5.9 5.9 0 0 1-2.8 2.8Z" fill="#ffe17d" stroke="#5b3b24" stroke-width="1.8" stroke-linejoin="round"/>',
   leaf: '<path d="M5.5 18.5C5.2 10.6 10.6 5.2 19 4.8c-.4 8.2-5.6 13.5-13.5 13.7Z" fill="#6fcf88" stroke="#5b3b24" stroke-width="1.8" stroke-linejoin="round"/><path d="M5.5 18.5c3.5-3.8 7.1-7.4 11-11" fill="none" stroke="#fff6d6" stroke-width="1.6" stroke-linecap="round"/>',
   net: '<circle cx="12" cy="12" r="7.8" fill="rgba(255,232,198,0.22)" stroke="#5b3b24" stroke-width="1.8"/><path d="M6.6 8.2h10.8M5.4 12h13.2M6.6 15.8h10.8M8.2 6.6v10.8M12 5.4v13.2M15.8 6.6v10.8" fill="none" stroke="#d95f36" stroke-width="1.4" stroke-linecap="round"/>',
+  scroll: '<rect x="5" y="4.5" width="14" height="15" rx="3" fill="#fff2d2" stroke="#5b3b24" stroke-width="1.8"/><path d="M4.5 7h15M8.5 11h7M8.5 14.5h5" fill="none" stroke="#b97532" stroke-width="1.7" stroke-linecap="round"/>',
+  calendar: '<rect x="4" y="5.5" width="16" height="14.5" rx="3" fill="#fff8e8" stroke="#5b3b24" stroke-width="1.8"/><path d="M4 10h16" stroke="#5b3b24" stroke-width="1.7"/><path d="M8.5 3.5v3.2M15.5 3.5v3.2" stroke="#5b3b24" stroke-width="1.9" stroke-linecap="round"/><rect x="8.5" y="12.5" width="7" height="4.5" rx="1.2" fill="#ea7b46"/>',
+  magnet: '<path d="M6.5 6.5v6a5.5 5.5 0 0 0 11 0v-6" fill="none" stroke="#e4573d" stroke-width="4.4" stroke-linecap="butt"/><path d="M6.5 6.5v6a5.5 5.5 0 0 0 11 0v-6" fill="none" stroke="#5b3b24" stroke-width="1.3" stroke-linecap="round"/><rect x="4.3" y="4" width="4.4" height="3.2" rx="1" fill="#edf4f8" stroke="#5b3b24" stroke-width="1.3"/><rect x="15.3" y="4" width="4.4" height="3.2" rx="1" fill="#edf4f8" stroke="#5b3b24" stroke-width="1.3"/>',
 };
 
 export function uiGlyphSvg(kind: UiGlyphKind, extraClass = ''): string {
@@ -169,4 +177,14 @@ export function uiGlyphSvg(kind: UiGlyphKind, extraClass = ''): string {
 export function globeIconSvg(extraClass = ''): string {
   const cls = extraClass ? `hud-globe-svg ${extraClass}` : 'hud-globe-svg';
   return `<svg class="${cls}" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="8.2" fill="#63b8d6" stroke="#6b4118" stroke-width="1.7"/><ellipse cx="10" cy="10" rx="4.1" ry="8.1" fill="none" stroke="#fff8e3" stroke-width="1.4"/><path d="M2.4 10h15.2M3.8 6.2h12.4M3.8 13.8h12.4" fill="none" stroke="#fff8e3" stroke-width="1.25" stroke-linecap="round"/><circle cx="10" cy="10" r="8.2" fill="none" stroke="#6b4118" stroke-width="1.7"/></svg>`;
+}
+
+export function hudCueArrowSvg(side: 'left' | 'right' | 'rear' | 'top' | 'center'): string {
+  const path =
+    side === 'left'
+      ? 'M14 4.2 5.5 10 14 15.8Z'
+      : side === 'right'
+        ? 'M6 4.2 14.5 10 6 15.8Z'
+        : 'M4.2 6 10 14.5 15.8 6Z';
+  return `<svg class="audio-cue-arr-svg" viewBox="0 0 20 20" aria-hidden="true"><path d="${path}" fill="#fff7da" stroke="#5b3b24" stroke-width="1.8" stroke-linejoin="round"/></svg>`;
 }

@@ -1,7 +1,6 @@
 /**
  * 显示器适配：短边锁定 + 长边扩展，**方向无关**。
  *
- * 落盘位置：`${CRAFT_PROJECT_DIR}/src/display/viewport.ts`
  * 本文件是纯函数模块：不引用 three.js、不引用 runtime、不碰 DOM。渲染层、UI 层、
  * 玩法层都从同一份解算结果取值，因此三者的坐标系必然一致。
  *

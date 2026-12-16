@@ -45,7 +45,7 @@ test('整趟存入普通鱼和金鱼同时清空面包；追回物品与重开�
 });
 
 test('前九关送鱼目标与 60 秒限时；第 10 关为不限时无阿姨 Boss 战，无限模式不限时', () => {
-  assert.deepEqual(ALL_LEVELS.slice(0, 9).map(l => l.targetFish), [1, 2, 3, 3, 4, 4, 5, 5, 6]);
+  assert.deepEqual(ALL_LEVELS.slice(0, 9).map(l => l.targetFish), [1, 4, 5, 6, 7, 8, 9, 10, 12]);
   for (const level of ALL_LEVELS.slice(0, 9)) {
     assert.equal(level.timeLimitSec, 60, `第 ${level.level} 关限时应为 60 秒`);
   }

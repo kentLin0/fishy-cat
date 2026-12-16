@@ -8,7 +8,7 @@ const built = await build({
     contents: `
       export * from './stage-mechanics.ts';
       export { wallChartPhrase, wallTickSeconds } from './sfx.ts';
-      export { computeLevelClearStars, evaluateLevelClearStars, getLevelConfig } from './levels.ts';
+      export { computeLevelClearStars, evaluateLevelClearStars, getLevelConfig, ENDLESS_LEVEL_CONFIG } from './levels.ts';
       export { evalBroomSwat } from './game.ts';
     `,
     resolveDir: fileURLToPath(new URL('.', import.meta.url)),
@@ -39,8 +39,12 @@ const {
   STAGE_MECHANIC_TUNING,
   resolveStageMechanics,
   isEndlessBossWindow,
+  computeEndlessBossSpawnLayout,
+  computeEndlessBossPursuitSpeed,
   stepCatnipState,
   resolveBossAttackKind,
+  isBossSkillSuperArmorState,
+  isBossSkillInvincibleState,
   shouldSpawnStage10Boss,
   createSpringQuakeState,
   impulseSpringQuake,
@@ -161,6 +165,11 @@ test('无限模式 30s / 40s / 60s / 85s / 90s 阶段事件解锁与 40s 起总�
 });
 
 test('无限模式 40s 三连重踏物理震动：三记波形清晰分离且递增', () => {
+  assert.ok(
+    STAGE_MECHANIC_TUNING.ENDLESS_BOSS_SPAWN_DELAY_SEC >
+      STAGE_MECHANIC_TUNING.ENDLESS_BOSS_QUAKE_INTERVAL_SEC * 2 + 0.4,
+    '第 3 记震地后需保留 >0.4s 余波窗口再现身，避免体感骤然突脸',
+  );
   const q = createSpringQuakeState();
   const interval = STAGE_MECHANIC_TUNING.ENDLESS_BOSS_QUAKE_INTERVAL_SEC;
   const impulses = [
@@ -172,7 +181,7 @@ test('无限模式 40s 三连重踏物理震动：三记波形清晰分离且递
   const dt = 1 / 60;
   let nextIdx = 0;
   let currentWindowMinY = 0;
-  for (let frame = 0; frame < 110; frame++) {
+  for (let frame = 0; frame < 140; frame++) {
     const t = frame * dt;
     if (nextIdx < impulses.length && t >= impulses[nextIdx].at - 1e-6) {
       if (nextIdx > 0) wavePeaks.push(Math.abs(currentWindowMinY));
@@ -194,7 +203,89 @@ test('无限模式 40s 三连重踏物理震动：三记波形清晰分离且递
   assert.ok(wavePeaks[2] > wavePeaks[1], `第 3 记震幅应大于第 2 记 (${wavePeaks[2]} > ${wavePeaks[1]})`);
 });
 
-test('猫薄荷状态机：地面进入 1.0s 迷糊，墙头到期安全清零不猝死', () => {
+test('无限模式 40s 总管底端出生布局：横屏与手机竖屏均严格置于画面最下方之外', () => {
+  const desktop = computeEndlessBossSpawnLayout(0);
+  const mobile = computeEndlessBossSpawnLayout(1);
+
+  assert.ok(desktop.spawnOffsetZ >= 11, `横屏出生距需 >= 11m，实际 ${desktop.spawnOffsetZ}`);
+  assert.ok(mobile.spawnOffsetZ >= 15, `手机竖屏出生距需 >= 15m，实际 ${mobile.spawnOffsetZ}`);
+  assert.ok(desktop.holdGapZ >= 5 && desktop.holdGapZ < desktop.spawnOffsetZ);
+  assert.ok(mobile.holdGapZ >= 7 && mobile.holdGapZ < mobile.spawnOffsetZ);
+  assert.ok(mobile.dustOffsetZ > desktop.dustOffsetZ);
+});
+
+test('无限模式 40s 总管入场与渐进追击仿真：先在最底端亮相且前 8 秒不贴背秒杀', () => {
+  for (const portraitFactor of [0, 1]) {
+    const layout = computeEndlessBossSpawnLayout(portraitFactor);
+    const catBaseSpeed = 14.5; // 对应无限模式 40s 时含加成的地面基准速度
+    let catZ = -500;
+    let bossZ = catZ + layout.spawnOffsetZ;
+    let entryRemainingSec = STAGE_MECHANIC_TUNING.ENDLESS_BOSS_ENTRY_DURATION_SEC;
+    let pursuitElapsedSec = 0;
+    let pursuitRamp = 0;
+    const dt = 1 / 60;
+
+    let minGapDuringEntry = Infinity;
+    let minGapFirst8s = Infinity;
+    let catchTimeSec = null;
+
+    for (let step = 1; step <= Math.round(24 / dt); step++) {
+      const t = step * dt;
+      catZ -= catBaseSpeed * dt;
+      if (entryRemainingSec > 0) {
+        entryRemainingSec = Math.max(0, entryRemainingSec - dt);
+      } else {
+        pursuitElapsedSec += dt;
+      }
+      pursuitRamp = Math.min(1, pursuitRamp + dt / 1.4);
+
+      const gapZ = bossZ - catZ;
+      const speed = computeEndlessBossPursuitSpeed({
+        catGroundBaseSpeed: catBaseSpeed,
+        catCurrentSpeed: catBaseSpeed,
+        gapZ,
+        holdGapZ: layout.holdGapZ,
+        rubberBandThresholdZ: layout.rubberBandThresholdZ,
+        entryRemainingSec,
+        pursuitElapsedSec,
+        pursuitRamp,
+        stunned: false,
+      });
+      const targetZ = entryRemainingSec > 0 ? catZ + layout.holdGapZ : catZ;
+      const dz = targetZ - bossZ;
+      const move = Math.min(Math.abs(dz), speed * dt);
+      bossZ += Math.sign(dz) * move;
+
+      const nextGap = bossZ - catZ;
+      if (t <= STAGE_MECHANIC_TUNING.ENDLESS_BOSS_ENTRY_DURATION_SEC) {
+        minGapDuringEntry = Math.min(minGapDuringEntry, nextGap);
+      }
+      if (t <= 8.0) {
+        minGapFirst8s = Math.min(minGapFirst8s, nextGap);
+      }
+      if (catchTimeSec === null && nextGap <= STAGE_MECHANIC_TUNING.BOSS_CATCH_RADIUS) {
+        catchTimeSec = t;
+      }
+    }
+
+    assert.ok(
+      minGapDuringEntry >= layout.holdGapZ - 0.5,
+      `portraitFactor=${portraitFactor} 入场期最小间距 ${minGapDuringEntry} 过小`,
+    );
+    assert.ok(
+      minGapFirst8s > STAGE_MECHANIC_TUNING.BOSS_CATCH_RADIUS + 0.3,
+      `portraitFactor=${portraitFactor} 前 8s 最小间距 ${minGapFirst8s} 过近，不应一出现即死`,
+    );
+    assert.ok(
+      catchTimeSec !== null && catchTimeSec >= 8.5 && catchTimeSec <= 20,
+      `portraitFactor=${portraitFactor} 全程不应对应在 8.5~20s 内逐步逼近并施加抓捕压迫，实际 ${catchTimeSec}s`,
+    );
+  }
+});
+
+test('猫薄荷状态机：地面进入 0.8s 摇晃（无减速），墙头到期安全清零不猝死', () => {
+  assert.equal(STAGE_MECHANIC_TUNING.CATNIP_GROGGY_DURATION_SEC, 0.8);
+  assert.equal(STAGE_MECHANIC_TUNING.CATNIP_GROGGY_SPEED_MULT, 1.0);
   const groundState = { frenzyTimer: STAGE_MECHANIC_TUNING.CATNIP_DURATION_SEC, groggyTimer: 0 };
   const mid = stepCatnipState(groundState, 2.5, false);
   assert.equal(mid.endedFrenzy, false);
@@ -302,16 +393,16 @@ test('关卡过关星级按思路 A 分关规则评定（第1关通关即3★，
   assert.equal(lv1Eval.tutorialAutoThreeStars, true);
   assert.deepEqual(lv1Eval.criteria, [true, true, true]);
 
-  // 逐关阈值表核验：第 2~9 关 [丢鱼上限, 剩余时间阈值]
+  // 逐关阈值表核验：第 2~9 关 [丢鱼上限, 剩余时间阈值]（方案 B 硬核养成档：全程 0 掉鱼）
   const expectedRules = [
-    [2, 0, 44],
-    [3, 0, 38],
-    [4, 0, 36],
-    [5, 1, 35],
-    [6, 1, 33],
-    [7, 1, 31],
-    [8, 1, 29],
-    [9, 1, 27],
+    [2, 0, 40],
+    [3, 0, 34],
+    [4, 0, 33],
+    [5, 0, 31],
+    [6, 0, 30],
+    [7, 0, 28],
+    [8, 0, 26],
+    [9, 0, 25],
   ];
   for (const [lv, maxDrop, minRem] of expectedRules) {
     const cfg = getLevelConfig(lv);
@@ -319,7 +410,7 @@ test('关卡过关星级按思路 A 分关规则评定（第1关通关即3★，
     assert.equal(cfg.starRules.minRemainingSec, minRem, `Lv.${lv} minRemainingSec`);
 
     // 3★: 丢鱼达标 && 时间达标
-    const r3 = evaluateLevelClearStars({ config: cfg, fishLostCount: maxDrop, timeRemainingSec: minRem, clearTimeMs: 20_000 });
+    const r3 = evaluateLevelClearStars({ config: cfg, fishLostCount: maxDrop, timeRemainingSec: minRem, clearTimeMs: 14_000 });
     assert.equal(r3.stars, 3);
     assert.deepEqual(r3.criteria, [true, true, true]);
 
@@ -329,7 +420,7 @@ test('关卡过关星级按思路 A 分关规则评定（第1关通关即3★，
     assert.deepEqual(r2TimeMiss.criteria, [true, true, false]);
 
     // 2★(丢鱼超限): 丢鱼超限 && 时间达标 -> criteria[1]=false, criteria[2]=true
-    const r2DropMiss = evaluateLevelClearStars({ config: cfg, fishLostCount: maxDrop + 1, timeRemainingSec: minRem, clearTimeMs: 20_000 });
+    const r2DropMiss = evaluateLevelClearStars({ config: cfg, fishLostCount: maxDrop + 1, timeRemainingSec: minRem, clearTimeMs: 14_000 });
     assert.equal(r2DropMiss.stars, 2);
     assert.deepEqual(r2DropMiss.criteria, [true, false, true]);
 
@@ -339,36 +430,36 @@ test('关卡过关星级按思路 A 分关规则评定（第1关通关即3★，
     assert.deepEqual(r1.criteria, [true, false, false]);
   }
 
-  // 第 10 关 Boss：丢鱼 <= 1 且用时 < 40s
+  // 第 10 关 Boss（10 血）：全程 0 丢鱼且用时 < 35s
   const lv10 = getLevelConfig(10);
-  assert.equal(lv10.starRules.maxFishLost, 1);
-  assert.equal(lv10.starRules.maxClearTimeSec, 40);
+  assert.equal(lv10.starRules.maxFishLost, 0);
+  assert.equal(lv10.starRules.maxClearTimeSec, 35);
   assert.deepEqual(
-    evaluateLevelClearStars({ config: lv10, fishLostCount: 1, timeRemainingSec: 0, clearTimeMs: 39_999 }).criteria,
+    evaluateLevelClearStars({ config: lv10, fishLostCount: 0, timeRemainingSec: 0, clearTimeMs: 34_999 }).criteria,
     [true, true, true],
   );
   assert.equal(
-    computeLevelClearStars({ level: 10, fishLostCount: 1, timeRemainingSec: 0, clearTimeMs: 39_999 }),
+    computeLevelClearStars({ level: 10, fishLostCount: 0, timeRemainingSec: 0, clearTimeMs: 34_999 }),
     3,
   );
   assert.deepEqual(
-    evaluateLevelClearStars({ config: lv10, fishLostCount: 0, timeRemainingSec: 0, clearTimeMs: 40_000 }).criteria,
+    evaluateLevelClearStars({ config: lv10, fishLostCount: 0, timeRemainingSec: 0, clearTimeMs: 35_000 }).criteria,
     [true, true, false],
+  );
+  assert.equal(
+    computeLevelClearStars({ level: 10, fishLostCount: 0, timeRemainingSec: 0, clearTimeMs: 35_000 }),
+    2,
+  );
+  assert.equal(
+    computeLevelClearStars({ level: 10, fishLostCount: 1, timeRemainingSec: 0, clearTimeMs: 30_000 }),
+    2,
   );
   assert.equal(
     computeLevelClearStars({ level: 10, fishLostCount: 0, timeRemainingSec: 0, clearTimeMs: 40_000 }),
     2,
   );
   assert.equal(
-    computeLevelClearStars({ level: 10, fishLostCount: 2, timeRemainingSec: 0, clearTimeMs: 35_000 }),
-    2,
-  );
-  assert.equal(
-    computeLevelClearStars({ level: 10, fishLostCount: 0, timeRemainingSec: 0, clearTimeMs: 45_000 }),
-    2,
-  );
-  assert.equal(
-    computeLevelClearStars({ level: 10, fishLostCount: 2, timeRemainingSec: 0, clearTimeMs: 45_000 }),
+    computeLevelClearStars({ level: 10, fishLostCount: 1, timeRemainingSec: 0, clearTimeMs: 40_000 }),
     1,
   );
 });
@@ -435,4 +526,14 @@ test('evalBroomSwat 完整挥扫把周期从高举蓄力连续下劈到底且首
 
   // 首尾闭环衔接（u=0 与 u=1 一致）
   assert.ok(Math.abs(samples[0].armX - samples[40].armX) < 1e-6, '周期端点必须无缝闭合');
+});
+
+test('总管全技能释放期（windup 与 strike）处于技能霸体态（不被打断施法），其余状态可正常击退', () => {
+  assert.equal(isBossSkillSuperArmorState('windup'), true, '技能蓄力前摇 windup 必须保持霸体不被打断');
+  assert.equal(isBossSkillSuperArmorState('strike'), true, '技能招式生效 strike 必须保持霸体不被打断');
+  assert.equal(isBossSkillSuperArmorState('pursuit'), false, '普通追击 pursuit 应可被果蔬/猫薄荷击退');
+  assert.equal(isBossSkillSuperArmorState('staggered'), false);
+  assert.equal(isBossSkillSuperArmorState('inactive'), false);
+  assert.equal(isBossSkillSuperArmorState('finale_splash'), false);
+  assert.equal(isBossSkillInvincibleState, isBossSkillSuperArmorState, '兼容别名应指向同一霸体判定函数');
 });
