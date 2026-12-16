@@ -290,7 +290,7 @@ export function createMaterialLibrary(textures: ProceduralTextureSet, anisotropy
     contactShadow: new THREE.MeshBasicMaterial({
       map: textures.contactShadow,
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.90,
       depthWrite: false,
     }),
     nightLampPool: new THREE.MeshBasicMaterial({
@@ -2823,13 +2823,13 @@ export function createStreetSegment(
   const lampAoGeo = geo.track(new THREE.CylinderGeometry(0.24, 0.27, 0.014, 10));
   const lampBaseGeo = geo.track(new THREE.CylinderGeometry(0.115, 0.165, 0.14, 8));
   const lampCollarGeo = geo.track(new THREE.CylinderGeometry(0.08, 0.115, 0.16, 8));
-  const lampPostGeo = geo.track(new THREE.CylinderGeometry(0.055, 0.075, 3.7, 6));
+  const lampPostGeo = geo.track(new THREE.CylinderGeometry(0.055, 0.075, 2.92, 6));
   const lampArmGeo = geo.track(new THREE.BoxGeometry(0.62, 0.06, 0.06));
   const lampCapGeo = geo.track(new THREE.ConeGeometry(0.22, 0.16, 6));
   const lampBulbGeo = geo.track(new THREE.SphereGeometry(0.15, 8, 8));
 
   for (const [spanIdx, zPos] of [-L * 0.25 - 0.4, L * 0.25 - 0.4].entries()) {
-    // 两侧围墙内侧路缘铸铁弯臂街灯柱 + 八角法兰底座 + 贴地暖石 AO 圆盘 + 暖光玻璃球
+    // 两侧围墙内侧路缘铸铁弯臂街灯柱（灯顶完整低于 WALL_TOP_Y 3.01m 避免墙头奔跑横穿） + 八角法兰底座 + 贴地暖石 AO 圆盘 + 暖光玻璃球
     for (const sign of [-1, 1] as const) {
       const lampAo = new THREE.Mesh(lampAoGeo, mats.wallStoneAo);
       lampAo.position.set(sign * 5.86, 0.007, zPos);
@@ -2847,22 +2847,22 @@ export function createStreetSegment(
       lampCollar.castShadow = false;
       lampCollar.receiveShadow = true;
       const lampPost = new THREE.Mesh(lampPostGeo, mats.hatDark);
-      lampPost.position.set(sign * 5.86, 1.85, zPos);
+      lampPost.position.set(sign * 5.86, 1.46, zPos);
       lampPost.userData.noCastShadow = true;
       lampPost.castShadow = false;
       lampPost.receiveShadow = true;
       const lampArm = new THREE.Mesh(lampArmGeo, mats.hatDark);
-      lampArm.position.set(sign * 5.62, 3.69, zPos);
+      lampArm.position.set(sign * 5.62, 2.91, zPos);
       lampArm.userData.noCastShadow = true;
       lampArm.castShadow = false;
       lampArm.receiveShadow = true;
       const lampCap = new THREE.Mesh(lampCapGeo, mats.hatDark);
-      lampCap.position.set(sign * 5.42, 3.67, zPos);
+      lampCap.position.set(sign * 5.42, 2.89, zPos);
       lampCap.userData.noCastShadow = true;
       lampCap.castShadow = false;
       lampCap.receiveShadow = true;
       const lampBulb = new THREE.Mesh(lampBulbGeo, mats.lanternGlow);
-      lampBulb.position.set(sign * 5.42, 3.51, zPos);
+      lampBulb.position.set(sign * 5.42, 2.73, zPos);
       lampBulb.userData.noCastShadow = true;
       lampBulb.userData.noReceiveShadow = true;
       lampBulb.castShadow = false;
@@ -2969,7 +2969,8 @@ export function createStreetSegment(
   const dummy = new THREE.Object3D();
 
   for (const [sideIdx, sign] of ([-1, 1] as const).entries()) {
-    const wallX = sign * WORLD_METRICS.WALL_CENTER_X;
+    // 护栏柱移至墙盖外侧沿 (±6.92m)，让内侧宽敞青瓦跑道稳妥供猫咪疾驰，彻底消除踩刺穿模
+    const wallX = sign * (WORLD_METRICS.WALL_CENTER_X + 0.34);
     for (let k = 0; k < barCount; k++) {
       const instIdx = sideIdx * barCount + k;
       const bz = -L / 2 + barSpacing * 0.5 + k * barSpacing;
@@ -3933,7 +3934,7 @@ export class WallElectricArcSystem {
     this.root.visible = true;
 
     const sign = side === 'left' ? -1 : 1;
-    const wallX = sign * WORLD_METRICS.WALL_CENTER_X;
+    const wallX = sign * (WORLD_METRICS.WALL_CENTER_X + 0.34);
     const capY = WORLD_METRICS.WALL_TOP_Y + 0.04 + WORLD_METRICS.WALL_BAR_HEIGHT + 0.035;
     const spacing = WORLD_METRICS.WALL_BAR_SPACING;
     const halfSpan = spacing * 0.5;
@@ -4251,9 +4252,13 @@ export class CharacterShadowProxyPool {
   private readonly dummy = new THREE.Object3D();
   private readonly zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
   private readonly capacity: number;
+  private readonly lastSlotData: Float32Array;
+  private prevActive = 0;
+  private overflowWarned = false;
 
   constructor(capacity = 32) {
     this.capacity = Math.max(1, capacity);
+    this.lastSlotData = new Float32Array(this.capacity * 6);
     const torso = softVolume(0.76, 0.94, 0.56, 0.85, 6);
     torso.translate(0, 0.98, 0);
     const legs = softVolume(0.56, 0.62, 0.44, 0.82, 6);
@@ -4285,28 +4290,58 @@ export class CharacterShadowProxyPool {
   }
 
   updateFromSlots(slots: readonly HumanoidShadowProxySlot[], count: number): void {
+    if (count > this.capacity && !this.overflowWarned) {
+      this.overflowWarned = true;
+      console.warn(`[CharacterShadowProxyPool] 角色阴影代理数(${count})超出池上限(${this.capacity})，超额阴影已裁剪`);
+    }
     const active = Math.min(this.capacity, Math.max(0, count));
     if (active === 0) {
-      if (this.mesh.visible || this.mesh.count !== 0) {
+      if (this.mesh.visible || this.mesh.count !== 0 || this.prevActive !== 0) {
+        for (let i = 0; i < this.prevActive; i++) {
+          this.mesh.setMatrixAt(i, this.zeroMatrix);
+        }
+        this.prevActive = 0;
         this.mesh.count = 0;
         this.mesh.visible = false;
+        this.mesh.instanceMatrix.needsUpdate = true;
       }
       return;
     }
+    let dirty = active !== this.prevActive;
     for (let i = 0; i < active; i++) {
       const s = slots[i];
+      const base = i * 6;
+      const changed =
+        i >= this.prevActive ||
+        Math.abs(this.lastSlotData[base] - s.x) > 1e-4 ||
+        Math.abs(this.lastSlotData[base + 1] - s.y) > 1e-4 ||
+        Math.abs(this.lastSlotData[base + 2] - s.z) > 1e-4 ||
+        Math.abs(this.lastSlotData[base + 3] - s.yaw) > 1e-4 ||
+        Math.abs(this.lastSlotData[base + 4] - s.scaleXZ) > 1e-4 ||
+        Math.abs(this.lastSlotData[base + 5] - s.scaleY) > 1e-4;
+      if (!changed) continue;
+      dirty = true;
+      this.lastSlotData[base] = s.x;
+      this.lastSlotData[base + 1] = s.y;
+      this.lastSlotData[base + 2] = s.z;
+      this.lastSlotData[base + 3] = s.yaw;
+      this.lastSlotData[base + 4] = s.scaleXZ;
+      this.lastSlotData[base + 5] = s.scaleY;
       this.dummy.position.set(s.x, s.y, s.z);
       this.dummy.rotation.set(0, s.yaw, 0);
       this.dummy.scale.set(s.scaleXZ, s.scaleY, s.scaleXZ);
       this.dummy.updateMatrix();
       this.mesh.setMatrixAt(i, this.dummy.matrix);
     }
-    for (let i = active; i < this.capacity; i++) {
+    for (let i = active; i < this.prevActive; i++) {
       this.mesh.setMatrixAt(i, this.zeroMatrix);
     }
+    this.prevActive = active;
     this.mesh.count = active;
     this.mesh.visible = true;
-    this.mesh.instanceMatrix.needsUpdate = true;
+    if (dirty) {
+      this.mesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
   dispose(): void {

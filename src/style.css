@@ -6797,8 +6797,8 @@ html[lang='en'] #ui-stage[data-orientation='landscape'] .shop-grid .shop-cat-bad
   transition: opacity 150ms ease, filter 150ms ease;
 }
 .settings-row.is-muted {
-  opacity: 0.64;
-  filter: grayscale(0.2);
+  opacity: 0.46;
+  filter: grayscale(0.85);
 }
 .settings-row.is-muted .settings-slider {
   cursor: not-allowed;
@@ -7232,6 +7232,10 @@ html[data-lang='en'] .settings-bind-btn {
   gap: 12px;
   color: #5a3312;
 }
+.modal-card.ach-card .modal-inline-awning {
+  width: min(680px, 78%);
+  margin: -12px auto 0;
+}
 .ach-head {
   position: relative;
   width: 100%;
@@ -7440,7 +7444,7 @@ html[data-lang='en'] .settings-bind-btn {
   position: relative;
   width: 450px;
   max-width: 100%;
-  padding: 44px 24px 36px;
+  padding: 40px 24px 26px;
   border-radius: 30px;
   border: 5px solid #c3833c;
   background: linear-gradient(180deg, #fffdf7 0%, #fbedd2 100%);
@@ -7871,7 +7875,7 @@ html[data-lang='en'] .settings-bind-btn {
   flex-direction: column;
   align-items: center;
   gap: 14px;
-  margin-top: -6px;
+  margin-top: 12px;
 }
 
 .result-primary-anchor {
@@ -9927,8 +9931,8 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .result-primary-anch
 
 .blindbox-head-tools {
   position: absolute;
-  right: 12px;
-  top: 32px;
+  right: max(12px, calc(50% - 460px));
+  top: 26px;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -10626,8 +10630,8 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .result-primary-anch
 /* 首页设置按钮右上角静音红色警示徽标（默认隐藏，静音时显露） */
 .home-mute-badge {
   position: absolute;
-  top: -5px;
-  right: -5px;
+  top: -7px;
+  right: -7px;
   width: 26px;
   height: 26px;
   border-radius: 999px;

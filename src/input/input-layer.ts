@@ -289,8 +289,8 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
   });
   const onAnyPointerToKb = (e: PointerEvent): void => {
     if (e.pointerType === 'mouse') {
-      setDevice('keyboard');
-    } else if (platform === 'mobile' && (e.pointerType === 'touch' || e.pointerType === 'pen')) {
+      if (!touchUiActive) setDevice('keyboard');
+    } else if (e.pointerType === 'touch' || e.pointerType === 'pen') {
       setDevice('touch');
     }
   };
@@ -426,9 +426,9 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
 
       const slot = el.dataset.action;
       if (isPortrait && (slot === 'hopTable' || slot === 'jumpWall')) {
-        // 移动端竖屏左右键与 hopTable 底边严格齐平（左键中心约 0.805H、半高 97px），jumpWall 舒适错落上置
+        // 移动端竖屏左右键与 hopTable 底边严格齐平，适度下沉以释放更多街道观测视野
         const actionClusterCenterY =
-          Math.round(logical.logicH * 0.805) - Math.round(safeBottomLogic * 0.45);
+          Math.round(logical.logicH * 0.855) - Math.round(safeBottomLogic * 0.45);
         const lrBottomEdge = actionClusterCenterY + 97;
         centerY = slot === 'hopTable' ? lrBottomEdge - radius : actionClusterCenterY - 156;
       }
@@ -678,7 +678,7 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
                 btnH * 0.5 + edgePad,
                 Math.min(
                   logical.logicH - btnH * 0.5 - edgePad - safeBottomLogic,
-                  Math.round(logical.logicH * 0.805) - Math.round(safeBottomLogic * 0.45),
+                  Math.round(logical.logicH * 0.855) - Math.round(safeBottomLogic * 0.45),
                 ),
               )
             : Math.min(
@@ -732,6 +732,7 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
         const onPointerDown = (ev: PointerEvent): void => {
           if (ev.pointerType === 'mouse' && ev.button !== 0) return;
           if (!canStartAtClientPoint({ x: ev.clientX, y: ev.clientY })) return;
+          setDevice('touch');
           const dir = resolveDirFromEvent(ev);
           try {
             pad.setPointerCapture(ev.pointerId);
@@ -1033,6 +1034,7 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
 
       button.addEventListener('pointerdown', (event) => {
         if (event.pointerType === 'mouse' && event.button !== 0) return;
+        setDevice('touch');
         try {
           button.setPointerCapture(event.pointerId);
         } catch {
@@ -1146,7 +1148,7 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
     if (!wallSwipeEnabled) {
       clearSwipeGesture();
     }
-    if (touchUiActive && controlsVisibleFlag) {
+    if (touchUiActive) {
       updateMobileButtonLayout();
     }
   };
@@ -1393,7 +1395,9 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
       if (controls) {
         const showNow = touchUiActive && controlsVisibleFlag;
         controls.style.display = showNow ? '' : 'none';
-        if (!showNow) {
+        if (showNow) {
+          updateMobileButtonLayout();
+        } else {
           clearMobileTouchStates();
         }
       }

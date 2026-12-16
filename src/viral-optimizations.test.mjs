@@ -25,6 +25,8 @@ const built = await build({
       "export { createProceduralTextures } from './textures.ts';",
       "export { GeometryTracker, createMaterialLibrary, createStreetSurfaceBox, createAwningBoxGeometry } from './geometry.ts';",
       "export { createChalkMuralLibrary } from './chalk-murals.ts';",
+      "export { RenderQuality, ShadowRefreshClock } from './display/render-quality.ts';",
+      "export { RoguelikeDraftOverlay } from './ui/roguelike-draft-modal.ts';",
     ].join(' '),
     resolveDir: fileURLToPath(new URL('.', import.meta.url)),
     loader: 'ts',
@@ -1114,8 +1116,13 @@ test('V8 回归2：wallReadyToBank 与 resolveWallDownAction 窗口严格对齐�
 
   assert.match(
     gameSrc,
-    /const wallReadyToBank = Boolean\([\s\S]*resolveWallDownAction\(\{[\s\S]*\}\) === 'bank'/,
-    'game.ts 中 wallReadyToBank 必须直接委托 resolveWallDownAction === "bank"',
+    /const wallReadyToBank = this\.computeWallReadyToBank\(\);/,
+    'game.ts 中 wallReadyToBank 必须委托 computeWallReadyToBank()',
+  );
+  assert.match(
+    gameSrc,
+    /private computeWallReadyToBank\(\): boolean \{[\s\S]*resolveWallDownAction\(\{[\s\S]*\}\) === 'bank'/,
+    'game.ts 中 computeWallReadyToBank() 必须直接委托 resolveWallDownAction === "bank"',
   );
 
   // 普通墙第 4 拍刚刚击中并推进 cursor -> 4（down@2.4s），但 pressTime=1.8s 尚未进入第 5 拍提前窗口 (2.4 - 0.25 = 2.15s)
@@ -1259,4 +1266,73 @@ test('V8 回归4：音频全量资产文件头合法、总线含双级压限+软
   assert.match(mainSrc, /onHostMute/);
   assert.match(mainSrc, /onHostPause/);
   assert.match(mainSrc, /visibilitychange/);
+});
+
+test('V9 回归：移动端 RenderQuality 降档可生效、ShadowRefreshClock 自适应、clockDt 限幅单时钟、手柄 back 防误选、jumpWall 砖墙图标', async () => {
+  const fsMod = await import('node:fs');
+  const pathMod = await import('node:path');
+  const prevWinDesc = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  try {
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      writable: true,
+      value: {
+        matchMedia: (q) => ({ matches: String(q).includes('coarse') }),
+      },
+    });
+    const rq = new mod.RenderQuality();
+    rq.compute(390, 844, 3);
+    const highState = rq.getState();
+    assert.ok(
+      highState.floorRatio < highState.targetRatio,
+      `移动端 coarse touch 的 floorRatio (${highState.floorRatio}) 应严格低于 targetRatio (${highState.targetRatio}) 才能降档`,
+    );
+    rq.startConservative();
+    rq.compute(390, 844, 3);
+    const conservativeState = rq.getState();
+    assert.ok(
+      conservativeState.ratio < highState.targetRatio,
+      `startConservative 后像素比 (${conservativeState.ratio}) 应低于目标像素比 (${highState.targetRatio})`,
+    );
+  } finally {
+    if (prevWinDesc) Object.defineProperty(globalThis, 'window', prevWinDesc);
+    else delete globalThis.window;
+  }
+
+  // ShadowRefreshClock 在 60Hz 满帧游玩态全帧刷新，仅在平均帧耗 > 18.2ms 承压时隔帧复用
+  const clock = new mod.ShadowRefreshClock();
+  const smoothResults = Array.from({ length: 4 }, () => clock.due(16.6, true, 16.5));
+  assert.deepEqual(smoothResults, [true, true, true, true], '60Hz 满帧游玩态应每帧全量刷新太阳阴影');
+
+  clock.reset();
+  const stressedResults = Array.from({ length: 4 }, () => clock.due(16.6, true, 22.0));
+  assert.deepEqual(stressedResults, [true, false, true, false], '60Hz 承压游玩态(>18.2ms)应隔帧复用太阳阴影');
+
+  // RoguelikeDraftOverlay 手柄 back 不误选卡片，confirm 才触发选卡
+  const picked = [];
+  const fakeDraft = {
+    visible: true,
+    optionBtns: [{}, {}, {}],
+    choices: [{ id: 'rush_3s' }, { id: 'bogo_fish' }, { id: 'armor_plate' }],
+    focusedIndex: 1,
+    syncFocusVisual: () => {},
+    selectCard: (id) => picked.push(id),
+  };
+  mod.RoguelikeDraftOverlay.prototype.handleGamepadAction.call(fakeDraft, 'back');
+  assert.equal(picked.length, 0, '手柄 back 键严禁在肉鸽三选一弹窗误触选卡');
+  mod.RoguelikeDraftOverlay.prototype.handleGamepadAction.call(fakeDraft, 'confirm');
+  assert.deepEqual(picked, ['bogo_fish'], '手柄 confirm 应正常确认当前聚焦秘籍卡');
+
+  // clockDt 限幅单时钟 & jumpWall 砖墙图标静态防回归校验
+  const gameSrc = fsMod.readFileSync(pathMod.resolve(fileURLToPath(new URL('./game.ts', import.meta.url))), 'utf8');
+  assert.match(gameSrc, /const\s+clockDt\s*=\s*tutorialWallFrozen\s*\?\s*0\s*:\s*realDt/);
+  assert.doesNotMatch(gameSrc, /this\.bossIntroActive\s*&&[\s\S]{0,60}shadowMap/);
+
+  const mainSrc = fsMod.readFileSync(pathMod.resolve(fileURLToPath(new URL('./main.ts', import.meta.url))), 'utf8');
+  assert.match(
+    mainSrc,
+    /setActionBadge\(\s*'jumpWall'\s*,\s*hudIconHtml\(\s*'wall'/,
+    'jumpWall 触控图标应为 wall 砖墙图标而非闪电',
+  );
+  assert.doesNotMatch(mainSrc, /setActionBadge\(\s*'jumpWall'\s*,\s*hudIconHtml\(\s*'bolt'/);
 });

@@ -21,6 +21,7 @@ export class MarketProps {
   private goldAura?: THREE.SpriteMaterial;
   private loading?: Promise<void>;
   private readonly inflight = new Map<MarketProp, Promise<void>>();
+  private readonly loader = new GLTFLoader();
   private disposed = false;
 
   constructor(private readonly fallback: (kind: MarketProp) => THREE.Object3D) {}
@@ -55,10 +56,10 @@ export class MarketProps {
       canvas.width = canvas.height = 256;
       const ctx = canvas.getContext('2d')!;
       const glow = ctx.createRadialGradient(128, 128, 0, 128, 128, 126);
-      glow.addColorStop(0, '#ffde7299');
-      glow.addColorStop(0.32, '#fff29ccf');
-      glow.addColorStop(0.49, '#ffca43dc');
-      glow.addColorStop(0.70, '#ffa51688');
+      glow.addColorStop(0, '#ffde7272');
+      glow.addColorStop(0.32, '#fff29c98');
+      glow.addColorStop(0.49, '#ffca439e');
+      glow.addColorStop(0.70, '#ffa51654');
       glow.addColorStop(1, '#ffae2000');
       ctx.fillStyle = glow; ctx.fillRect(0, 0, 256, 256);
       for (const [x, y, r] of [[61, 93, 21], [185, 66, 15], [202, 152, 12]]) {
@@ -74,7 +75,7 @@ export class MarketProps {
       this.goldAura = new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false, toneMapped: false });
     }
     const aura = new THREE.Sprite(this.goldAura);
-    aura.name = 'gold-fish-aura'; aura.scale.set(width, width * 0.78, 1);
+    aura.name = 'gold-fish-aura'; aura.scale.set(width * 0.84, width * 0.66, 1);
     aura.updateMatrix(); aura.matrixAutoUpdate = false;
     return aura;
   }
@@ -92,7 +93,7 @@ export class MarketProps {
     if (this.models.has(kind) || this.disposed) return Promise.resolve();
     const existing = this.inflight.get(kind);
     if (existing) return existing;
-    const loader = new GLTFLoader();
+    const loader = this.loader;
     const task = (async () => {
       try {
         const { scene } = await loadGltfWithRetry(loader, urls[kind]);
@@ -177,6 +178,15 @@ export class MarketProps {
   dispose(): void {
     this.disposed = true;
     for (const model of this.models.values()) this.releaseModel(model);
+    for (const placeholder of this.placeholders.values()) {
+      placeholder.traverse(node => {
+        if (!(node instanceof THREE.Mesh)) return;
+        node.geometry.dispose();
+        for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
+          material.dispose();
+        }
+      });
+    }
     this.goldAura?.map?.dispose(); this.goldAura?.dispose();
     this.models.clear();
     this.waiting.clear();

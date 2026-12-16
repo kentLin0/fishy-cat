@@ -252,6 +252,8 @@ export interface HudSnapshot {
   electricWallDashRemainingSec?: number;
   /** 普通/教学墙头是否已按完前序所有拍点、到达末拍准备下墙存鱼/扣血 */
   wallReadyToBank?: boolean;
+  /** 普通墙头本趟是否已经漏过前面拍点（此时下墙仅能保鱼，无法存鱼） */
+  wallMissedNotes?: boolean;
 }
 
 export interface ToastNotice {

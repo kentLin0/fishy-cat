@@ -42,20 +42,20 @@ const WARMUP_SECONDS = 2.5;
 
 const round2 = (v: number): number => Math.round(v * 100) / 100;
 
-/** 高刷与游玩稳帧太阳阴影节拍控制器：60Hz 以下游玩态隔帧复用（30Hz 阴影更新平滑零闪烁），切关/标题/截图全量同步。 */
+/** 高刷与游玩稳帧太阳阴影节拍控制器：高刷下按倍频刷新；60Hz 下满帧全刷新，仅帧耗承压时隔帧复用。 */
 export class ShadowRefreshClock {
   private remaining = 0;
 
   reset(): void { this.remaining = 0; }
 
-  due(frameMs: number, isPlaying = false): boolean {
-    // 240Hz 每 4 帧、120/144Hz 每 2 帧；游玩激战态在普通 60Hz 下采用隔帧复用，省去 50% Shadow Pass 开销
+  due(frameMs: number, isPlaying = false, avgFrameMs = 16.7): boolean {
+    // 240Hz 每 4 帧、120/144Hz 每 2 帧；60Hz 游玩态仅在平均帧耗 > 18.2ms（GPU 承压）时隔帧复用阴影
     const divisor =
       frameMs > 0 && frameMs < 4.7
         ? 4
         : frameMs > 0 && frameMs < 9.5
           ? 2
-          : isPlaying
+          : isPlaying && avgFrameMs > 18.2
             ? 2
             : 1;
     this.remaining = Math.min(this.remaining, divisor - 1);
@@ -102,7 +102,9 @@ export class RenderQuality {
         : Math.min(MAX_RATIO, dpr);
     const budget = Math.sqrt(MAX_PIXELS / (w * h));
     const targetRatio = Math.max(1, Math.min(wanted, budget));
-    const floorRatio = Math.min(targetRatio, Math.max(1, Math.min(dpr, 2)));
+    const floorRatio = isCoarseTouch
+      ? Math.min(targetRatio, Math.max(0.75, Math.min(1, dpr)))
+      : Math.min(targetRatio, Math.max(1, Math.min(dpr, 2)));
     const ratio = round2(floorRatio + (targetRatio - floorRatio) * this.adaptiveScale);
     this.state = {
       ratio,
@@ -115,6 +117,12 @@ export class RenderQuality {
       bufferHeight: Math.round(h * ratio),
     };
     return ratio;
+  }
+
+  /** 连续异常退出自救：保守画质起步以降低首局闪退风险 */
+  startConservative(): void {
+    this.adaptiveScale = Math.min(this.adaptiveScale, 0.5);
+    this.restartWarmup();
   }
 
   /** 回到前台、上下文恢复后重新热身，避免恢复瞬间的卡顿被误判 */

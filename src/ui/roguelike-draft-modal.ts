@@ -152,10 +152,13 @@ export class RoguelikeDraftOverlay {
       this.syncFocusVisual();
       return true;
     }
-    if (action === 'confirm' || action === 'back') {
+    if (action === 'confirm') {
       const picked =
         this.choices[this.focusedIndex >= 0 ? this.focusedIndex : 0] ?? this.choices[0];
       if (picked) this.selectCard(picked.id);
+      return true;
+    }
+    if (action === 'back') {
       return true;
     }
     return true;

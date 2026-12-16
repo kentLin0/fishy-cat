@@ -35,13 +35,21 @@ const SECONDARY_IDLE_IMAGES: readonly string[] = [
   ...Object.values(WANTED_ROOF_PAW_ART),
 ];
 
-// 常驻持有已解码图片实例，避免浏览器在未打开弹窗前把离屏解码缓存回收。
+// 常驻持有已解码图片实例，避免浏览器在未打开弹窗前把离屏解码缓存回收；HMR/卸载时统一释放。
 const preloadedSecondaryImages: HTMLImageElement[] = [];
 const warmedUrls = new Set<string>();
 let secondaryPreloadPromise: Promise<void> | null = null;
 let idleUiPreloadPromise: Promise<void> | null = null;
 let backgroundPreloadPaused = false;
 const backgroundPreloadWaiters: Array<() => void> = [];
+
+/** 清理全局预加载图片强引用（供 HMR/销毁释放内存）。 */
+export function disposePreloadedImages(): void {
+  preloadedSecondaryImages.length = 0;
+  warmedUrls.clear();
+  secondaryPreloadPromise = null;
+  idleUiPreloadPromise = null;
+}
 
 /** 暂停或恢复后台二级资源/模型预加载，在规则演示视频播放时让出 HTTP 连接槽位。 */
 export function setBackgroundPreloadPaused(paused: boolean): void {
@@ -298,12 +306,23 @@ export function preloadGameVisualAssets({
   onByteProgress?.(0, Math.max(1, totalBytes), 0, items.length);
   let finish!: () => void;
   const ready = new Promise<void>(resolve => { finish = resolve; });
+  let stallTimer = 0;
+  const hardTimeoutMs = Math.max(timeoutMs * 2, 24000);
+  const stallTimeoutMs = Math.min(timeoutMs, 10000);
   const done = (): void => {
+    if (settled) return;
     settled = true;
-    clearTimeout(timeout);
+    clearTimeout(hardTimeout);
+    if (stallTimer) clearTimeout(stallTimer);
     finish();
   };
-  const timeout = window.setTimeout(done, timeoutMs);
+  const armStallWatchdog = (): void => {
+    if (stallTimer) clearTimeout(stallTimer);
+    if (settled) return;
+    stallTimer = window.setTimeout(done, stallTimeoutMs);
+  };
+  const hardTimeout = window.setTimeout(done, hardTimeoutMs);
+  armStallWatchdog();
   void Promise.allSettled(
     items.map(async (item) => {
       try {
@@ -314,6 +333,7 @@ export function preloadGameVisualAssets({
           loadedBytes += Math.max(1, item.weightBytes);
           onProgress?.(loaded, items.length);
           onByteProgress?.(loadedBytes, Math.max(1, totalBytes), loaded, items.length);
+          armStallWatchdog();
         }
       }
     }),

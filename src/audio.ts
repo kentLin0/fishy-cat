@@ -191,6 +191,13 @@ class ResilientAudioCache {
     this.inflight = req;
     return req;
   }
+
+  /** 解码为 AudioBuffer 后释放原始编码字节，避免同一份音频长期占用双份内存 */
+  releaseBytes(): void {
+    if (!this.inflight) {
+      this.bytes = null;
+    }
+  }
 }
 
 const primaryMusicCache = new ResilientAudioCache(musicLoopUrl, {
@@ -221,6 +228,16 @@ const foleyCaches: Record<FoleySampleKind, ResilientAudioCache> = {
   tableHop: new ResilientAudioCache(foleyTableHopUrl, { timeoutMs: 12000, maxAttempts: 2, baseDelayMs: 300, cooldownMs: 1200 }),
   vendorHit: new ResilientAudioCache(foleyVendorHitUrl, { timeoutMs: 12000, maxAttempts: 2, baseDelayMs: 300, cooldownMs: 1200 }),
 };
+
+/** 释放所有全局音频预取原始 ArrayBuffer，供解码完成后回收或 HMR 销毁 */
+export function clearAudioByteCaches(): void {
+  primaryMusicCache.releaseBytes();
+  chaseMusicCache.releaseBytes();
+  for (const c of meowCaches) c.releaseBytes();
+  voiceCaches.ready.releaseBytes();
+  voiceCaches.go.releaseBytes();
+  for (const c of Object.values(foleyCaches)) c.releaseBytes();
+}
 
 /** 尽早发起主旋律预加载并与首屏共享字节缓存；网络异常时安全返回 null，后续可随时重拉。 */
 export function preloadPrimaryMusicBytes(force = false): Promise<ArrayBuffer | null> {
@@ -580,6 +597,7 @@ export class GameAudio {
     this.meowsDecoding = null;
     this.voicesDecoding = null;
     this.foleysDecoding = null;
+    clearAudioByteCaches();
   }
 
   getDebugState(): AudioDebugState {
@@ -754,6 +772,7 @@ export class GameAudio {
       .then((base) => {
         if (this.ctx !== ctx) return;
         this.baseBuffer = base;
+        primaryMusicCache.releaseBytes();
         this.musicError = '';
         this.tryStartWantedMusic();
       })
@@ -780,6 +799,7 @@ export class GameAudio {
       .then((chase) => {
         if (this.ctx !== ctx) return;
         this.chaseBuffer = chase;
+        chaseMusicCache.releaseBytes();
         this.attachChaseLayerIfReady();
       })
       .catch(() => {
@@ -808,6 +828,7 @@ export class GameAudio {
         const decoded = await Promise.all(rawList.map((raw) => decodeAudio(ctx, raw.slice(0))));
         if (this.ctx !== ctx) return;
         this.meowBuffers = decoded;
+        for (const c of meowCaches) c.releaseBytes();
         this.meowEnvelopes = decoded.map((buf) => extractMeowEnvelope(buf));
         const pending = this.pendingMeow;
         this.pendingMeow = null;
@@ -833,6 +854,8 @@ export class GameAudio {
         const [readyBuf, goBuf] = await Promise.all([decodeAudio(ctx, ready.slice(0)), decodeAudio(ctx, go.slice(0))]);
         if (this.ctx !== ctx) return;
         this.voiceBuffers = { ready: readyBuf, go: goBuf };
+        voiceCaches.ready.releaseBytes();
+        voiceCaches.go.releaseBytes();
       })
       .catch(() => undefined)
       .finally(() => {
@@ -861,7 +884,10 @@ export class GameAudio {
         if (this.foleySamples[kind]) return;
         const raw = await foleyCaches[kind].load();
         const buf = await decodeAudio(ctx, raw.slice(0));
-        if (this.ctx === ctx) this.foleySamples[kind] = buf;
+        if (this.ctx === ctx) {
+          this.foleySamples[kind] = buf;
+          foleyCaches[kind].releaseBytes();
+        }
       }),
     )
       .then(() => undefined)

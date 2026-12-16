@@ -184,6 +184,8 @@ export interface UiHandlers {
   onWatchReviveAd?: (runId: number) => Promise<boolean>;
   /** 猫舍观看激励视频领 +10 鲜鱼 */
   onWatchShopFishAd?: () => Promise<boolean>;
+  /** 打开盲盒或切态前清理局内残留 3D 飘字 */
+  onClearTransientPopups?: () => void;
 }
 
 /** 开放猫舍兑换与切换角色。 */
@@ -1470,7 +1472,7 @@ export class GameUiController {
     this.familyNest = new FamilyNestController(
       this.modalLayer,
       this.titleModal,
-      this.hudLayer,
+      this.toastLayer,
       { onVisibilityChange: () => this.onSubOverlayVisibilityChange() },
     );
 
@@ -3013,7 +3015,7 @@ export class GameUiController {
   private syncWallDropKeycap(): void {
     if (!this.electricWallDropKeycap) return;
     const device = this.input.getActiveDevice();
-    const hideKeycap = device === 'touch';
+    const hideKeycap = device === 'touch' || Boolean(this.input.isTouchUiVisible?.());
     this.electricWallDropKeycap.classList.toggle('hidden', hideKeycap);
     if (!hideKeycap) {
       const next = this.input.getWallDropPromptKey();
@@ -3038,20 +3040,6 @@ export class GameUiController {
       return;
     }
     const kb = this.settingsState.keyBindings;
-    const tMode = this.settingsState.touchControlsMode ?? 'auto';
-    this.settingsTouchModeVal.textContent =
-      tMode === 'on'
-        ? L('开启', 'On')
-        : tMode === 'off'
-          ? L('关闭', 'Off')
-          : L('自动', 'Auto');
-    this.settingsTouchModeBtn.setAttribute(
-      'aria-label',
-      L(
-        `切换屏幕触控按键（当前：${this.settingsTouchModeVal.textContent}）`,
-        `Toggle Touch Controls (Current: ${this.settingsTouchModeVal.textContent})`,
-      ),
-    );
     const leftLbl = formatKeyCodeLabel(kb.moveLeft);
     const rightLbl = formatKeyCodeLabel(kb.moveRight);
     const hopLbl = formatKeyCodeLabel(kb.hopTable);
@@ -3307,6 +3295,7 @@ export class GameUiController {
         },
   ): void {
     this.dismissTransientToast();
+    this.handlers.onClearTransientPopups?.();
     if (this.pauseExitVisible) {
       this.closePauseExitModal(false);
     }
@@ -3650,6 +3639,7 @@ export class GameUiController {
       !this.settingsVisible &&
       !(this.roguelikeDraft?.isVisible() ?? false);
     this.hudLayer.classList.toggle('is-zero-hud', active);
+    this.toastLayer.classList.toggle('is-zero-hud', active);
     this.uiStage.root.dataset.cleanView = active ? '1' : '0';
     this.familyNest.setZeroHud(this.settingsState.zeroHud);
   }
@@ -3755,7 +3745,7 @@ export class GameUiController {
     const offsetLabel = this.settingsModal.querySelector<HTMLElement>('[data-role="settings-offset-label"]');
     if (offsetLabel) offsetLabel.textContent = L('节拍延迟校准', 'Rhythm Audio Offset');
     const offsetDesc = this.settingsModal.querySelector<HTMLElement>('[data-role="settings-offset-desc"]');
-    if (offsetDesc) offsetDesc.textContent = L('蓝牙耳机声音偏慢时往右调 (+ms)', 'Add (+) delay for Bluetooth audio');
+    if (offsetDesc) offsetDesc.textContent = L('蓝牙耳机声音偏慢时往右调 (+ms)', 'Add +ms for Bluetooth lag');
     const relaxedLabel = this.settingsModal.querySelector<HTMLElement>('[data-role="settings-relaxedwall-label"]');
     if (relaxedLabel) relaxedLabel.textContent = L('宽松墙头节拍', 'Relaxed Wall Beats');
     const relaxedDesc = this.settingsModal.querySelector<HTMLElement>('[data-role="settings-relaxedwall-desc"]');
@@ -4387,22 +4377,7 @@ export class GameUiController {
   };
 
   private hasKeyBindingCode(code: string): boolean {
-    const kb = this.settingsState.keyBindings;
-    const tMode = this.settingsState.touchControlsMode ?? 'auto';
-    this.settingsTouchModeVal.textContent =
-      tMode === 'on'
-        ? L('开启', 'On')
-        : tMode === 'off'
-          ? L('关闭', 'Off')
-          : L('自动', 'Auto');
-    this.settingsTouchModeBtn.setAttribute(
-      'aria-label',
-      L(
-        `切换屏幕触控按键（当前：${this.settingsTouchModeVal.textContent}）`,
-        `Toggle Touch Controls (Current: ${this.settingsTouchModeVal.textContent})`,
-      ),
-    );
-    return Object.values(kb).includes(code);
+    return Object.values(this.settingsState.keyBindings).includes(code);
   }
 
   private readonly onMenuKeyDown = (event: KeyboardEvent): void => {
@@ -4661,7 +4636,7 @@ export class GameUiController {
       event.preventDefault();
       if (this.homeView === 'mode') {
         if (this.modeSelector.getSelectedMode() === 'endless') {
-          this.openBlindboxForStart({ kind: 'endless' });
+          this.openEndlessDailyBriefing('none');
         } else {
           this.openBlindboxForStart({ kind: 'stage', level: this.progressState.currentLevel });
         }
@@ -4890,7 +4865,7 @@ export class GameUiController {
     const chasing = hud.chasingCount > 0;
     const hideCalmBossAggro = Boolean(hud.isBossLevel) && hud.hate <= 0 && !chasing;
     if (prevLevel !== hud.level || hud.bossIntroActive || cinematicCut || hud.phase !== 'playing') {
-      if (prevLevel !== hud.level || hud.bossIntroActive) {
+      if (prevLevel !== hud.level || hud.bossIntroActive || (prevPhase === 'playing' && hud.phase !== 'playing')) {
         this.dismissTransientToast();
       }
       if (this.audioCueTimer !== null) {
@@ -5256,6 +5231,7 @@ export class GameUiController {
     const showWallDropBtn = isPlaying && Boolean(hud.onWall);
     const isElectricDashWall = showWallDropBtn && Boolean(hud.electricWallDashActive);
     const isBankReady = showWallDropBtn && !isElectricDashWall && Boolean(hud.wallReadyToBank);
+    const hasMissedWallNotes = showWallDropBtn && !isElectricDashWall && !isBankReady && Boolean(hud.wallMissedNotes);
     this.electricWallDropBar.classList.toggle('hidden', !showWallDropBtn);
     if (showWallDropBtn) {
       this.syncWallDropKeycap();
@@ -5266,19 +5242,25 @@ export class GameUiController {
         ? L('下墙存鱼', 'Drop & Bank')
         : isBankReady
           ? L('末拍存鱼！', 'Bank Now!')
-          : L('提前下墙', 'Drop Early');
+          : hasMissedWallNotes
+            ? L('下墙保鱼', 'Drop Safely')
+            : L('提前下墙', 'Drop Early');
       this.electricWallDropTimerEl.textContent = isElectricDashWall
         ? `${Math.max(0, hud.electricWallDashRemainingSec ?? 0).toFixed(1)}s`
         : isBankReady
           ? (isBossLevel ? L('存鱼扣血', 'Hit Boss') : L('立即存鱼', 'Bank Fish'))
-          : L('保鱼不晕', 'Keep Fish');
+          : hasMissedWallNotes
+            ? L('漏拍仅保鱼', 'Missed·Keep')
+            : L('保鱼不晕', 'Keep Fish');
       this.electricWallDropBtn.setAttribute(
         'aria-label',
         isElectricDashWall
           ? L('下墙存鱼', 'Drop & Bank Fish')
           : isBankReady
             ? L('末拍下墙存鱼', 'Final Beat Drop & Bank Fish')
-            : L('随时提前下墙保鱼不眩晕', 'Drop Early Keep Fish No Stun'),
+            : hasMissedWallNotes
+              ? L('前面有漏拍，安全下墙保留口内鲜鱼', 'Missed earlier beat — drop safely to keep fish')
+              : L('随时提前下墙保鱼不眩晕', 'Drop Early Keep Fish No Stun'),
       );
     } else {
       this.electricWallDropBar.classList.remove('is-bank-ready');
@@ -5701,7 +5683,8 @@ export class GameUiController {
       this.hudTopActions.style.top = `${statsTopLogic}px`;
       this.hudTopActions.style.right = `${exitRightLogic}px`;
       const exitHeightLogic = Math.max(66, this.hudTopActions.offsetHeight || 74);
-      const aggroTopLogic = statsTopLogic + exitHeightLogic + (this.platform === 'mobile' ? 28 : 18);
+      const isTouchUi = this.platform === 'mobile' || Boolean(this.input.isTouchUiVisible?.());
+      const aggroTopLogic = statsTopLogic + exitHeightLogic + (isTouchUi ? 28 : 18);
       this.hudAggroCard.style.top = `${aggroTopLogic}px`;
       this.hudAggroCard.style.right = `${exitRightLogic}px`;
       const statsHeightLogic = Math.max(92, this.hudStatsCard.offsetHeight || 100);
@@ -5794,8 +5777,9 @@ export class GameUiController {
       this.hudTopActions.style.top = `${exitTopLogic}px`;
       this.hudTopActions.style.right = `${exitRightLogic}px`;
       const exitHeightLogic = Math.max(56, this.hudTopActions.offsetHeight || 72);
+      const isTouchUi = this.platform === 'mobile' || Boolean(this.input.isTouchUiVisible?.());
 
-      const aggroTopLogic = exitTopLogic + exitHeightLogic + (this.platform === 'mobile' ? 10 : 14);
+      const aggroTopLogic = exitTopLogic + exitHeightLogic + (isTouchUi ? 10 : 14);
       const aggroRightLogic = exitRightLogic;
       this.hudAggroCard.style.top = `${aggroTopLogic}px`;
       this.hudAggroCard.style.right = `${aggroRightLogic}px`;

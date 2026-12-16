@@ -18,7 +18,7 @@ import { PlayerProgression } from './progression';
 import { GameLeaderboardService } from './leaderboard-service';
 import { RewardedAdController } from './ad-rewards';
 import { CatGoingOutGame, type TitleCatIdleStyle } from './game';
-import { GameAudio, preloadPrimaryMusicBytes } from './audio';
+import { clearAudioByteCaches, GameAudio, preloadPrimaryMusicBytes } from './audio';
 import { createWarmSkyEnvironment, createWarmSkyEnvironmentAsync } from './env-lighting';
 import { createProceduralTextures, type ProceduralTextureSet } from './textures';
 import { preloadChalkMuralImages } from './chalk-murals';
@@ -41,6 +41,7 @@ import { CAT_SHOP_ENABLED, GameUiController } from './ui';
 import { HOME_BOOT_IMAGES } from './ui/home-art';
 import { hudIconHtml } from './ui/hud-art';
 import {
+  disposePreloadedImages,
   preloadGameVisualAssets,
   preloadIdleUiAssets,
   preloadSecondaryUiAssets,
@@ -131,7 +132,7 @@ const input = createInputLayer({
 
 function syncMobileActionLabels(): void {
   input.setActionBadge('hopTable', hudIconHtml('fish', 'touch-btn-svg'));
-  input.setActionBadge('jumpWall', hudIconHtml('bolt', 'touch-btn-svg'));
+  input.setActionBadge('jumpWall', hudIconHtml('wall', 'touch-btn-svg'));
   input.setActionLabel('hopTable', L('跳摊', 'Hop'));
   input.setActionLabel('jumpWall', L('跳墙', 'Wall'));
   input.setActionLabel('dropWall', '↓');
@@ -270,6 +271,7 @@ let backgroundVendorsPending = false;
 let heavyPreloadTimer = 0;
 let finaleWarmRequested = false;
 let sceneShaderWarmInFlight = false;
+let combatShadersWarmed = false;
 let settledModalFreezeAt = 0;
 let settledModalFrozen = false;
 
@@ -705,6 +707,7 @@ function warmSceneShadersIdle(): void {
       if (isDisposed || isContextLost || busyPlaying || lastPhase !== 'title') return;
       if (game) {
         await withTimeout(game.warmAllCombatShaders(renderer), 1500, undefined);
+        combatShadersWarmed = true;
       } else {
         await withTimeout(renderer.compileAsync(scene, camera).catch(() => {}), 1500, undefined);
       }
@@ -834,7 +837,8 @@ async function launchRunWhenVendorsReady(
 ): Promise<void> {
   const needed = getRequiredVendorIdsForRun(level, mode);
   const vendorsReady = needed.every((id) => isVendorGlbReady(id));
-  if (vendorsReady && marketPropsWarmed) {
+  const shouldWarmCombat = !combatShadersWarmed && !isContextLost && !isDisposed && Boolean(game);
+  if (vendorsReady && marketPropsWarmed && !shouldWarmCombat) {
     if (vendorUpgradePending && !isDisposed && game) {
       vendorUpgradePending = game.upgradeVendorsToGlb(Infinity) > 0;
     }
@@ -861,6 +865,10 @@ async function launchRunWhenVendorsReady(
     ]);
     if (!isDisposed && game) {
       vendorUpgradePending = game.upgradeVendorsToGlb(Infinity) > 0;
+      if (!combatShadersWarmed && !isContextLost) {
+        combatShadersWarmed = true;
+        await withTimeout(game.warmAllCombatShaders(renderer), 900, undefined);
+      }
     }
   } finally {
     if (overlayTimer) window.clearTimeout(overlayTimer);
@@ -1008,6 +1016,9 @@ function mountUiController(): GameUiController {
   onConfirmExitRun: () => {
     clearTransientPauses();
     game?.exitRunWithSettlement();
+  },
+  onClearTransientPopups: () => {
+    game?.clearTransientPopups();
   },
     onEndingVideoState: (playing) => {
       if (playing) {
@@ -1358,8 +1369,22 @@ const recordRuntimeCrash = (kind: string, message: string, stack?: string): void
   }
 };
 try {
+  const nowMs = Date.now();
   if (window.localStorage.getItem(SESSION_CLEAN_EXIT_KEY) === 'running') {
     recordRuntimeCrash('unclean_exit', 'Previous session ended unexpectedly before pagehide');
+  }
+  const rawRing = window.localStorage.getItem(CRASH_RING_STORAGE_KEY);
+  if (rawRing) {
+    const parsed: unknown = JSON.parse(rawRing);
+    if (Array.isArray(parsed)) {
+      const recentCrashes = parsed.filter(
+        (entry): entry is { ts?: number } =>
+          Boolean(entry && typeof entry === 'object' && typeof (entry as { ts?: unknown }).ts === 'number' && nowMs - (entry as { ts: number }).ts <= 5 * 60 * 1000),
+      );
+      if (recentCrashes.length >= 2) {
+        renderQuality.startConservative();
+      }
+    }
   }
   window.localStorage.setItem(SESSION_CLEAN_EXIT_KEY, 'running');
 } catch {
@@ -1474,6 +1499,7 @@ if (allowDevHooks) {
       vendorUpgradePending = game.upgradeVendorsToGlb(Infinity) > 0;
       if (!isContextLost) {
         await game.warmAllCombatShaders(renderer);
+        combatShadersWarmed = true;
       }
     }
   };
@@ -1646,7 +1672,11 @@ function renderLoop(now: number): void {
   input.endFrame();
 
   // 高刷与激战游玩态按 shadowClock 节拍平滑复用太阳阴影；单步、截图和其它显式绘制始终获得当前阴影
-  renderer.shadowMap.autoUpdate = shadowClock.due(frameMs, busyPlaying && lastPhase === 'playing');
+  renderer.shadowMap.autoUpdate = shadowClock.due(
+    frameMs,
+    busyPlaying && lastPhase === 'playing',
+    renderQuality.getState().avgFrameMs,
+  );
   renderMainScene();
   renderer.shadowMap.autoUpdate = true; // 单步、截图和其它显式绘制始终获得当前阴影
   game!.markFrameRendered();
@@ -1739,6 +1769,9 @@ async function bootstrapSceneAndLoading(): Promise<void> {
 
     uiController = mountUiController();
     game = mountGameAndSubscriptions(uiController, bootTextures, !headlessShotMode);
+    if (renderQuality.getState().adaptiveScale <= 0.5) {
+      game.setShadowQualityTier(true);
+    }
     if (headlessShotMode) {
       warmSkyEnvTexture = createWarmSkyEnvironment(renderer);
       game.applySkyEnvironment(warmSkyEnvTexture, 0.42);
@@ -1863,8 +1896,8 @@ async function bootstrapSceneAndLoading(): Promise<void> {
             Math.max(assetPct, pct),
             'loading-assets',
             L(
-              `正在加载立体卡片与街巷素材 (${loadedCount}/${totalCount})…`,
-              `Loading 3D cards & alley art (${loadedCount}/${totalCount})…`,
+              `加载街巷素材 (${loadedCount}/${totalCount})…`,
+              `Loading alley assets (${loadedCount}/${totalCount})…`,
             ),
           );
         },
@@ -1988,6 +2021,7 @@ if (import.meta.hot) {
     unsubHostPause?.();
     unsubLocale?.();
     uiController?.dispose();
+    game?.applySkyEnvironment(null);
     if (game) {
       game.dispose();
     } else {
@@ -2000,9 +2034,10 @@ if (import.meta.hot) {
     rewardedAds.dispose();
     progression.dispose();
     platformBridge.dispose();
-    game?.applySkyEnvironment(null);
     scene.environment = null;
     warmSkyEnvTexture?.dispose();
+    disposePreloadedImages();
+    clearAudioByteCaches();
     clearCatGlbPrototypeCache();
     clearVendorGlbPrototypeCache();
     renderer.dispose();

@@ -130,6 +130,7 @@
 [data-layer='hud'].is-zero-hud [data-role='offscreen-chasers'],
 [data-layer='hud'].is-zero-hud .vendor-bark-bubble,
 [data-layer='hud'].is-zero-hud .family-inrun-toast,
+[data-layer='toast'].is-zero-hud .family-inrun-toast,
 [data-layer='hud'].is-zero-hud [data-role='hud-buff-strip'],
 [data-clean-view='1'] .cat-toast,
 [data-clean-view='1'] .achievement-toast,
@@ -2136,16 +2137,18 @@
 .family-inrun-toast {
   position: absolute;
   left: 24px;
-  bottom: 24px;
+  bottom: 92px;
   z-index: 30;
   display: inline-flex;
   align-items: center;
   gap: 8px;
   padding: 8px 16px;
   border-radius: 999px;
-  border: 2.5px solid #e69d3e;
+  border: 3px solid #d99f58;
   background: linear-gradient(180deg, #fffdf4 0%, #ffe9c2 100%);
-  box-shadow: 0 8px 20px rgba(84, 46, 12, 0.28);
+  box-shadow:
+    0 4px 0 rgba(164, 102, 34, 0.45),
+    0 10px 22px rgba(64, 34, 8, 0.34);
   color: #633311;
   font-family: var(--ui-font-art);
   font-size: 16.5px;

@@ -76,6 +76,7 @@ export async function createWarmSkyEnvironmentAsync(
 export interface HorizonBackdropHandle {
   group: THREE.Group;
   applyTint(skyColor: string | THREE.Color): void;
+  setFacingReversed(reversed: boolean): void;
   dispose(): void;
 }
 
@@ -354,13 +355,13 @@ export function createHorizonBackdrop(geo: GeometryTracker): HorizonBackdropHand
         lampMat.color.set('#ffe27a');
         lampMat.opacity = 0.88;
       } else {
-        // 白昼保留清淡柔和的远山青黛与海港牌楼剪影，自然消融在地平线轻雾中
-        hillsMat.color.copy(baseSky).lerp(hillsTarget, 0.48);
-        hillsMat.opacity = 0.70;
-        townMat.color.copy(baseSky).lerp(townTarget, 0.52);
-        townMat.opacity = 0.82;
+        // 白昼保留清淡柔和的远山青黛与海港牌楼剪影，压降灰白雾幕避免远端一片发白
+        hillsMat.color.copy(baseSky).lerp(hillsTarget, 0.56);
+        hillsMat.opacity = 0.82;
+        townMat.color.copy(baseSky).lerp(townTarget, 0.60);
+        townMat.opacity = 0.90;
         hazeMat.color.copy(baseSky).lerp(dayGlow, 0.12);
-        hazeMat.opacity = 0.15;
+        hazeMat.opacity = 0.08;
         lampMat.color.set(luma < 0.62 ? '#ffd166' : '#fff5cf');
         lampMat.opacity = luma < 0.62 ? 0.88 : 0.42;
       }
@@ -368,12 +369,18 @@ export function createHorizonBackdrop(geo: GeometryTracker): HorizonBackdropHand
       moonGlow.visible = showNightSky;
       moonDisc.visible = showNightSky;
       nightStars.visible = showNightSky;
-      lighthouseLamp.visible = true;
+      // 深夜关隐藏孤立悬空黄点灯塔，保证紫夜天空仅留干净满月与繁星
+      lighthouseLamp.visible = luma >= 0.35;
       if (showNightSky) {
         moonGlowMat.opacity = 0.88 * nightW;
         moonDiscMat.opacity = 0.94 * nightW;
         starMat.opacity = 0.78 * nightW;
       }
+    },
+    setFacingReversed(reversed: boolean) {
+      const mx = reversed ? 31 : -31;
+      moonGlow.position.x = mx;
+      moonDisc.position.x = mx;
     },
     dispose() {
       hillsMat.dispose();

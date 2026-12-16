@@ -144,6 +144,7 @@
   position: absolute; bottom: calc(100% + 16px); width: 100%;
   display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: nowrap;
   font-family: var(--ui-font-art); font-size: 54px; font-weight: 700; line-height: 1.08;
+  letter-spacing: 2px;
   color: #fff1ac;
   -webkit-text-stroke: 9px #563921; paint-order: stroke fill;
   text-shadow: 0 4px 0 #563921, 0 6px 14px rgba(36, 20, 8, 0.34);

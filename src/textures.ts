@@ -395,8 +395,8 @@ export function createProceduralTextures(options: ProceduralTextureOptions = {})
   // 10. 柔焦粘土接地接触阴影圆盘（加固中心锚地浓度，杜绝 Boss 与猫悬空错觉）
   const [shC, shCtx] = makeCanvas(128, 2);
   const shGrad = shCtx.createRadialGradient(64, 64, 8, 64, 64, 60);
-  shGrad.addColorStop(0, 'rgba(44, 50, 28, 0.56)');
-  shGrad.addColorStop(0.55, 'rgba(54, 60, 32, 0.28)');
+  shGrad.addColorStop(0, 'rgba(34, 38, 22, 0.72)');
+  shGrad.addColorStop(0.55, 'rgba(42, 46, 26, 0.36)');
   shGrad.addColorStop(1, 'rgba(66, 72, 40, 0)');
   shCtx.fillStyle = shGrad;
   shCtx.fillRect(0, 0, 128, 128);
