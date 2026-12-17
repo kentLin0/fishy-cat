@@ -40,7 +40,7 @@ const SEVERE_FRAME_MS = 45;
 const SMOOTH_FRAME_MS = 18.5;
 /** 超过该间隔视为后台节流 / 切页，不计入帧耗时统计 */
 const MAX_SAMPLE_MS = 250;
-const WARMUP_SECONDS = 2.5;
+const WARMUP_SECONDS = 1.5;
 
 const round2 = (v: number): number => Math.round(v * 100) / 100;
 
@@ -176,8 +176,19 @@ export class RenderQuality {
     const seconds = frameMs / 1000;
     if (this.warmup > 0) {
       this.warmup -= seconds;
-      // 热身期只跟踪最近帧耗时，不做任何决定
+      // 热身期跟踪最近帧耗时，若共享 GPU/低端核显持续重压 (>22ms 累计 >=0.9s) 提前启用 768 阴影
       this.avgFrameMs += (frameMs - this.avgFrameMs) * 0.2;
+      if (this.avgFrameMs > 22) {
+        this.shadowSlowSeconds += seconds;
+        if (!this.lowShadowTier && this.shadowSlowSeconds >= 0.9) {
+          this.lowShadowTier = true;
+          this.shadowSlowSeconds = 0;
+          this.state.lowShadowTier = true;
+          return true;
+        }
+      } else {
+        this.shadowSlowSeconds = 0;
+      }
       return false;
     }
     this.avgFrameMs += (frameMs - this.avgFrameMs) * 0.05;
@@ -185,10 +196,10 @@ export class RenderQuality {
 
     // 独立阴影分辨率档位（1x DPR 共享 GPU 场景下不受 downgradeLocked 限制）
     let shadowTierChanged = false;
-    if (this.avgFrameMs > 21) {
+    if (this.avgFrameMs > 20) {
       this.shadowSlowSeconds += seconds;
       this.shadowSmoothSeconds = 0;
-      if (!this.lowShadowTier && this.shadowSlowSeconds >= 1.2) {
+      if (!this.lowShadowTier && this.shadowSlowSeconds >= 0.65) {
         this.lowShadowTier = true;
         this.shadowSlowSeconds = 0;
         this.state.lowShadowTier = true;

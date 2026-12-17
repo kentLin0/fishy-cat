@@ -91,7 +91,7 @@ import {
   type WallNote,
   type WallPlanSpec,
 } from './sfx';
-import { WallRhythmHud } from './ui/wall-rhythm';
+import { WallRhythmHud, type WallBeatKeyHints } from './ui/wall-rhythm';
 import { createProceduralTextures, type ProceduralTextureSet } from './textures';
 import { DEFAULT_CAT_ID, getCatDefinition, getCatLightningColor, type CatId } from './cats';
 import { createHorizonBackdrop, type HorizonBackdropHandle } from './env-lighting';
@@ -491,8 +491,8 @@ interface TimeOfDayPreset {
 const TIME_OF_DAY_PRESETS: Record<TimeOfDayKey, TimeOfDayPreset> = {
   morning: {
     sky: '#d8eae8',
-    fogNear: 66,
-    fogFar: 138,
+    fogNear: 74,
+    fogFar: 156,
     hemiSky: '#fffef8',
     hemiGround: '#a6b38f',
     hemiIntensity: 1.22,
@@ -509,8 +509,8 @@ const TIME_OF_DAY_PRESETS: Record<TimeOfDayKey, TimeOfDayPreset> = {
   },
   noon: {
     sky: '#ecdfc2',
-    fogNear: 66,
-    fogFar: 136,
+    fogNear: 74,
+    fogFar: 156,
     hemiSky: '#fffdf5',
     hemiGround: '#a89872',
     hemiIntensity: 1.20,
@@ -548,13 +548,13 @@ const TIME_OF_DAY_PRESETS: Record<TimeOfDayKey, TimeOfDayPreset> = {
     fogNear: 48,
     fogFar: 116,
     hemiSky: '#7482c4',
-    hemiGround: '#404870',
-    hemiIntensity: 0.86,
+    hemiGround: '#4c5684',
+    hemiIntensity: 0.94,
     sunColor: '#dce6ff',
     sunIntensity: 1.06,
-    sunOffset: [4, 28, 16],
+    sunOffset: [0.5, 28, 16],
     fillColor: '#a8bef4',
-    fillIntensity: 0.54,
+    fillIntensity: 0.68,
     windowEmissive: '#ffc658',
     windowIntensity: 2.95,
     lanternColor: '#fffbe6',
@@ -801,6 +801,18 @@ export class CatGoingOutGame {
   private get stealLimitReached(): boolean {
     return this.loot.isFull(this.stealCapacity);
   }
+  private resolveWallBeatKeyHints(): WallBeatKeyHints | undefined {
+    const probe = this.input as {
+      getGuideActionBadge?: (action: 'wallLeft' | 'wallRight' | 'wallUp' | 'dropWall') => string;
+    };
+    if (typeof probe.getGuideActionBadge !== 'function') return undefined;
+    return {
+      left: probe.getGuideActionBadge('wallLeft'),
+      right: probe.getGuideActionBadge('wallRight'),
+      up: probe.getGuideActionBadge('wallUp'),
+      down: probe.getGuideActionBadge('dropWall'),
+    };
+  }
   /** 跳上墙全过程（含扑向安全墙和飞向电墙）以及墙头奔跑期间对地面/墙根攻击完全免疫。 */
   private isWallImmune(): boolean {
     return this.onWall || this.pendingElectrocuteSide !== null;
@@ -963,6 +975,7 @@ export class CatGoingOutGame {
   private wallBoost = false;
   private wallBoostTimer = 0;
   private wallTapRate = 0;
+  private wallDustTimer = 0;
   private lastWallTapTime = -10;
   private hudDirty = false;
   private snakeMorph = 0;
@@ -3392,6 +3405,7 @@ export class CatGoingOutGame {
     this.wallBoost = false;
     this.wallBoostTimer = 0;
     this.wallTapRate = 0;
+    this.wallDustTimer = 0;
     this.snakeMorph = 0;
     this.lightningLevel = 0;
 
@@ -3625,6 +3639,7 @@ export class CatGoingOutGame {
     this.wallBoost = false;
     this.wallBoostTimer = 0;
     this.wallTapRate = 0;
+    this.wallDustTimer = 0;
     this.lastWallTapTime = -10;
     this.snakeMorph = 0;
     this.snakeWavePhase = 0;
@@ -3729,13 +3744,18 @@ export class CatGoingOutGame {
     this.layoutStallsForLevel(cfg, nextPhase === 'playing');
 
     // 重置路中漫步行人（按当前关卡配置启用；第 1 关隐藏无路人干扰）
-    const patrolSpacing = cfg.doublePatrolLane ? 42 : 54;
+    const endlessOpener = this.isEndlessMode();
+    const patrolSpacing = endlessOpener ? 58 : cfg.doublePatrolLane ? 42 : 54;
     for (let i = 0; i < this.patrols.length; i++) {
       const patrol = this.patrols[i];
       const active = i < cfg.patrolCount;
       patrol.active = active;
       patrol.rig.root.visible = active;
-      if (cfg.doublePatrolLane && i === 1) {
+      if (endlessOpener) {
+        patrol.z = -62 - i * patrolSpacing;
+        patrol.baseX = i === 0 ? 0 : i % 2 === 1 ? -1.2 : 1.2;
+        patrol.patrolAmp = i === 0 ? 0.45 : 0.75;
+      } else if (cfg.doublePatrolLane && i === 1) {
         // 第 4 关起：第 2 位行人贴近第 1 位做错位窄道阻挡
         patrol.z = -58;
         patrol.baseX = 1.45;
@@ -4183,6 +4203,7 @@ export class CatGoingOutGame {
     this.wallBoost = false;
     this.wallBoostTimer = 0;
     this.wallTapRate = 0;
+    this.wallDustTimer = 0;
     this.lastWallTapTime = -10;
     this.snakeOffset = this.snakeTargetOffset = -sign * 0.14;
     const wallStartZ = this.catZ;
@@ -4212,6 +4233,7 @@ export class CatGoingOutGame {
     };
     const dropHint = inputProbe.getWallDropPromptKey?.();
     const initialDevice = inputProbe.getActiveDevice?.() ?? 'keyboard';
+    const initialKeyHints = this.resolveWallBeatKeyHints();
     const hud = new WallRhythmHud(
       this.input.isTouchUiVisible?.() ?? this.input.platform === 'mobile',
       tickSeconds,
@@ -4227,6 +4249,7 @@ export class CatGoingOutGame {
           this.wallRun.hudHeldKey = null;
         }
       },
+      initialKeyHints,
     );
     const goAt = WALL_CUE_GO_AT;
     this.wallRun = {
@@ -5277,11 +5300,11 @@ export class CatGoingOutGame {
       getActiveDevice?: () => ActiveInputDevice;
       getWallDropPromptKey?: () => string;
     };
-    const activeDev = inputProbe.getActiveDevice?.();
-    if (activeDev && activeDev !== run.lastDevice) {
+    const activeDev = inputProbe.getActiveDevice?.() ?? run.lastDevice ?? 'keyboard';
+    if (activeDev !== run.lastDevice) {
       run.lastDevice = activeDev;
-      run.hud.setInputDevice(activeDev, inputProbe.getWallDropPromptKey?.());
     }
+    run.hud.setInputDevice(activeDev, inputProbe.getWallDropPromptKey?.(), this.resolveWallBeatKeyHints());
     if (run.tutorialMode) {
       if (!skipPresses) {
         this.consumeTutorialWallPresses(this.elapsedMs);
@@ -7478,6 +7501,16 @@ export class CatGoingOutGame {
         this.catY = WORLD_METRICS.WALL_TOP_Y + height;
         this.catYaw = THREE.MathUtils.lerp(this.catYaw, clamp(-vx * 0.055, -0.48, 0.48), Math.min(1, dt * 15));
         this.catRoll = THREE.MathUtils.lerp(this.catRoll, clamp(-vx * 0.04, -0.34, 0.34), Math.min(1, dt * 15));
+        if (height <= 0.08 && !this.transitionActive && this.speed > 4) {
+          this.wallDustTimer -= dt;
+          if (this.wallDustTimer <= 0) {
+            this.wallDustTimer = 0.16;
+            this.spawnBurst(this.catX, WORLD_METRICS.WALL_TOP_Y + 0.05, this.catZ + 0.32, 'dust', 2, {
+              speedScale: 0.45,
+              sizeScale: 0.42,
+            });
+          }
+        }
       }
     } else {
       const moveDir = this.stunned || this.electrocuted || this.pendingElectrocuteSide ? 0 : this.input.horizontal('move');
@@ -8751,12 +8784,13 @@ export class CatGoingOutGame {
     for (const p of this.patrols) {
       if (p.active && p.z < frontPatrolZ) frontPatrolZ = p.z;
     }
-    const patrolStep = cfg.doublePatrolLane ? 42 : 54;
+    const endlessWarmup = this.isEndlessMode() && this.elapsedMs < 20_000;
+    const patrolStep = endlessWarmup ? 56 : cfg.doublePatrolLane ? 42 : 54;
 
     const endlessPatrolBoost = this.isEndlessMode()
       ? 1 + Math.min(0.8, (this.speedMultiplier - 1) * 0.35)
       : 1;
-    const effectivePatrolScale = cfg.patrolSpeedScale * endlessPatrolBoost;
+    const effectivePatrolScale = cfg.patrolSpeedScale * (endlessWarmup ? 0.85 : endlessPatrolBoost);
     const frenzyActive = !this.onWall && this.catnipState.frenzyTimer > 0;
     let blocker: PatrolEntity | null = null;
     for (const p of this.patrols) {
@@ -8780,7 +8814,7 @@ export class CatGoingOutGame {
           p.z = frontPatrolZ;
           p.baseX = ((Math.abs(Math.floor(p.z)) % 3) - 1) * 1.1;
           p.x = p.baseX;
-          p.patrolAmp = cfg.doublePatrolLane ? 0.85 : 1.15;
+          p.patrolAmp = endlessWarmup ? 0.72 : cfg.doublePatrolLane ? 0.85 : 1.15;
           p.cueWarned = false;
           p.rig.alertMark.visible = false;
           p.rig.root.position.set(p.x, 0, p.z);
@@ -8832,7 +8866,7 @@ export class CatGoingOutGame {
         p.z = frontPatrolZ;
         p.baseX = ((Math.abs(Math.floor(p.z)) % 3) - 1) * 1.1;
         p.x = p.baseX;
-        p.patrolAmp = cfg.doublePatrolLane ? 0.85 : 1.15;
+        p.patrolAmp = endlessWarmup ? 0.72 : cfg.doublePatrolLane ? 0.85 : 1.15;
         p.cueWarned = false;
         p.rig.alertMark.visible = false;
       }
@@ -12246,6 +12280,7 @@ export class CatGoingOutGame {
           this.shake.add(0.45);
           this.spawnBurst(this.bossX, 0.14, this.bossZ - 0.35, 'dust', 8, { ring: true, speedScale: 1.05, sizeScale: 0.56 });
           this.spawnBurst(this.bossX, 0.18, this.bossZ - 0.35, 'star', 10, { speedScale: 1.35, sizeScale: 0.72, color: '#ffbd4a' });
+          this.spawnBurst(this.bossX, 0.12, this.bossZ - 0.45, 'crumb', 10, { ring: true, speedScale: 1.45, sizeScale: 0.72, color: '#8f6b47' });
         } else {
           this.bossStateTimer = 0.25;
         }

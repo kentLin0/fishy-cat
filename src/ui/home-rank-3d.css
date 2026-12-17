@@ -1260,10 +1260,10 @@ html[data-lang='en'] .home-carousel-root .lv-ending-dock-btn {
 #game .home-wood-start-btn:focus-visible::after {
   content: '';
   position: absolute;
-  top: 20%;
-  bottom: -4px;
-  left: -5px;
-  right: -5px;
+  top: -6px;
+  bottom: -5px;
+  left: -6px;
+  right: -6px;
   border-radius: 999px;
   border: 3.5px solid #ffffff;
   box-shadow:
@@ -1334,8 +1334,8 @@ html[data-lang='en'] .home-wood-start-label {
 .rank-modal-wrap {
   --modal-scrim-bg: radial-gradient(
     circle at 50% 48%,
-    rgba(48, 30, 12, 0.44) 0%,
-    rgba(22, 12, 4, 0.66) 100%
+    rgba(28, 16, 6, 0.56) 0%,
+    rgba(12, 6, 2, 0.78) 100%
   );
 }
 

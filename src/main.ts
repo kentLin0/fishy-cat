@@ -230,8 +230,20 @@ const camera = new THREE.PerspectiveCamera(46, 16 / 9, 0.25, 220);
 
 let viewportW = Math.max(1, container.clientWidth);
 let viewportH = Math.max(1, container.clientHeight);
-// 高清渲染：按设备原生像素比，小屏 / 宿主放大显示时超采样，掉帧时自适应回收（见 display/render-quality.ts）
+// 高刷与游玩稳帧渲染质量控制器：若识别软件渲染器首帧即走保守画质避免后续重创 shadow.map
 const renderQuality = new RenderQuality();
+try {
+  const glCtx = renderer.getContext();
+  const dbgExt = glCtx.getExtension('WEBGL_debug_renderer_info');
+  const glVendorStr = String(
+    dbgExt ? glCtx.getParameter(dbgExt.UNMASKED_RENDERER_WEBGL) : glCtx.getParameter(glCtx.RENDERER),
+  );
+  if (/swiftshader|llvmpipe|software/i.test(glVendorStr)) {
+    renderQuality.startConservative();
+  }
+} catch {
+  /* ignore */
+}
 const shadowClock = new ShadowRefreshClock();
 let lastPhase = '';
 let currentDpr = 1;
@@ -1889,7 +1901,10 @@ async function bootstrapSceneAndLoading(): Promise<void> {
         uiRoot: uiStage.root,
         weightedTasks: [
           {
-            promise: muralWaitPromise,
+            promise: Promise.race([
+              muralWaitPromise,
+              new Promise<void>((resolve) => window.setTimeout(resolve, 450)),
+            ]),
             weightBytes: 240_000,
           },
           {
@@ -1903,14 +1918,17 @@ async function bootstrapSceneAndLoading(): Promise<void> {
             weightBytes: 1_225_000,
           },
           {
-            promise: essentialPropsPromise,
+            promise: Promise.race([
+              essentialPropsPromise,
+              new Promise<void>((resolve) => window.setTimeout(resolve, 450)),
+            ]),
             weightBytes: 360_000,
           },
           {
             promise: Promise.race([
               bootMusicPromise.then(() => undefined),
               new Promise<void>((resolve) => {
-                bootPreloadTimer = window.setTimeout(resolve, 350);
+                bootPreloadTimer = window.setTimeout(resolve, 150);
               }),
             ]).finally(() => {
               window.clearTimeout(bootPreloadTimer);

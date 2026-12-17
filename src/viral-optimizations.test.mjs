@@ -1579,3 +1579,69 @@ test('V12 回归：ShadowRefreshClock 滞回防死区、priority 吐司穿透、
   const mainSrcCheck = fsMod.readFileSync(pathMod.join(rootDir, 'src/main.ts'), 'utf8');
   assert.match(mainSrcCheck, /rqState\.lowShadowTier/, 'main.ts 必须将 RenderQuality.lowShadowTier 联动到 setShadowQualityTier');
 });
+
+test('V13 回归：热身期阴影提前降档、墙头胶囊与无障碍文本、木牌外包焦框、弹窗体量、电墙防洗白与手感调优', async () => {
+  const fsMod = await import('node:fs');
+  const pathMod = await import('node:path');
+  const rootDir = pathMod.resolve(fileURLToPath(new URL('..', import.meta.url)));
+
+  // 1. RenderQuality 在 1.5s 热身期内提前触发 lowShadowTier=true，软件渲染器首帧 conservative
+  const rqWarmup = new mod.RenderQuality();
+  rqWarmup.compute(1280, 720, 1);
+  let warmupTriggered = false;
+  for (let i = 0; i < 45; i++) {
+    if (rqWarmup.sampleFrame(26) && rqWarmup.getState().lowShadowTier) {
+      warmupTriggered = true;
+      break;
+    }
+  }
+  assert.equal(warmupTriggered, true, 'RenderQuality 必须在热身期内对 >22ms 帧耗提前触发 lowShadowTier=true');
+
+  const rqSoftware = new mod.RenderQuality();
+  rqSoftware.startConservative();
+  assert.equal(rqSoftware.getState().lowShadowTier, true, 'startConservative 必须首帧开启 lowShadowTier=true');
+
+  // 2. 墙头节拍 sr-only 语义文本、WallBeatKeyHints 与暖深棕漏拍胶囊
+  const wallTs = fsMod.readFileSync(pathMod.join(rootDir, 'src/ui/wall-rhythm.ts'), 'utf8');
+  const wallCss = fsMod.readFileSync(pathMod.join(rootDir, 'src/ui/wall-rhythm.css'), 'utf8');
+  assert.match(wallTs, /class="sr-only"/, '墙头节拍箭头后必须带 sr-only 读屏语义文本');
+  assert.match(wallTs, /export interface WallBeatKeyHints/, 'wall-rhythm.ts 必须导出 WallBeatKeyHints 支持自定义改键同步');
+  assert.match(wallCss, /\.wall-rhythm\s+\.sr-only\b/, 'wall-rhythm.css 必须包含 .sr-only 隐藏样式');
+  assert.match(
+    wallCss,
+    /\.wr-cue\[data-state="nudge"\]\s*\{[^}]*background:\s*rgba\(54,\s*22,\s*10,\s*0\.9\)/s,
+    '.wr-cue[data-state="nudge"] 必须配备暖深棕胶囊衬底与边框',
+  );
+  assert.match(
+    wallCss,
+    /\.wr-cue\[data-state="nudge"\]\.wr-cue-pop\s*\{[^}]*wr-cue-pop-center/s,
+    '.wr-cue[data-state="nudge"].wr-cue-pop 必须使用居中专用 wr-cue-pop-center 动画',
+  );
+
+  // 3. 木牌按钮焦框完整外包顶部双麻绳、Home Nest 恢复逻辑宽度、死区跨整行、盲盒按钮与肉鸽首卡温和焦点
+  const homeCss = fsMod.readFileSync(pathMod.join(rootDir, 'src/ui/home-rank-3d.css'), 'utf8');
+  const styleCss = fsMod.readFileSync(pathMod.join(rootDir, 'src/style.css'), 'utf8');
+  const draftTs = fsMod.readFileSync(pathMod.join(rootDir, 'src/ui/roguelike-draft-modal.ts'), 'utf8');
+  assert.match(homeCss, /#game\s+\.home-wood-start-btn:focus-visible::after\s*\{[^}]*top:\s*-6px;/s, '首页木牌焦框须用 top: -6px 外包顶部双麻绳');
+  assert.match(styleCss, /#game\s+\.stall-img-primary-btn:focus-visible::after\s*\{[^}]*top:\s*-6px;/s, '弹窗木牌焦框须用 top: -6px 外包顶部双麻绳');
+  assert.match(styleCss, /\.modal-card\.family-card\.viral-framed-modal\s*\{[^}]*width:\s*min\(1020px,\s*90%\);/s, 'Home Nest 弹窗须采用与 #ui-stage 协调的 1020px 逻辑宽度');
+  assert.match(styleCss, /\.blindbox-btn-go\s*\{[^}]*min-width:\s*460px;[^}]*padding:\s*0\s+78px;/s, '盲盒 GO 按钮须具备 460px 最小宽与两侧 78px 充足留白');
+  assert.match(styleCss, /\[data-role='settings-deadzone-row'\][^{]*\{[^}]*grid-column:\s*1\s*\/\s*-1;/s, '设置页摇杆死区行必须跨两列居底居中');
+  assert.match(styleCss, /\.draft-option-btn\.viral-codex-card\.is-focused\b/, '肉鸽三选一卡片必须定义柔和 .is-focused 选中样式');
+  assert.match(draftTs, /syncFocusVisual\(grabDomFocus = true\)/, '肉鸽弹窗 open 时高亮首卡不得强抢 DOM 焦点');
+  assert.match(draftTs, /pointerenter/, '肉鸽弹窗悬停其它卡片时须同步清除首卡 .is-focused 防止双卡高亮');
+
+  // 4. 电墙不过曝防洗白、手感/无尽调优、对称夜光、砖尘与震荡波碎石
+  const yuziSrc = fsMod.readFileSync(pathMod.join(rootDir, 'src/yuzi-glb.ts'), 'utf8');
+  const gameJson = JSON.parse(fsMod.readFileSync(pathMod.join(rootDir, 'configs/game.json'), 'utf8'));
+  const levelsSrc = fsMod.readFileSync(pathMod.join(rootDir, 'src/levels.ts'), 'utf8');
+  const gameSrc = fsMod.readFileSync(pathMod.join(rootDir, 'src/game.ts'), 'utf8');
+  assert.match(yuziSrc, /whiten \* 0\.28/, 'applyLightning 必须收敛混合强度保留猫脸条纹');
+  assert.doesNotMatch(yuziSrc, /whiten \* 0\.65/, 'applyLightning 不得使用过曝 0.65 洗白毛发');
+  assert.equal(gameJson.lateralSpeed, 11.8, 'configs/game.json 横向移速须平滑提升至 11.8');
+  assert.match(levelsSrc, /ENDLESS_LEVEL_CONFIG[\s\S]*baseSpeed:\s*11\.2\b/, '无尽初始 baseSpeed 须微调至 11.2 缓和前 20 秒节奏');
+  assert.match(gameSrc, /sunOffset:\s*\[0\.5,\s*28,\s*16\]/, 'dusk 夜间灯光偏移必须趋于居中对称');
+  assert.match(gameSrc, /fogNear:\s*74[\s\S]*fogFar:\s*156/, '日间场景雾距必须适度推远至 74..156m');
+  assert.match(gameSrc, /'crumb',\s*10,\s*\{\s*ring:\s*true/, 'Boss 震荡波起波瞬间须带碎石尘粒爆发');
+  assert.match(gameSrc, /wallDustTimer/, '墙头常规奔跑须定期生成爪下微尘');
+});

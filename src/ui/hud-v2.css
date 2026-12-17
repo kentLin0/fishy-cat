@@ -971,17 +971,18 @@
 /* ── 9. 竖屏与移动端精调适配 ── */
 #ui-stage[data-orientation='portrait'] .cat-hud .hud-stats {
   min-width: 0;
-  max-width: 430px;
+  max-width: 392px;
+  padding: 8px 12px 10px;
 }
 
 #ui-stage[data-orientation='portrait'] .cat-hud .hud-level-pill {
-  min-height: 32px;
-  padding: 4px 11px;
+  min-height: 30px;
+  padding: 3px 10px;
 }
 
 #ui-stage[data-orientation='portrait'] .cat-hud .hud-aggro {
-  min-width: 280px;
-  max-width: 380px;
+  min-width: 248px;
+  max-width: 340px;
 }
 
 #ui-stage[data-orientation='portrait'] .cat-hud .hud-stat-number {

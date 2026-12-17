@@ -86,9 +86,10 @@ export class RoguelikeDraftOverlay {
     this.totalPicked = Math.max(0, state.totalPicked);
     this.bankedFish = Math.max(0, state.bankedFish);
     this.activeStacks = { ...(state.activeStacks ?? {}) };
-    this.focusedIndex = -1;
+    this.focusedIndex = this.choices.length > 0 ? 0 : -1;
     this.visible = true;
     this.renderChoices();
+    this.syncFocusVisual(false);
     this.applyLocale();
     this.root.classList.remove('hidden');
     retryBrokenImages(this.root);
@@ -230,19 +231,25 @@ export class RoguelikeDraftOverlay {
         </div>
       `;
       btn.addEventListener('click', () => this.selectCard(card.id));
+      btn.addEventListener('pointerenter', () => {
+        if (this.focusedIndex !== idx) {
+          this.focusedIndex = idx;
+          this.syncFocusVisual(false);
+        }
+      });
       btn.addEventListener('focus', () => {
         this.focusedIndex = idx;
-        this.syncFocusVisual();
+        this.syncFocusVisual(false);
       });
       this.optionsEl.append(btn);
       this.optionBtns.push(btn);
     });
   }
 
-  private syncFocusVisual(): void {
+  private syncFocusVisual(grabDomFocus = true): void {
     this.optionBtns.forEach((btn, idx) => {
       btn.classList.toggle('is-focused', idx === this.focusedIndex);
-      if (idx === this.focusedIndex) btn.focus();
+      if (grabDomFocus && idx === this.focusedIndex) btn.focus();
     });
   }
 }

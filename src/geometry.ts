@@ -2665,7 +2665,8 @@ export function createStreetSegment(
     for (let pz = -L / 2 + pillarStep * 0.5; pz < L / 2; pz += pillarStep) {
       const pillar = new THREE.Mesh(pillarGeo, mats.whiteWall);
       pillar.position.set(sign * WORLD_METRICS.WALL_CENTER_X, (wallH - 0.02) / 2, pz);
-      pillar.castShadow = true;
+      pillar.castShadow = false;
+      pillar.userData.noCastShadow = true;
       pillar.receiveShadow = true;
       g.add(pillar);
     }

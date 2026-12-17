@@ -20,24 +20,36 @@ function escapeHtml(raw: string): string {
 function renderCueRichHtml(text: string): string {
   if (!text) return '';
   let html = escapeHtml(text);
-  html = html.replace(/←/g, arrowSvgHtml('left', 'wr-cue-arrow-svg'));
-  html = html.replace(/→/g, arrowSvgHtml('right', 'wr-cue-arrow-svg'));
-  html = html.replace(/↑/g, arrowSvgHtml('up', 'wr-cue-arrow-svg'));
-  html = html.replace(/↓/g, arrowSvgHtml('down', 'wr-cue-arrow-svg'));
+  html = html.replace(/←/g, `${arrowSvgHtml('left', 'wr-cue-arrow-svg')}<span class="sr-only">${L('左', 'Left')}</span>`);
+  html = html.replace(/→/g, `${arrowSvgHtml('right', 'wr-cue-arrow-svg')}<span class="sr-only">${L('右', 'Right')}</span>`);
+  html = html.replace(/↑/g, `${arrowSvgHtml('up', 'wr-cue-arrow-svg')}<span class="sr-only">${L('上', 'Up')}</span>`);
+  html = html.replace(/↓/g, `${arrowSvgHtml('down', 'wr-cue-arrow-svg')}<span class="sr-only">${L('下', 'Down')}</span>`);
   return html;
 }
 
-function waitPromptForKey(key: WallKey, device: ActiveInputDevice, special?: WallNote['special']): string {
+export interface WallBeatKeyHints {
+  left?: string;
+  right?: string;
+  up?: string;
+  down?: string;
+}
+
+function waitPromptForKey(
+  key: WallKey,
+  device: ActiveInputDevice,
+  special?: WallNote['special'],
+  keyHints?: WallBeatKeyHints,
+): string {
   if (special === 'cross') {
-    const dir = key === 'right' ? '→' : '←';
-    if (device === 'xbox') return L(`按住 ${dir} 不放滑绳跨街！`, `Hold ${dir} Cross Rope!`);
-    if (device === 'playstation') return L(`按住 ${dir} 不放滑绳跨街！`, `Hold ${dir} Cross Rope!`);
+    const dir = key === 'right' ? (keyHints?.right ?? '→') : (keyHints?.left ?? '←');
+    if (device === 'xbox' || device === 'playstation') return L(`按住 ${dir} 不放滑绳跨街！`, `Hold ${dir} Cross Rope!`);
     return L(`按住 ${dir} 不放滑绳跨街！`, `Hold ${dir} Cross Rope!`);
   }
   if (special === 'rope_up') {
     if (device === 'xbox') return L('松手点 ↑ / Y 越床单！', 'Release & Tap ↑ / Y!');
     if (device === 'playstation') return L('松手点 ↑ / △ 越床单！', 'Release & Tap ↑ / △!');
-    return L('松手点 ↑ 越床单！', 'Release & Tap ↑!');
+    const upK = keyHints?.up ?? '↑';
+    return L(`松手点 ${upK} 越床单！`, `Release & Tap ${upK}!`);
   }
   if (device === 'xbox') {
     if (key === 'left') return L('按 ← / X 左移', 'Tap ← / X');
@@ -51,10 +63,20 @@ function waitPromptForKey(key: WallKey, device: ActiveInputDevice, special?: Wal
     if (key === 'up') return L('按 ↑ / △ 跳栏！', 'Tap ↑ / △ Jump!');
     return L('按 ↓ / ✕ 送鱼！', 'Tap ↓ / ✕ Bank!');
   }
-  if (key === 'left') return L('按 ← 左移', 'Tap ←');
-  if (key === 'right') return L('按 → 右移', 'Tap →');
-  if (key === 'up') return L('按 ↑ 跳栏！', 'Tap ↑ Jump!');
-  return L('按 ↓ 送鱼！', 'Tap ↓ Bank!');
+  if (key === 'left') {
+    const k = keyHints?.left ?? '←';
+    return L(`按 ${k} 左移`, `Tap ${k}`);
+  }
+  if (key === 'right') {
+    const k = keyHints?.right ?? '→';
+    return L(`按 ${k} 右移`, `Tap ${k}`);
+  }
+  if (key === 'up') {
+    const k = keyHints?.up ?? '↑';
+    return L(`按 ${k} 跳栏！`, `Tap ${k} Jump!`);
+  }
+  const dk = keyHints?.down ?? '↓';
+  return L(`按 ${dk} 送鱼！`, `Tap ${dk} Bank!`);
 }
 
 function buildHelpText(
@@ -98,6 +120,7 @@ export class WallRhythmHud {
   private readonly helpEl: HTMLElement;
   private device: ActiveInputDevice;
   private dropHintKey?: string;
+  private keyHints?: WallBeatKeyHints;
   private views: CarriageView[] = [];
   private responseUntil = -1;
   private response = '';
@@ -113,9 +136,11 @@ export class WallRhythmHud {
     dropHintKey?: string,
     initialDevice: ActiveInputDevice = 'keyboard',
     private readonly onKeyRelease?: (key: WallKey) => void,
+    initialKeyHints?: WallBeatKeyHints,
   ) {
     this.device = initialDevice;
     this.dropHintKey = dropHintKey;
+    this.keyHints = initialKeyHints;
     this.root.className = `wall-rhythm${mobile ? ' wall-rhythm-mobile' : ''}${tutorialMode ? ' wall-rhythm-tutorial' : ''}`;
     this.root.dataset.qa = 'wall-rhythm';
     const help = buildHelpText(tutorialMode, mobile, initialDevice, dropHintKey);
@@ -127,10 +152,16 @@ export class WallRhythmHud {
     getUiStage().layer('hud').append(this.root);
   }
 
-  setInputDevice(device: ActiveInputDevice, dropHintKey?: string): void {
-    if (this.device === device && this.dropHintKey === dropHintKey) return;
+  setInputDevice(device: ActiveInputDevice, dropHintKey?: string, keyHints?: WallBeatKeyHints): void {
+    const hintsChanged =
+      this.keyHints?.left !== keyHints?.left ||
+      this.keyHints?.right !== keyHints?.right ||
+      this.keyHints?.up !== keyHints?.up ||
+      this.keyHints?.down !== keyHints?.down;
+    if (this.device === device && this.dropHintKey === dropHintKey && !hintsChanged) return;
     this.device = device;
     this.dropHintKey = dropHintKey;
+    this.keyHints = keyHints;
     this.helpEl.textContent = buildHelpText(this.tutorialMode, this.mobile, device, dropHintKey);
   }
 
@@ -261,7 +292,7 @@ export class WallRhythmHud {
       text = this.nudgeText;
       state = 'nudge';
     } else if (waiting && next) {
-      text = waitPromptForKey(next.key, this.device, next.special);
+      text = waitPromptForKey(next.key, this.device, next.special, this.keyHints);
       state = 'wait';
     } else if (ropePhase === 'holding' && holdingIndex >= 0 && notes[holdingIndex]) {
       const dir = notes[holdingIndex].key === 'right' ? '→' : '←';

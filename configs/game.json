@@ -2,7 +2,7 @@
   "background": "#f3efde",
   "baseSpeed": 12.5,
   "maxWallBoostSpeed": 36,
-  "lateralSpeed": 10.5,
+  "lateralSpeed": 11.8,
   "hatePerFish": 35,
   "escapeScore": 10,
   "escapeDistance": 14,

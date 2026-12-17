@@ -429,13 +429,13 @@ export function createYuziGlbCatRig(mats: MaterialLibrary, catId: GlbCatId = 'yu
     const lt = Math.max(0, Math.min(1, rawLt));
     const whiten = Math.pow(lt, 1.25);
     const emitInt =
-      Math.pow(lt, 1.9) * (catId === 'fantuan' ? 0.25 : catId === 'yunduo' ? 0.55 : 1.15);
+      Math.pow(lt, 1.9) * (catId === 'fantuan' ? 0.14 : catId === 'yunduo' ? 0.28 : 0.52);
     tmpEmissive.copy(lightningColor);
 
     for (const entry of lightningMats) {
-      entry.mat.color.copy(entry.baseColor).lerp(lightningColor, whiten * 0.65);
+      entry.mat.color.copy(entry.baseColor).lerp(lightningColor, whiten * 0.28);
       if (emitInt > 0.004) {
-        entry.mat.emissive.copy(entry.baseEmissive).lerp(tmpEmissive, Math.min(1, lt * 1.15));
+        entry.mat.emissive.copy(entry.baseEmissive).lerp(tmpEmissive, Math.min(1, lt * 0.72));
         entry.mat.emissiveIntensity = entry.baseEmissiveIntensity + emitInt * entry.emissiveScale;
       } else {
         entry.mat.emissive.copy(entry.baseEmissive);

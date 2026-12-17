@@ -362,7 +362,7 @@ export const ENDLESS_LEVEL_CONFIG: LevelConfig = {
   timeLimitSec: 0,
   hasStartCountdown: true,
   isTutorial: false,
-  baseSpeed: 11.8,
+  baseSpeed: 11.2,
   vendorBaseSpeed: 14.0,
   stallSpacing: 15.2,
   patrolCount: 3,
