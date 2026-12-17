@@ -144,7 +144,7 @@ export class WallRhythmHud {
     this.root.className = `wall-rhythm${mobile ? ' wall-rhythm-mobile' : ''}${tutorialMode ? ' wall-rhythm-tutorial' : ''}`;
     this.root.dataset.qa = 'wall-rhythm';
     const help = buildHelpText(tutorialMode, mobile, initialDevice, dropHintKey);
-    this.root.innerHTML = `<div class="wr-cue"></div><div class="wr-board"><div class="wr-head"><b>${hudIconHtml('bolt')} ${L('墙头节拍', 'WALL BEAT')}</b><span>${help}</span><strong></strong></div><div class="wr-rail"><i class="wr-line"></i></div></div>`;
+    this.root.innerHTML = `<div class="wr-cue" role="status" aria-live="polite" aria-atomic="true"></div><div class="wr-board"><div class="wr-head"><b>${hudIconHtml('bolt')} ${L('墙头节拍', 'WALL BEAT')}</b><span>${help}</span><strong></strong></div><div class="wr-rail"><i class="wr-line"></i></div></div>`;
     this.rail = this.root.querySelector('.wr-rail')!;
     this.cue = this.root.querySelector('.wr-cue')!;
     this.counter = this.root.querySelector('.wr-head strong')!;
@@ -295,11 +295,13 @@ export class WallRhythmHud {
       text = waitPromptForKey(next.key, this.device, next.special, this.keyHints);
       state = 'wait';
     } else if (ropePhase === 'holding' && holdingIndex >= 0 && notes[holdingIndex]) {
-      const dir = notes[holdingIndex].key === 'right' ? '→' : '←';
+      const heldKey = notes[holdingIndex].key;
+      const dir = heldKey === 'right' ? (this.keyHints?.right ?? '→') : (this.keyHints?.left ?? '←');
       text = L(`按住 ${dir} 滑行中…`, `HOLD ${dir}…`);
       state = 'cross';
     } else if (ropePhase === 'await_jump') {
-      text = L('松手点 ↑ 越床单！', 'TAP ↑ HOP SHEET!');
+      const upK = this.keyHints?.up ?? '↑';
+      text = L(`松手点 ${upK} 越床单！`, `TAP ${upK} HOP SHEET!`);
       state = 'rope_up';
     } else if (time < this.responseUntil) {
       text = this.response;
@@ -311,11 +313,12 @@ export class WallRhythmHud {
       text = L('开始！', 'GO!');
       state = 'go';
     } else if (next?.special === 'cross' && time >= next.time - 0.68) {
-      const dir = next.key === 'right' ? '→' : '←';
+      const dir = next.key === 'right' ? (this.keyHints?.right ?? '→') : (this.keyHints?.left ?? '←');
       text = L(`长按 ${dir} 滑绳跨街！`, `HOLD ${dir} CROSS!`);
       state = 'cross';
     } else if (next?.special === 'rope_up' && time >= next.time - 0.45) {
-      text = L('松手点 ↑ 越床单！', 'TAP ↑ HOP SHEET!');
+      const upK = this.keyHints?.up ?? '↑';
+      text = L(`松手点 ${upK} 越床单！`, `TAP ${upK} HOP SHEET!`);
       state = 'rope_up';
     } else {
       text = '';

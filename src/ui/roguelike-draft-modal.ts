@@ -62,6 +62,7 @@ export class RoguelikeDraftOverlay {
     parent.append(this.root);
 
     this.card = this.root.querySelector<HTMLDivElement>('[data-role="draft-card"]')!;
+    this.card.tabIndex = -1;
     this.titleEl = this.root.querySelector<HTMLHeadingElement>('[data-role="draft-title"]')!;
     this.subEl = this.root.querySelector<HTMLParagraphElement>('[data-role="draft-sub"]')!;
     this.evoHintEl = this.root.querySelector<HTMLDivElement>('[data-role="draft-evo-pill"]')!;
@@ -88,10 +89,11 @@ export class RoguelikeDraftOverlay {
     this.activeStacks = { ...(state.activeStacks ?? {}) };
     this.focusedIndex = this.choices.length > 0 ? 0 : -1;
     this.visible = true;
-    this.renderChoices();
-    this.syncFocusVisual(false);
+    this.optionsEl.dataset.inputMode = 'keyboard';
     this.applyLocale();
+    this.syncFocusVisual(false);
     this.root.classList.remove('hidden');
+    this.card.focus({ preventScroll: true });
     retryBrokenImages(this.root);
     this.handlers.onVisibilityChange?.();
   }
@@ -101,6 +103,12 @@ export class RoguelikeDraftOverlay {
     this.visible = false;
     this.root.classList.add('hidden');
     this.handlers.onVisibilityChange?.();
+  }
+
+  dispose(): void {
+    this.close();
+    window.removeEventListener('keydown', this.handleWindowKeydown);
+    this.root.remove();
   }
 
   applyLocale(): void {
@@ -141,6 +149,7 @@ export class RoguelikeDraftOverlay {
   handleGamepadAction(action: 'left' | 'right' | 'up' | 'down' | 'confirm' | 'back'): boolean {
     if (!this.visible || this.optionBtns.length === 0) return false;
     if (action === 'left' || action === 'up') {
+      this.optionsEl.dataset.inputMode = 'keyboard';
       this.focusedIndex =
         this.focusedIndex < 0
           ? this.optionBtns.length - 1
@@ -149,6 +158,7 @@ export class RoguelikeDraftOverlay {
       return true;
     }
     if (action === 'right' || action === 'down') {
+      this.optionsEl.dataset.inputMode = 'keyboard';
       this.focusedIndex = this.focusedIndex < 0 ? 0 : (this.focusedIndex + 1) % this.optionBtns.length;
       this.syncFocusVisual();
       return true;
@@ -231,13 +241,17 @@ export class RoguelikeDraftOverlay {
         </div>
       `;
       btn.addEventListener('click', () => this.selectCard(card.id));
-      btn.addEventListener('pointerenter', () => {
+      const onPointerActive = (): void => {
+        this.optionsEl.dataset.inputMode = 'pointer';
         if (this.focusedIndex !== idx) {
           this.focusedIndex = idx;
           this.syncFocusVisual(false);
         }
-      });
+      };
+      btn.addEventListener('pointerenter', onPointerActive);
+      btn.addEventListener('pointermove', onPointerActive);
       btn.addEventListener('focus', () => {
+        this.optionsEl.dataset.inputMode = 'keyboard';
         this.focusedIndex = idx;
         this.syncFocusVisual(false);
       });

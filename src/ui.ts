@@ -1685,7 +1685,7 @@ export class GameUiController {
           <div class="settings-row">
             <span class="settings-label-wrap">
               <span class="settings-label" data-role="settings-touch-mode-label">屏幕触控按键</span>
-              <span class="settings-desc" data-role="settings-touch-mode-desc">自动模式下将在触屏设备或窄竖屏视口展示虚拟按键</span>
+              <span class="settings-desc" data-role="settings-touch-mode-desc">自动模式下仅在触屏或窄竖屏显示虚拟键</span>
             </span>
             <button type="button" class="settings-lang-pill" data-qa="settings-touch-mode-toggle">
               <span data-role="settings-touch-mode-val">自动</span>
@@ -3788,7 +3788,7 @@ export class GameUiController {
     const touchModeDesc = this.settingsModal.querySelector<HTMLElement>('[data-role="settings-touch-mode-desc"]');
     if (touchModeDesc) {
       touchModeDesc.textContent = L(
-        '自动模式下将在触屏设备或窄竖屏视口展示虚拟按键',
+        '自动模式下仅在触屏或窄竖屏显示虚拟键',
         'Show soft-clay virtual buttons automatically on touch or narrow portrait screens',
       );
     }
@@ -6808,7 +6808,7 @@ export class GameUiController {
     this.wantedPoster?.close();
     this.familyNest.close();
     this.pregameBlindbox?.dispose();
-    this.roguelikeDraft?.close();
+    this.roguelikeDraft?.dispose();
     this.dailySpecialModal?.close();
     this.electricWallDropBar.remove();
     this.clearModal.remove();

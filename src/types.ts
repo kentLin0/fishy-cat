@@ -400,6 +400,23 @@ export interface GameProbeSnapshot {
     }>;
     activeNetWarnings?: number;
     activeLandedNets?: number;
+    activePursuers?: Array<{
+      x: number;
+      z: number;
+      mode: string;
+    }>;
+    upcomingNets?: Array<{
+      x: number;
+      z: number;
+      rx: number;
+      rz: number;
+      state: 'windup' | 'landed';
+    }>;
+    upcomingCatnips?: Array<{
+      x: number;
+      z: number;
+    }>;
+    bossChargeLaneX?: number;
     netCounters?: number;
     netHits?: number;
     isBossLevel?: boolean;

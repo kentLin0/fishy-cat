@@ -149,14 +149,14 @@
 #game .home-wood-icon-btn:focus-visible::before {
   content: '';
   position: absolute;
-  inset: -5px;
+  inset: -3px;
   border-radius: 50%;
-  border: 3.5px solid #ffffff;
+  border: 2.5px solid #ffffff;
   background: rgba(255, 224, 96, 0.34);
   box-shadow:
-    0 0 0 3.5px #ffbe26,
-    0 0 0 6.5px #4a2408,
-    0 10px 24px rgba(24, 12, 2, 0.58);
+    0 0 0 2.5px #ffbe26,
+    0 0 0 4.5px #4a2408,
+    0 8px 20px rgba(24, 12, 2, 0.52);
   pointer-events: none;
   z-index: 0;
 }
@@ -177,7 +177,7 @@
 .home-icon-tag {
   position: absolute;
   left: 50%;
-  top: calc(100% + 12px);
+  top: calc(100% + 17px);
   bottom: auto;
   transform: translateX(-50%);
   padding: 2px 9px;
@@ -1847,24 +1847,24 @@ html[data-lang='en'] .rank-wood-shell .rank-tab {
 }
 
 #ui-stage[data-orientation='portrait'] .home-fish-badge {
-  width: 274px;
+  width: 252px;
 }
 
 #ui-stage[data-orientation='portrait'] .home-fish-badge-val {
-  font-size: 50px;
+  font-size: 46px;
 }
 
 #ui-stage[data-orientation='portrait'] .home-corner-actions {
-  gap: 16px;
+  gap: 14px;
 }
 
 #ui-stage[data-orientation='portrait'] .home-wood-icon-btn {
-  width: 122px;
-  height: 122px;
+  width: 116px;
+  height: 116px;
 }
 
 #ui-stage[data-orientation='portrait'] .home-icon-tag {
-  top: calc(100% + 12px);
+  top: calc(100% + 14px);
   bottom: auto;
   font-size: 22px;
   padding: 3px 14px;
@@ -1896,6 +1896,8 @@ html[data-lang='en'] .rank-wood-shell .rank-tab {
 }
 
 #ui-stage[data-orientation='portrait'] .mode3d-badge.is-endless {
+  top: 18.2%;
+  left: calc(var(--mc-badge-left, 14%) + 4px);
   font-size: 20px;
   padding: 5px 13px;
 }
@@ -2171,11 +2173,11 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .rank-wood-shell .ra
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .home-fish-badge {
-  width: 356px;
+  width: 308px;
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .home-fish-badge-val {
-  font-size: 62px;
+  font-size: 54px;
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .home-player-pill {
@@ -2195,18 +2197,18 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .rank-wood-shell .ra
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .home-corner-actions {
-  gap: 14px;
-  padding-right: 26px;
+  gap: 12px;
+  padding-right: 18px;
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .home-wood-icon-btn,
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .home-wood-circle-btn {
-  width: max(142px, var(--touch-min-design-px, 142px));
-  height: max(142px, var(--touch-min-design-px, 142px));
+  width: max(132px, var(--touch-min-design-px, 132px));
+  height: max(132px, var(--touch-min-design-px, 132px));
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .home-icon-tag {
-  top: calc(100% + 12px);
+  top: calc(100% + 14px);
   bottom: auto;
   font-size: 26px;
   padding: 4px 16px;
@@ -2241,6 +2243,8 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .rank-wood-shell .ra
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .mode3d-badge.is-endless {
+  top: 18.4%;
+  left: calc(var(--mc-badge-left, 14%) + 4px);
   font-size: 22px;
   padding: 5px 14px;
 }

@@ -869,6 +869,7 @@ export class CatGoingOutGame {
     tickSeconds: number;
     cursor: number;
     time: number;
+    travelTime: number;
     wallStartZ: number;
     wallCruiseSpeed: number;
     extraSprintZ: number;
@@ -4191,6 +4192,7 @@ export class CatGoingOutGame {
 
     this.onWall = true;
     this.wallSide = side;
+    this.floatScore.hide();
     this.electricWallDashActive = false;
     this.electricWallDashTimer = 0;
     const climbPerk = getCatDefinition(this.activeCatId).perk;
@@ -4258,6 +4260,7 @@ export class CatGoingOutGame {
       tickSeconds,
       cursor: 0,
       time: 0,
+      travelTime: 0,
       wallStartZ,
       wallCruiseSpeed,
       extraSprintZ: 0,
@@ -7568,14 +7571,21 @@ export class CatGoingOutGame {
     }
 
     // 4. 沿 -Z 推进猫咪位置与镜头滚动基准
-    if (this.onWall && this.wallRun && !this.transitionActive && !this.electrocuted) {
+    if (this.onWall && this.wallRun && !this.electrocuted) {
       // 前 4 拍确定性对齐静态横栏；越过全部障碍进入最后加速阶段后平稳叠加 0.38x 冲刺距离冲向下墙
       const run = this.wallRun;
       if (this.isWallTailSprintActive()) {
         run.extraSprintZ += run.wallCruiseSpeed * 0.38 * dt;
       }
-      const targetZ = run.wallStartZ - run.wallCruiseSpeed * Math.max(0, run.time) - run.extraSprintZ;
-      const wallDz = Math.max(0, this.catZ - targetZ);
+      // 从起跳起连续推进，逐帧吸收音频输出延迟，避免落到墙头时突然倒退。
+      // 判拍仍直接读取 run.time。教学慢放和等键停顿按谱面逐帧走。
+      const beatTime = Math.max(0, run.time);
+      const travel = run.tutorialMode || run.guidePauseKind !== 'none'
+        ? beatTime
+        : THREE.MathUtils.damp(run.travelTime + realDt, beatTime, 18, realDt);
+      run.travelTime = Math.max(run.travelTime, travel);
+      const targetZ = run.wallStartZ - run.wallCruiseSpeed * run.travelTime - run.extraSprintZ;
+      const wallDz = this.catZ - targetZ;
       this.catZ = targetZ;
       this.distance += wallDz;
       if (this.catZ < this.cameraAnchorZ) {
@@ -9262,7 +9272,8 @@ export class CatGoingOutGame {
     const remaining = this.transitionActive ? this.transitionDuration - this.transitionTimer
       : this.wallRun ? Math.max(0, this.wallRun.jumpApexAt + this.wallRun.jumpFallDuration - this.wallRun.time) : 0;
     const airborne = remaining > 0;
-    this.gait.advance(this.catX - this.cat.root.position.x, this.catZ - this.cat.root.position.z,
+    const scale = this.cat.root.scale.x;
+    this.gait.advance((this.catX - this.cat.root.position.x) / scale, (this.catZ - this.cat.root.position.z) / scale,
       dt, this.catYaw + this.cat.root.rotation.y, remaining);
     const runCycle = this.gait.phase;
     this.updateSquashSpring(dt);
@@ -10519,6 +10530,37 @@ export class CatGoingOutGame {
           })),
         activeNetWarnings: this.netHazards.filter((n) => n.active && n.state === 'windup').length,
         activeLandedNets: this.netHazards.filter((n) => n.active && n.state === 'landed').length,
+        activePursuers: this.chasers
+          .filter((c) => c.mode !== 'settled' && (c.feverFallTimer ?? 0) <= 0 && (c.charmDazeTimer ?? 0) <= 0)
+          .sort((a, b) => a.z - b.z)
+          .slice(0, 6)
+          .map((c) => ({
+            x: Number(c.x.toFixed(2)),
+            z: Number(c.z.toFixed(2)),
+            mode: c.mode,
+          })),
+        upcomingNets: this.netHazards
+          .filter((n) => n.active && (n.state === 'windup' || n.state === 'landed') && n.z <= this.catZ + 3)
+          .slice(0, 4)
+          .map((n) => ({
+            x: Number(n.x.toFixed(2)),
+            z: Number(n.z.toFixed(2)),
+            rx: Number(n.radiusX.toFixed(2)),
+            rz: Number(n.radiusZ.toFixed(2)),
+            state: n.state as 'windup' | 'landed',
+          })),
+        upcomingCatnips: this.catnipPots
+          .filter((p) => p.active && p.z <= this.catZ + 1.5 && p.z >= this.catZ - 26)
+          .sort((a, b) => b.z - a.z)
+          .slice(0, 3)
+          .map((p) => ({
+            x: Number(p.x.toFixed(2)),
+            z: Number(p.z.toFixed(2)),
+          })),
+        bossChargeLaneX:
+          this.bossActive && this.bossAttack === 'charge' && (this.bossState === 'windup' || this.bossState === 'strike')
+            ? Number(this.bossChargeLaneX.toFixed(2))
+            : undefined,
         netCounters: this.netCounters,
         netHits: this.netHits,
         isBossLevel: Boolean(cfg.isBossLevel),

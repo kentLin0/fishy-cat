@@ -153,7 +153,7 @@
   box-shadow: 0 0 0 6px rgba(255, 224, 96, 0.78), 0 0 26px rgba(255, 196, 48, 0.95), inset 0 -6px 0 #0002;
 }
 .wr-cue {
-  position: absolute; bottom: calc(100% + 10px); width: 100%;
+  position: absolute; bottom: calc(100% + 22px); width: 100%;
   display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: nowrap;
   font-family: var(--ui-font-art); font-size: 46px; font-weight: 700; line-height: 1.08;
   letter-spacing: 2px;
@@ -163,9 +163,9 @@
 }
 .wr-cue[data-state="ready"] { color: #ffe19a; }
 .wr-cue[data-state="go"] {
-  color: #9ef1d2; font-size: 86px;
-  -webkit-text-stroke: 12px #1f4f3f; paint-order: stroke fill;
-  text-shadow: 0 6px 0 #1f4f3f, 0 0 22px rgba(158, 241, 210, 0.65);
+  color: #9ef1d2; font-size: 68px;
+  -webkit-text-stroke: 10px #1f4f3f; paint-order: stroke fill;
+  text-shadow: 0 5px 0 #1f4f3f, 0 0 20px rgba(158, 241, 210, 0.65);
 }
 .wr-cue[data-state="wait"] {
   color: #fff6b8; font-size: 58px;

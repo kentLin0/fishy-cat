@@ -8160,7 +8160,7 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .result-stage-title 
 }
 
 #ui-stage[data-orientation='portrait'] .clear-actions-row {
-  margin-top: -80px;
+  margin-top: -4px;
   gap: 24px;
 }
 
@@ -9802,6 +9802,11 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .result-primary-anch
   text-overflow: ellipsis;
 }
 
+html[data-lang='en'] .wanted-mini-medal .medal-lbl {
+  font-size: 13px;
+  letter-spacing: -0.1px;
+}
+
 .wanted-fun-pill {
   display: flex;
   align-items: center;
@@ -9834,11 +9839,15 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .result-primary-anch
   line-height: 1.28;
 }
 
+html[data-lang='en'] .wanted-fun-txt {
+  font-size: 13.5px;
+}
+
 .wanted-fun-txt span,
 .wanted-fun-txt b {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  text-align: left;
+  line-height: 1.24;
 }
 
 .wanted-fun-txt b {
@@ -10160,7 +10169,7 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .result-primary-anch
     drop-shadow(0 16px 22px rgba(8, 4, 1, 0.52));
 }
 
-.draft-option-btn.viral-codex-card:hover,
+.draft-options:not([data-input-mode='keyboard']) .draft-option-btn.viral-codex-card:hover,
 .blindbox-cards-row.is-revealed-row .blindbox-slot.is-selectable:hover {
   z-index: 6;
   transform: translateY(-8px) scale(1.06);
@@ -10834,9 +10843,9 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .result-primary-anch
   bottom: calc(52px + env(safe-area-inset-bottom, 0px));
 }
 
-/* 手机竖屏普通上墙时存在底部十字 D-Pad，按钮置于节拍面板上方安全区，零重叠且单指可点 */
+/* 手机竖屏普通上墙时存在底部十字 D-Pad，按钮置于 .wr-cue 上方安全净空区，零重叠且单指可点 */
 #ui-stage[data-orientation='portrait'] .electric-wall-drop-bar.is-standard-wall {
-  bottom: calc(var(--portrait-wall-rhythm-bottom, 740px) + 236px);
+  bottom: calc(var(--portrait-wall-rhythm-bottom, 740px) + 296px);
 }
 
 #ui-stage[data-orientation='portrait'] .electric-wall-drop-btn {

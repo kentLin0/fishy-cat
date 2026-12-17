@@ -1636,7 +1636,7 @@ test('V13 回归：热身期阴影提前降档、墙头胶囊与无障碍文本�
   const gameJson = JSON.parse(fsMod.readFileSync(pathMod.join(rootDir, 'configs/game.json'), 'utf8'));
   const levelsSrc = fsMod.readFileSync(pathMod.join(rootDir, 'src/levels.ts'), 'utf8');
   const gameSrc = fsMod.readFileSync(pathMod.join(rootDir, 'src/game.ts'), 'utf8');
-  assert.match(yuziSrc, /whiten \* 0\.28/, 'applyLightning 必须收敛混合强度保留猫脸条纹');
+  assert.match(yuziSrc, /whiten \* 0\.(1[0-9]|2[0-8])/, 'applyLightning 必须收敛混合强度保留猫脸条纹');
   assert.doesNotMatch(yuziSrc, /whiten \* 0\.65/, 'applyLightning 不得使用过曝 0.65 洗白毛发');
   assert.equal(gameJson.lateralSpeed, 11.8, 'configs/game.json 横向移速须平滑提升至 11.8');
   assert.match(levelsSrc, /ENDLESS_LEVEL_CONFIG[\s\S]*baseSpeed:\s*11\.2\b/, '无尽初始 baseSpeed 须微调至 11.2 缓和前 20 秒节奏');
@@ -1644,4 +1644,49 @@ test('V13 回归：热身期阴影提前降档、墙头胶囊与无障碍文本�
   assert.match(gameSrc, /fogNear:\s*74[\s\S]*fogFar:\s*156/, '日间场景雾距必须适度推远至 74..156m');
   assert.match(gameSrc, /'crumb',\s*10,\s*\{\s*ring:\s*true/, 'Boss 震荡波起波瞬间须带碎石尘粒爆发');
   assert.match(gameSrc, /wallDustTimer/, '墙头常规奔跑须定期生成爪下微尘');
+});
+
+test('V14 回归：上墙清飘字与竖屏净空隔离、英文通缉令防裁切、顶栏焦环防压胶囊、肉鸽单卡互斥与电墙纹路保护', async () => {
+  const fsMod = await import('node:fs');
+  const pathMod = await import('node:path');
+  const rootDir = pathMod.resolve(fileURLToPath(new URL('..', import.meta.url)));
+
+  const gameSrc = fsMod.readFileSync(pathMod.join(rootDir, 'src/game.ts'), 'utf8');
+  const wallTs = fsMod.readFileSync(pathMod.join(rootDir, 'src/ui/wall-rhythm.ts'), 'utf8');
+  const wallCss = fsMod.readFileSync(pathMod.join(rootDir, 'src/ui/wall-rhythm.css'), 'utf8');
+  const styleCss = fsMod.readFileSync(pathMod.join(rootDir, 'src/style.css'), 'utf8');
+  const homeCss = fsMod.readFileSync(pathMod.join(rootDir, 'src/ui/home-rank-3d.css'), 'utf8');
+  const wantedTs = fsMod.readFileSync(pathMod.join(rootDir, 'src/ui/wanted-poster.ts'), 'utf8');
+  const draftTs = fsMod.readFileSync(pathMod.join(rootDir, 'src/ui/roguelike-draft-modal.ts'), 'utf8');
+  const uiTs = fsMod.readFileSync(pathMod.join(rootDir, 'src/ui.ts'), 'utf8');
+  const yuziSrc = fsMod.readFileSync(pathMod.join(rootDir, 'src/yuzi-glb.ts'), 'utf8');
+
+  // 1. 手机竖屏上墙三层叠字隔离与节拍压框修复 + 读屏 aria-live
+  assert.match(gameSrc, /this\.onWall\s*=\s*true;\s*\r?\n\s*this\.wallSide\s*=\s*side;\s*\r?\n\s*this\.floatScore\.hide\(\);/, 'enterWall 必须清场地面残留 3D 飘字');
+  assert.match(wallCss, /\.wr-cue\s*\{[^}]*bottom:\s*calc\(100%\s*\+\s*22px\)/s, '.wr-cue 必须抬升至 +22px 消除压框');
+  assert.match(wallCss, /\.wr-cue\[data-state="go"\]\s*\{[^}]*font-size:\s*68px/s, 'go 态字号须收敛至 68px 防止高字压入面板');
+  assert.match(styleCss, /#ui-stage\[data-orientation='portrait'\]\s+\.electric-wall-drop-bar\.is-standard-wall\s*\{[^}]*296px\)/s, '竖屏普通上墙下墙钮须升至 +296px 远离 .wr-cue');
+  assert.match(wallTs, /role="status"\s+aria-live="polite"\s+aria-atomic="true"/, '.wr-cue 必须携带 aria-live 无障碍状态区');
+  assert.match(wallTs, /this\.keyHints\?\.up\s*\?\?\s*'↑'/, '墙头晾衣绳提示分支须跟随自定义改键');
+
+  // 2. 英文通缉令防裁切与竖屏结算下墙安全边距
+  assert.match(wantedTs, /Counters \/ KOs/, '英文通缉令反制项标签须精简为 Counters / KOs');
+  assert.match(wantedTs, /kitten feed/, '英文通缉令喂食提示须精简为 kitten feed 且前后端一致');
+  assert.doesNotMatch(wantedTs, /Counters \/ Knock|kitten rations/, '不得保留导致裁切的超长英文统计措辞');
+  assert.match(styleCss, /#ui-stage\[data-orientation='portrait'\]\s+\.clear-actions-row\s*\{[^}]*margin-top:\s*-4px/s, '竖屏过关行动条不得上拽遮挡连偷赏金标签');
+
+  // 3. 首页顶栏圆形焦环间距 & 手机端间距扩容
+  assert.match(homeCss, /#game\s+\.home-wood-icon-btn:focus-visible::before\s*\{[^}]*inset:\s*-3px;/s, '顶栏按钮焦环外延须收敛避免切入下方文字胶囊');
+  assert.match(homeCss, /\.home-icon-tag\s*\{[^}]*top:\s*calc\(100%\s*\+\s*17px\)/s, '桌面端 .home-icon-tag 须保留足够向下间距');
+  assert.match(homeCss, /#game\[data-platform='mobile'\]\s+#ui-stage\[data-orientation='portrait'\]\s+\.home-fish-badge\s*\{[^}]*width:\s*308px/s, '移动竖屏鱼篮条须瘦身给图标行腾出安全净空');
+
+  // 4. 肉鸽单卡互斥、focus 焦点域与 dispose() 资源清理 + 设置文案收行
+  assert.match(draftTs, /dataset\.inputMode\s*=\s*'keyboard'/, '肉鸽弹窗须维护键盘/指针输入模式互斥状态');
+  assert.match(draftTs, /dispose\(\):\s*void/, 'RoguelikeDraftOverlay 须提供 dispose() 解绑全局键盘监听');
+  assert.match(uiTs, /this\.roguelikeDraft\?\.dispose\(\)/, 'ui.ts dispose() 须释放 roguelikeDraft 全局监听');
+  assert.match(styleCss, /\.draft-options:not\(\[data-input-mode='keyboard'\]\)\s+\.draft-option-btn\.viral-codex-card:hover/, '键盘模式时须抑制 hover 抬升防止双卡同亮');
+
+  // 5. 电墙冲刺进一步减弱洗白以保橘猫五官与虎斑
+  assert.match(yuziSrc, /whiten \* 0\.14/, 'applyLightning 须将底色混白降至 0.14 清晰保留猫脸特征');
+  assert.match(yuziSrc, /lt \* 0\.56/, 'applyLightning 自发光混合系数须收敛至 0.56');
 });

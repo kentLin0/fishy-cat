@@ -429,13 +429,13 @@ export function createYuziGlbCatRig(mats: MaterialLibrary, catId: GlbCatId = 'yu
     const lt = Math.max(0, Math.min(1, rawLt));
     const whiten = Math.pow(lt, 1.25);
     const emitInt =
-      Math.pow(lt, 1.9) * (catId === 'fantuan' ? 0.14 : catId === 'yunduo' ? 0.28 : 0.52);
+      Math.pow(lt, 1.9) * (catId === 'fantuan' ? 0.12 : catId === 'yunduo' ? 0.22 : 0.34);
     tmpEmissive.copy(lightningColor);
 
     for (const entry of lightningMats) {
-      entry.mat.color.copy(entry.baseColor).lerp(lightningColor, whiten * 0.28);
+      entry.mat.color.copy(entry.baseColor).lerp(lightningColor, whiten * 0.14);
       if (emitInt > 0.004) {
-        entry.mat.emissive.copy(entry.baseEmissive).lerp(tmpEmissive, Math.min(1, lt * 0.72));
+        entry.mat.emissive.copy(entry.baseEmissive).lerp(tmpEmissive, Math.min(1, lt * 0.56));
         entry.mat.emissiveIntensity = entry.baseEmissiveIntensity + emitInt * entry.emissiveScale;
       } else {
         entry.mat.emissive.copy(entry.baseEmissive);
@@ -476,13 +476,7 @@ export function createYuziGlbCatRig(mats: MaterialLibrary, catId: GlbCatId = 'yu
     tailRestRotX: [],
     snakeBody,
     legs: dummyLegs,
-    // 生产网格归一化后，四块肉垫底面顶点的中心。
-    paws: new CatPawRig(bodyGroup, { fl, fr, bl, br }, {
-      fl: new THREE.Vector3(-0.170093, 0, -0.349649),
-      fr: new THREE.Vector3(0.175952, 0.000382, -0.346009),
-      bl: new THREE.Vector3(-0.185544, 0.002387, 0.300542),
-      br: new THREE.Vector3(0.171247, 0.002482, 0.304858),
-    }),
+    paws: new CatPawRig(bodyGroup, { fl, fr, bl, br }, prototype.soles),
     ...mouthItems,
     stunGroup,
     boostTrail,

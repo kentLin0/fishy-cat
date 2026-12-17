@@ -221,7 +221,7 @@ export function formatWantedLeaderboardCopy(
   if (!evalResult.qualified) {
     return {
       topZh: hasFeedHint ? `${boardZh} · 本局未上榜（够奶猫吃 ${feedDays} 天）` : `${boardZh} · 本局未上榜`,
-      topEn: hasFeedHint ? `${boardEn} · Unranked (${feedDays}d kitten rations)` : `${boardEn} · Unranked`,
+      topEn: hasFeedHint ? `${boardEn} · Unranked (${feedDays}d kitten feed)` : `${boardEn} · Unranked`,
       bottomZh:
         evalResult.tab === 'endless'
           ? '带回至少 1 条鲜鱼即可登上排行榜！'
@@ -237,7 +237,7 @@ export function formatWantedLeaderboardCopy(
     ? `${boardZh} · 第 ${evalResult.rank} 名（够奶猫吃 ${feedDays} 天）`
     : `${boardZh} · 第 ${evalResult.rank} 名`;
   const topEn = hasFeedHint
-    ? `${boardEn} · Rank #${evalResult.rank} (${feedDays}d kitten rations)`
+    ? `${boardEn} · Rank #${evalResult.rank} (${feedDays}d kitten feed)`
     : `${boardEn} · Rank #${evalResult.rank}`;
 
   if (evalResult.rank <= 1) {
@@ -641,7 +641,7 @@ export class WantedPosterOverlay {
     this.closeBtn.setAttribute('aria-label', L('关闭', 'Close'));
     this.statFishLblEl.textContent = L('本局带回鲜鱼', 'Fish Banked');
     this.statHaulLblEl.textContent = L('最高单趟狂偷', 'Best Haul');
-    this.statCounterLblEl.textContent = L('果蔬反制/撞飞', 'Counters / Knock');
+    this.statCounterLblEl.textContent = L('果蔬反制/撞飞', 'Counters / KOs');
     this.statTimeLblEl.textContent = L('街巷作案耗时', 'Clear Time');
 
     if (this.lastInput) {
@@ -1032,7 +1032,7 @@ export class WantedPosterOverlay {
         row: 1,
         img: orangeImg,
         val: meta.counterVal,
-        lbl: isEn ? 'Counters / Knock' : '果蔬反制/撞飞',
+        lbl: isEn ? 'Counters / KOs' : '果蔬反制/撞飞',
       },
       {
         col: 1,
