@@ -547,19 +547,19 @@ const TIME_OF_DAY_PRESETS: Record<TimeOfDayKey, TimeOfDayPreset> = {
     sky: '#221f42',
     fogNear: 48,
     fogFar: 116,
-    hemiSky: '#6876b8',
-    hemiGround: '#262340',
-    hemiIntensity: 0.62,
-    sunColor: '#d8e4ff',
-    sunIntensity: 1.10,
-    sunOffset: [-14, 22, 16],
-    fillColor: '#9eb6ee',
-    fillIntensity: 0.34,
+    hemiSky: '#7482c4',
+    hemiGround: '#404870',
+    hemiIntensity: 0.86,
+    sunColor: '#dce6ff',
+    sunIntensity: 1.06,
+    sunOffset: [4, 28, 16],
+    fillColor: '#a8bef4',
+    fillIntensity: 0.54,
     windowEmissive: '#ffc658',
     windowIntensity: 2.95,
-    lanternColor: '#ffe596',
-    lanternEmissive: '#ff852e',
-    lanternIntensity: 3.6,
+    lanternColor: '#fffbe6',
+    lanternEmissive: '#ffd56a',
+    lanternIntensity: 4.8,
   },
 };
 
@@ -601,6 +601,7 @@ export class CatGoingOutGame {
   private readonly duskLawnCol = new THREE.Color('#66737a');
   private readonly duskCanopyCol = new THREE.Color('#75808a');
   private readonly duskStreetCol = new THREE.Color('#7081a8');
+  private readonly duskStoneCol = new THREE.Color('#97a7cc');
   private readonly dayCurbCol = new THREE.Color('#e4dfd0');
   private readonly duskCurbCol = new THREE.Color('#7887a8');
   private readonly dayCloudCol = new THREE.Color('#fbf9f0');
@@ -1065,6 +1066,7 @@ export class CatGoingOutGame {
   // 第一关交互式实操引导状态机
   private guideState: GuidePromptState = { ...EMPTY_GUIDE };
   private choiceRemaining = 0;
+  private wallDropGuideCooldown = 0;
   private guideTimeScale = 1;
   private peddlerCueTimer = 0;
   private goldenRushTriggered = false;
@@ -1786,6 +1788,7 @@ export class CatGoingOutGame {
     this.mats.glowWarmPalette.emissiveIntensity = windowIntensity * 1.1;
     this.mats.yardGrass.color.copy(this.dayWhiteCol).lerp(this.duskLawnCol, nf);
     this.mats.streetSurface.color.copy(this.dayWhiteCol).lerp(this.duskStreetCol, nf);
+    this.mats.stonePalette.color.copy(this.dayWhiteCol).lerp(this.duskStoneCol, nf);
     this.mats.curb.color.copy(this.dayCurbCol).lerp(this.duskCurbCol, nf);
     this.mats.canopyPalette.color.copy(this.dayWhiteCol).lerp(this.duskCanopyCol, nf);
     this.mats.cloud.color.copy(this.dayCloudCol).lerp(this.duskCloudCol, nf);
@@ -3648,6 +3651,7 @@ export class CatGoingOutGame {
     this.wallElectricArcs.update('none', 0, 0, this.reducedMotion || this.reduceFlashing);
     this.outrageRing.update(false, 0, 0, this.outrageAggroRadius, 0, 1, this.reducedMotion || this.reduceFlashing);
     this.perfectDashTimer = 0;
+    this.wallDropGuideCooldown = 0;
     this.shockedThisRun = false;
     this.applyTimeOfDayLighting(true);
     this.caught = false;
@@ -4289,7 +4293,14 @@ export class CatGoingOutGame {
     this.spawnBurst(this.catX, this.catY + 0.35, this.catZ, 'boost', 7);
     this.spawnBurst(this.catX, this.catY + 0.06, this.catZ, 'dust', 6, { ring: true, sizeScale: 0.85 });
     this.syncControlsForState();
+    this.updateTutorialGuide(0);
     this.emitHud();
+  }
+
+  private resolveWallDropHintKey(): string {
+    if (this.input.isTouchUiVisible?.()) return '↓';
+    const probe = this.input as { getWallDropPromptKey?: () => string };
+    return probe.getWallDropPromptKey?.() || '↓ / S';
   }
 
   private scheduleWallElectrifyOnDepart(departedSide: WallSide): void {
@@ -4425,6 +4436,7 @@ export class CatGoingOutGame {
     this.scheduleWallElectrifyOnDepart(departedSide);
     // 正常存鱼下墙给予短促落地衔接缓冲，避免刚送完鱼就被墙根保留的追兵瞬间拦截
     this.chaserHitGrace = Math.max(this.chaserHitGrace, 0.85);
+    this.wallDropGuideCooldown = 1.25;
     this.syncControlsForState();
     this.emitHud(delivery);
   }
@@ -4497,6 +4509,7 @@ export class CatGoingOutGame {
             'Wall beats incomplete — fish kept safely in mouth! Hit all beats to bank!',
           ),
       'boost',
+      true,
     );
   }
 
@@ -4907,26 +4920,39 @@ export class CatGoingOutGame {
       }
       run.cursor++;
       run.missCount++;
-      if (!run.tutorialMode && run.missCount === 1) {
-        this.audio.playStarLost();
-        run.hud.nudge(
-          performance.now() * 0.001,
-          L('漏拍！本次仅保鱼，按 ↓ 安全下墙', 'Missed! Fish safe — press ↓'),
-        );
-        this.floatScore.show(
-          L('漏拍·仅保鱼', 'MISSED · FISH SAFE'),
-          this.catX,
-          this.catY + 0.9,
-          this.catZ - 0.5,
-        );
-        this.emitToast(
-          L(
-            '漏拍啦！本次上墙仅保鱼，随时按 ↓ 安全下墙',
-            'Missed beat — fish still safe! Press ↓ anytime to drop',
-          ),
-          'warn',
-          true,
-        );
+      if (!run.tutorialMode) {
+        const dropKey = this.resolveWallDropHintKey();
+        if (run.missCount === 1) {
+          this.audio.playStarLost();
+          run.hud.nudge(
+            performance.now() * 0.001,
+            L(`漏拍！本次仅保鱼，按 ${dropKey} 安全下墙`, `Missed! Fish safe — press ${dropKey}`),
+            1.45,
+            0.78,
+          );
+          this.floatScore.show(
+            L('漏拍·仅保鱼', 'MISSED · FISH SAFE'),
+            this.catX,
+            this.catY + 0.9,
+            this.catZ - 0.5,
+          );
+          this.emitToast(
+            L(
+              `漏拍啦！本次上墙仅保鱼，随时按 ${dropKey} 安全下墙`,
+              `Missed beat — fish still safe! Press ${dropKey} anytime to drop`,
+            ),
+            'warn',
+            true,
+          );
+        } else {
+          this.audio.playStarLost();
+          run.hud.nudge(
+            performance.now() * 0.001,
+            L(`再漏啦！按 ${dropKey} 随时保鱼下墙`, `Missed again! ${dropKey} drops safely`),
+            1.05,
+            0.45,
+          );
+        }
       }
     }
     if (run.cursor === previousCursor) return;
@@ -6267,7 +6293,12 @@ export class CatGoingOutGame {
 
   private emitToast(text: string, tone: ToastNotice['tone'], forceInPlay = false): void {
     this.toastSeq += 1;
-    this.callbacks.onToast({ id: forceInPlay ? -this.toastSeq : this.toastSeq, text, tone });
+    this.callbacks.onToast({
+      id: forceInPlay ? -this.toastSeq : this.toastSeq,
+      text,
+      tone,
+      priority: forceInPlay,
+    });
   }
 
   private currentStartCountdownValue(): number {
@@ -6586,6 +6617,9 @@ export class CatGoingOutGame {
     }
     if (this.autoSnatchCooldown > 0) {
       this.autoSnatchCooldown = Math.max(0, this.autoSnatchCooldown - realDt);
+    }
+    if (this.wallDropGuideCooldown > 0) {
+      this.wallDropGuideCooldown = Math.max(0, this.wallDropGuideCooldown - realDt);
     }
 
     // 若之前因 GLB 尚未加载完成而降级生成了程序化商贩/扫把，待模型解码后按节流自动无缝热替换
@@ -7156,7 +7190,9 @@ export class CatGoingOutGame {
       } else if (
         this.fishStolen >= 1 &&
         this.loot.bankedFish < this.currentLevelConfig.targetFish &&
-        this.tableLeapStage === 'none'
+        this.tableLeapStage === 'none' &&
+        !this.transitionActive &&
+        this.wallDropGuideCooldown <= 0
       ) {
         this.choiceRemaining = Math.max(0, this.choiceRemaining - realDt);
         step = 'chain_choice';
@@ -11658,7 +11694,11 @@ export class CatGoingOutGame {
     this.shake.add(0.45);
     this.spawnBurst(this.catX, WORLD_METRICS.WALL_TOP_Y + 0.35, this.catZ, 'star', 12);
     this.floatScore.show(L('震下墙头！', 'SLAMMED OFF!'), this.catX, WORLD_METRICS.WALL_TOP_Y + 1.2, this.catZ);
-    this.emitToast(L('总管一脚把你从墙头震下来了！跨晾衣绳或抓准时机起跳！', 'Boss shockwave slammed you off the wall!'), 'danger');
+    this.emitToast(
+      L('总管一脚把你从墙头震下来了！跨晾衣绳或抓准时机起跳！', 'Boss shockwave slammed you off the wall!'),
+      'danger',
+      true,
+    );
     this.syncControlsForState();
     this.hudDirty = true;
   }
@@ -11673,8 +11713,8 @@ export class CatGoingOutGame {
     const waveProgress = clamp(waveR / Math.max(0.1, this.bossWaveMaxRadius), 0, 1);
 
     this.bossShockwaveRig.torus.visible = true;
-    this.bossShockwaveRig.torus.position.set(this.bossWaveOriginX, 0.22, this.bossWaveOriginZ);
-    this.bossShockwaveRig.torus.scale.set(waveR, waveR, 2.1);
+    this.bossShockwaveRig.torus.position.set(this.bossWaveOriginX, 0.16, this.bossWaveOriginZ);
+    this.bossShockwaveRig.torus.scale.set(waveR, waveR, 1.25);
 
     this.bossShockwaveRig.innerRing.visible = true;
     this.bossShockwaveRig.innerRing.position.set(this.bossWaveOriginX, 0.06, this.bossWaveOriginZ);
@@ -11742,7 +11782,11 @@ export class CatGoingOutGame {
               this.shake.add(0.4);
               this.spawnBurst(this.catX, 0.7, this.catZ, 'star', 10);
               this.floatScore.show(lost ? L('震翻啦！', 'SHOCKED!') : L('震晕啦！', 'STUNNED!'), this.catX, 1.5, this.catZ);
-              this.emitToast(L('被总管跺地冲击波震翻！看准波环跳摊或上墙躲避！', 'Knocked down by Boss Shockwave! Jump or climb to dodge!'), 'danger');
+              this.emitToast(
+                L('被总管跺地冲击波震翻！看准波环跳摊或上墙躲避！', 'Knocked down by Boss Shockwave! Jump or climb to dodge!'),
+                'danger',
+                true,
+              );
               this.syncControlsForState();
               this.hudDirty = true;
             }
@@ -12200,7 +12244,8 @@ export class CatGoingOutGame {
           this.audio.playBossSweep();
           impulseSpringQuake(this.quakeState, -11.5, -0.36);
           this.shake.add(0.45);
-          this.spawnBurst(this.bossX, 0.14, this.bossZ - 0.35, 'dust', 18, { ring: true, speedScale: 1.25 });
+          this.spawnBurst(this.bossX, 0.14, this.bossZ - 0.35, 'dust', 8, { ring: true, speedScale: 1.05, sizeScale: 0.56 });
+          this.spawnBurst(this.bossX, 0.18, this.bossZ - 0.35, 'star', 10, { speedScale: 1.35, sizeScale: 0.72, color: '#ffbd4a' });
         } else {
           this.bossStateTimer = 0.25;
         }

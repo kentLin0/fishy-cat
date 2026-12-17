@@ -692,7 +692,7 @@ export class HomeLevelCarousel {
       if (sr.tutorialAutoThreeStars) {
         refs.starReqs.innerHTML = `${celebrationStarSvg('lv-req-star')}<span>${L('通关即满 3★', 'Clear = 3★')}</span>`;
       } else if (cfg.isBossLevel) {
-        refs.starReqs.innerHTML = `${celebrationStarSvg('lv-req-star')}<span>3★:</span><span class="lv-req-seg">${hudIconHtml('anger', 'lv-req-ico')}${cfg.bossMaxHp ?? 10}HP</span><span class="lv-req-sep">·</span><span class="lv-req-seg">${L(`丢≤${sr.maxFishLost}`, `Drop≤${sr.maxFishLost}`)}</span><span class="lv-req-sep">·</span><span class="lv-req-seg">${hudIconHtml('clock', 'lv-req-ico')}<${sr.maxClearTimeSec}s</span>`;
+        refs.starReqs.innerHTML = `${celebrationStarSvg('lv-req-star')}<span>3★:</span><span class="lv-req-seg">${L(`丢≤${sr.maxFishLost}`, `Drop≤${sr.maxFishLost}`)}</span><span class="lv-req-sep">·</span><span class="lv-req-seg">${hudIconHtml('clock', 'lv-req-ico')}<${sr.maxClearTimeSec}s</span>`;
       } else {
         refs.starReqs.innerHTML = `${celebrationStarSvg('lv-req-star')}<span>3★:</span><span class="lv-req-seg">${hudIconHtml('fish', 'lv-req-ico')}×${cfg.targetFish}</span><span class="lv-req-sep">·</span><span class="lv-req-seg">${L(`丢≤${sr.maxFishLost}`, `Drop≤${sr.maxFishLost}`)}</span><span class="lv-req-sep">·</span><span class="lv-req-seg">${hudIconHtml('clock', 'lv-req-ico')}${L(`剩≥${sr.minRemainingSec}s`, `≥${sr.minRemainingSec}s left`)}</span>`;
       }
@@ -700,7 +700,7 @@ export class HomeLevelCarousel {
 
       const prev = Math.max(1, cfg.level - 1);
       refs.lockHint.textContent = cfg.isBossLevel
-        ? L(`通关第 ${prev} 关解锁 · 无尽40s可提前战`, `Clear Lv.${prev} · Boss @40s Endless`)
+        ? L(`通关第 ${prev} 关解锁 · 无尽40s可提前战`, `Unlock after Lv.${prev} (or Boss in Endless)`)
         : L(`通关第 ${prev} 关解锁`, `Clear Lv.${prev} to unlock`);
 
       refs.slot.classList.toggle('is-cleared', cleared);

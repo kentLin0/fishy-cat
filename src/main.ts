@@ -1681,7 +1681,8 @@ function renderLoop(now: number): void {
   lastTs = now;
   if (renderQuality.sampleFrame(frameMs)) {
     applyRendererResolution();
-    game?.setShadowQualityTier(renderQuality.getState().adaptiveScale <= 0.5);
+    const rqState = renderQuality.getState();
+    game?.setShadowQualityTier(rqState.adaptiveScale <= 0.5 || rqState.lowShadowTier);
   }
 
   if (backgroundVendorsPending && !getLoadingState().visible) {
@@ -1704,10 +1705,10 @@ function renderLoop(now: number): void {
   game!.update(dt, now);
   input.endFrame();
 
-  // 高刷与激战游玩态按 shadowClock 节拍平滑复用太阳阴影；单步、截图和其它显式绘制始终获得当前阴影
+  // 高刷与游玩态（含特写/倒计时/激战）按 shadowClock 节拍平滑复用太阳阴影；单步、截图和其它显式绘制始终获得当前阴影
   renderer.shadowMap.autoUpdate = shadowClock.due(
     frameMs,
-    busyPlaying && lastPhase === 'playing',
+    lastPhase === 'playing',
     renderQuality.getState().avgFrameMs,
   );
   renderMainScene();
@@ -1802,7 +1803,8 @@ async function bootstrapSceneAndLoading(): Promise<void> {
 
     uiController = mountUiController();
     game = mountGameAndSubscriptions(uiController, bootTextures, !headlessShotMode);
-    if (renderQuality.getState().adaptiveScale <= 0.5) {
+    const initRqState = renderQuality.getState();
+    if (initRqState.adaptiveScale <= 0.5 || initRqState.lowShadowTier) {
       game.setShadowQualityTier(true);
     }
     if (headlessShotMode) {

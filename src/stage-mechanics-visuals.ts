@@ -115,15 +115,15 @@ export function createStageMechanicMaterials(): StageMechanicMaterials {
       128,
       (ctx, s) => {
         const edgeGrad = ctx.createLinearGradient(0, 0, s, 0);
-        edgeGrad.addColorStop(0, 'rgba(255, 198, 72, 0.88)');
-        edgeGrad.addColorStop(0.14, 'rgba(255, 56, 38, 0.44)');
-        edgeGrad.addColorStop(0.5, 'rgba(255, 72, 42, 0.24)');
-        edgeGrad.addColorStop(0.86, 'rgba(255, 56, 38, 0.44)');
-        edgeGrad.addColorStop(1, 'rgba(255, 198, 72, 0.88)');
+        edgeGrad.addColorStop(0, 'rgba(255, 206, 92, 0.94)');
+        edgeGrad.addColorStop(0.12, 'rgba(220, 32, 34, 0.88)');
+        edgeGrad.addColorStop(0.5, 'rgba(196, 22, 28, 0.82)');
+        edgeGrad.addColorStop(0.88, 'rgba(220, 32, 34, 0.88)');
+        edgeGrad.addColorStop(1, 'rgba(255, 206, 92, 0.94)');
         ctx.fillStyle = edgeGrad;
         ctx.fillRect(0, 0, s, s);
-        // 两侧 45° 高对比警示斑马纹边带 + 中路粗双 V 前冲箭头（色弱可瞬认）
-        ctx.fillStyle = 'rgba(46, 18, 10, 0.78)';
+        // 两侧 45° 高对比警示斑马纹边带 + 中路亮暖白金双 V 前冲红毯指引
+        ctx.fillStyle = 'rgba(72, 10, 8, 0.84)';
         for (let y = -16; y < s + 16; y += 20) {
           ctx.beginPath();
           ctx.moveTo(0, y);
@@ -140,8 +140,8 @@ export function createStageMechanicMaterials(): StageMechanicMaterials {
           ctx.closePath();
           ctx.fill();
         }
-        ctx.strokeStyle = 'rgba(255, 244, 178, 0.88)';
-        ctx.lineWidth = 5.5;
+        ctx.strokeStyle = 'rgba(255, 232, 138, 0.95)';
+        ctx.lineWidth = 6.5;
         for (const y of [22, 86]) {
           ctx.beginPath();
           ctx.moveTo(s * 0.24, y + 18);
@@ -199,7 +199,7 @@ export function createStageMechanicMaterials(): StageMechanicMaterials {
     }),
   );
 
-  const applyStreetWallClip = (m: THREE.MeshBasicMaterial, halfWidth = 5.15): THREE.MeshBasicMaterial => {
+  const applyStreetWallClip = (m: THREE.MeshBasicMaterial, halfWidth = 4.15): THREE.MeshBasicMaterial => {
     m.onBeforeCompile = (shader) => {
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nvarying float vStreetWorldX;')
@@ -211,7 +211,7 @@ export function createStageMechanicMaterials(): StageMechanicMaterials {
         .replace('#include <common>', '#include <common>\nvarying float vStreetWorldX;')
         .replace(
           '#include <dithering_fragment>',
-          `if (abs(vStreetWorldX) > ${halfWidth.toFixed(2)}) discard;\nfloat wallEdgeGlow = smoothstep(${halfWidth.toFixed(2)}, ${(halfWidth - 1.5).toFixed(2)}, abs(vStreetWorldX));\ngl_FragColor.a *= wallEdgeGlow;\n#include <dithering_fragment>`,
+          `if (abs(vStreetWorldX) > ${halfWidth.toFixed(2)}) discard;\nfloat wallEdgeGlow = smoothstep(${halfWidth.toFixed(2)}, ${(halfWidth - 1.0).toFixed(2)}, abs(vStreetWorldX));\ngl_FragColor.a *= wallEdgeGlow;\n#include <dithering_fragment>`,
         );
     };
     m.customProgramCacheKey = () => `street-wall-clip-${halfWidth.toFixed(2)}`;
@@ -316,9 +316,9 @@ export function createStageMechanicMaterials(): StageMechanicMaterials {
       depthWrite: false,
     }),
     bossLaneEdge: basic({
-      color: '#ffd24d',
+      color: '#ff5638',
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.94,
       depthWrite: false,
     }),
     bossWaveCore,
@@ -351,7 +351,8 @@ export function createCatnipPotVisual(
 
   const potRim = new THREE.Mesh(geo.shared('mech:catnip-pot-rim', () => new THREE.CylinderGeometry(0.46, 0.44, 0.1, 14)), mechMats.potClay);
   potRim.position.set(0, 0.44, 0);
-  potRim.castShadow = true;
+  potRim.castShadow = false;
+  potRim.userData.noCastShadow = true;
 
   const soil = new THREE.Mesh(geo.shared('mech:catnip-soil', () => new THREE.CylinderGeometry(0.4, 0.4, 0.05, 12)), mechMats.potSoil);
   soil.position.set(0, 0.46, 0);
@@ -365,7 +366,8 @@ export function createCatnipPotVisual(
     const leaf = new THREE.Mesh(leafGeo, mechMats.catnipLeaf);
     leaf.position.set(Math.cos(ang) * 0.2, 0.22, Math.sin(ang) * 0.2);
     leaf.rotation.set(Math.sin(ang) * 0.34, -ang, -Math.cos(ang) * 0.34);
-    leaf.castShadow = true;
+    leaf.castShadow = false;
+    leaf.userData.noCastShadow = true;
     leavesGroup.add(leaf);
   }
   const bud = new THREE.Mesh(geo.shared('mech:catnip-bud', () => softVolume(0.24, 0.44, 0.24, 0.9, 12)), mechMats.catnipLeaf);
@@ -578,9 +580,9 @@ export function createBossShockwaveVisual(
 ): BossShockwaveRig {
   const root = new THREE.Group();
 
-  const torus = new THREE.Mesh(geo.shared('mech:boss-wave-torus', () => new THREE.TorusGeometry(1, 0.11, 8, 36)), mechMats.bossWaveCore);
+  const torus = new THREE.Mesh(geo.shared('mech:boss-wave-torus', () => new THREE.TorusGeometry(1, 0.075, 8, 40)), mechMats.bossWaveCore);
   torus.rotation.x = Math.PI / 2;
-  torus.position.y = 0.22;
+  torus.position.y = 0.16;
   torus.renderOrder = 5;
 
   const innerRing = new THREE.Mesh(geo.shared('mech:boss-wave-inner', () => new THREE.RingGeometry(0.68, 1.0, 40)), mechMats.bossWaveGlow);
@@ -589,10 +591,10 @@ export function createBossShockwaveVisual(
   innerRing.renderOrder = 4;
 
   const waveWall = new THREE.Mesh(
-    geo.shared('mech:boss-wave-wall', () => new THREE.CylinderGeometry(0.92, 1.06, 0.76, 28, 1, true)),
+    geo.shared('mech:boss-wave-wall', () => new THREE.CylinderGeometry(0.95, 1.04, 0.42, 32, 1, true)),
     mechMats.bossWaveWall,
   );
-  waveWall.position.y = 0.39;
+  waveWall.position.y = 0.22;
   waveWall.renderOrder = 6;
   waveWall.visible = false;
 

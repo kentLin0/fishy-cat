@@ -23,6 +23,8 @@ export interface RenderQualityState {
   floorRatio: number;
   /** 1 = 目标画质，0 = 下限画质 */
   adaptiveScale: number;
+  /** 共享 GPU/中重压下独立降档为 768 阴影贴图 */
+  lowShadowTier: boolean;
   avgFrameMs: number;
   /** 降档无效后锁定为高清、不再降档 */
   downgradeLocked: boolean;
@@ -42,21 +44,43 @@ const WARMUP_SECONDS = 2.5;
 
 const round2 = (v: number): number => Math.round(v * 100) / 100;
 
-/** 高刷与游玩稳帧太阳阴影节拍控制器：高刷下按倍频刷新；60Hz 下满帧全刷新，仅帧耗承压时隔帧复用。 */
+/** 高刷与游玩稳帧太阳阴影节拍控制器：高刷与中高负载/60Hz 边界均稳健隔帧复用动态阴影，带滞回防抖杜绝 9.5–18.2ms 死区锁死全阴影。 */
 export class ShadowRefreshClock {
   private remaining = 0;
+  private stressed = false;
 
-  reset(): void { this.remaining = 0; }
+  reset(): void {
+    this.remaining = 0;
+    this.stressed = false;
+  }
 
   due(frameMs: number, isPlaying = false, avgFrameMs = 16.7): boolean {
-    // 240Hz 每 4 帧、120/144Hz 每 2 帧；60Hz 游玩态仅在平均帧耗 > 18.2ms（GPU 承压）时隔帧复用阴影
+    if (!isPlaying) {
+      this.stressed = false;
+      const menuDivisor = avgFrameMs > 20 ? 3 : 2;
+      this.remaining = Math.min(this.remaining, menuDivisor - 1);
+      if (this.remaining > 0) {
+        this.remaining--;
+        return false;
+      }
+      this.remaining = menuDivisor - 1;
+      return true;
+    }
+    if (avgFrameMs > 12.5) {
+      this.stressed = true;
+    } else if (avgFrameMs < 9.2) {
+      this.stressed = false;
+    }
+    // 240Hz 每 4 帧、120/144Hz 每 2 帧；60Hz 游玩态当均值 > 12.5ms（或滞回承压期）隔帧复用动态阴影，重压 > 22ms 每 3 帧更新
     const divisor =
       frameMs > 0 && frameMs < 4.7
         ? 4
         : frameMs > 0 && frameMs < 9.5
           ? 2
-          : isPlaying && avgFrameMs > 18.2
-            ? 2
+          : this.stressed || avgFrameMs > 12.5
+            ? avgFrameMs > 22
+              ? 3
+              : 2
             : 1;
     this.remaining = Math.min(this.remaining, divisor - 1);
     if (this.remaining > 0) { this.remaining--; return false; }
@@ -67,6 +91,9 @@ export class ShadowRefreshClock {
 
 export class RenderQuality {
   private adaptiveScale = 1;
+  private lowShadowTier = false;
+  private shadowSlowSeconds = 0;
+  private shadowSmoothSeconds = 0;
   private avgFrameMs = 16.7;
   private warmup = WARMUP_SECONDS;
   private slowSeconds = 0;
@@ -81,6 +108,7 @@ export class RenderQuality {
     targetRatio: 1,
     floorRatio: 1,
     adaptiveScale: 1,
+    lowShadowTier: false,
     avgFrameMs: 16.7,
     downgradeLocked: false,
     bufferWidth: 0,
@@ -111,6 +139,7 @@ export class RenderQuality {
       targetRatio: round2(targetRatio),
       floorRatio: round2(floorRatio),
       adaptiveScale: this.adaptiveScale,
+      lowShadowTier: this.lowShadowTier,
       avgFrameMs: round2(this.avgFrameMs),
       downgradeLocked: this.downgradeLocked,
       bufferWidth: Math.round(w * ratio),
@@ -122,6 +151,10 @@ export class RenderQuality {
   /** 连续异常退出自救：保守画质起步以降低首局闪退风险 */
   startConservative(): void {
     this.adaptiveScale = Math.min(this.adaptiveScale, 0.5);
+    this.lowShadowTier = true;
+    this.shadowSlowSeconds = 0;
+    this.shadowSmoothSeconds = 0;
+    this.state.lowShadowTier = true;
     this.restartWarmup();
   }
 
@@ -130,11 +163,13 @@ export class RenderQuality {
     this.warmup = WARMUP_SECONDS;
     this.slowSeconds = 0;
     this.smoothSeconds = 0;
+    this.shadowSlowSeconds = 0;
+    this.shadowSmoothSeconds = 0;
   }
 
   /**
    * 每帧喂入帧间隔（毫秒）。后台节流、切页等异常长间隔不计入。
-   * 返回 true 表示自适应画质档位变化，需要重新 compute 并重设画布。
+   * 返回 true 表示自适应画质或阴影档位变化，需要重新同步渲染配置。
    */
   sampleFrame(frameMs: number): boolean {
     if (!(frameMs > 2 && frameMs < MAX_SAMPLE_MS)) return false;
@@ -147,6 +182,34 @@ export class RenderQuality {
     }
     this.avgFrameMs += (frameMs - this.avgFrameMs) * 0.05;
     this.lastUpgradeAge += seconds;
+
+    // 独立阴影分辨率档位（1x DPR 共享 GPU 场景下不受 downgradeLocked 限制）
+    let shadowTierChanged = false;
+    if (this.avgFrameMs > 21) {
+      this.shadowSlowSeconds += seconds;
+      this.shadowSmoothSeconds = 0;
+      if (!this.lowShadowTier && this.shadowSlowSeconds >= 1.2) {
+        this.lowShadowTier = true;
+        this.shadowSlowSeconds = 0;
+        this.state.lowShadowTier = true;
+        shadowTierChanged = true;
+      }
+    } else if (this.avgFrameMs < 13.5) {
+      this.shadowSmoothSeconds += seconds;
+      this.shadowSlowSeconds = 0;
+      if (this.lowShadowTier && this.shadowSmoothSeconds >= 5) {
+        this.lowShadowTier = false;
+        this.shadowSmoothSeconds = 0;
+        this.state.lowShadowTier = false;
+        shadowTierChanged = true;
+      }
+    } else {
+      this.shadowSlowSeconds = 0;
+      this.shadowSmoothSeconds = 0;
+    }
+    if (shadowTierChanged) {
+      return true;
+    }
     if (this.cooldown > 0) {
       this.cooldown = Math.max(0, this.cooldown - seconds);
       return false;
@@ -202,6 +265,7 @@ export class RenderQuality {
     return {
       ...this.state,
       adaptiveScale: this.adaptiveScale,
+      lowShadowTier: this.lowShadowTier,
       avgFrameMs: round2(this.avgFrameMs),
       downgradeLocked: this.downgradeLocked,
     };

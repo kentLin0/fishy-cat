@@ -1304,14 +1304,18 @@ test('V9 回归：移动端 RenderQuality 降档可生效、ShadowRefreshClock �
     else delete globalThis.window;
   }
 
-  // ShadowRefreshClock 在 60Hz 满帧游玩态全帧刷新，仅在平均帧耗 > 18.2ms 承压时隔帧复用
+  // ShadowRefreshClock 在 60Hz 轻载游玩态全帧刷新，均值 > 12.5ms 承压（含滞回区间 9.2..12.5ms）稳健隔帧复用动态阴影
   const clock = new mod.ShadowRefreshClock();
-  const smoothResults = Array.from({ length: 4 }, () => clock.due(16.6, true, 16.5));
-  assert.deepEqual(smoothResults, [true, true, true, true], '60Hz 满帧游玩态应每帧全量刷新太阳阴影');
+  const smoothResults = Array.from({ length: 4 }, () => clock.due(16.6, true, 10.5));
+  assert.deepEqual(smoothResults, [true, true, true, true], '60Hz 轻载(<12.5ms)游玩态应每帧全量刷新太阳阴影');
+
+  clock.reset();
+  const midLoadResults = Array.from({ length: 4 }, () => clock.due(16.6, true, 14.5));
+  assert.deepEqual(midLoadResults, [true, false, true, false], '60Hz 中高载(>12.5ms)游玩态应隔帧复用动态阴影');
 
   clock.reset();
   const stressedResults = Array.from({ length: 4 }, () => clock.due(16.6, true, 22.0));
-  assert.deepEqual(stressedResults, [true, false, true, false], '60Hz 承压游玩态(>18.2ms)应隔帧复用太阳阴影');
+  assert.deepEqual(stressedResults, [true, false, true, false], '60Hz 承压游玩态(>12.5ms)应隔帧复用太阳阴影');
 
   // RoguelikeDraftOverlay 手柄 back 不误选卡片，confirm 才触发选卡
   const picked = [];
@@ -1464,4 +1468,114 @@ test('V11 回归：音频同源 DSP 导出、墙上漏拍/撞栏局内穿透吐�
 
   const chaserVisSrc = fsMod.readFileSync(pathMod.join(rootDir, 'src/chaser-visuals.ts'), 'utf8');
   assert.match(chaserVisSrc, /querySelectorAll<HTMLElement>\('\[data-qa\^="touch-"\]'\)/, 'ChaserMarkers 必须避让双侧触控按键');
+});
+
+test('V12 回归：ShadowRefreshClock 滞回防死区、priority 吐司穿透、红毯与震荡波边界、木牌吊绳焦点 z-index、PC 跳墙提示', async () => {
+  const fsMod = await import('node:fs');
+  const pathMod = await import('node:path');
+  const rootDir = pathMod.resolve(fileURLToPath(new URL('..', import.meta.url)));
+
+  // 1. ShadowRefreshClock 9.2..12.5ms 滞回验证 + >24ms 重载降为每 3 帧
+  const rqClock = new mod.ShadowRefreshClock();
+  assert.equal(rqClock.due(16.6, true, 13.8), true);
+  assert.equal(rqClock.due(16.6, true, 11.4), false, '进入滞回带(11.4ms)仍保持隔帧节流防止边界抖动');
+  assert.equal(rqClock.due(16.6, true, 11.4), true);
+  assert.equal(rqClock.due(16.6, true, 8.8), true, '跌破 9.2ms 立即恢复轻载全量刷新');
+  assert.equal(rqClock.due(16.6, true, 8.8), true);
+
+  rqClock.reset();
+  const heavy = Array.from({ length: 6 }, () => rqClock.due(16.6, true, 26.0));
+  assert.deepEqual(heavy, [true, false, false, true, false, false], '平均帧耗 > 22ms 时游玩态应降为每 3 帧刷新阴影');
+
+  rqClock.reset();
+  const menuMid = Array.from({ length: 4 }, () => rqClock.due(16.6, false, 16.6));
+  assert.deepEqual(menuMid, [true, false, true, false], '首页/菜单静态期(!isPlaying)应隔帧复用动态阴影');
+  rqClock.reset();
+  const menuHeavy = Array.from({ length: 6 }, () => rqClock.due(16.6, false, 24.0));
+  assert.deepEqual(menuHeavy, [true, false, false, true, false, false], '首页/菜单高载(!isPlaying, >20ms)应降为每 3 帧复用阴影');
+
+  // 1b. RenderQuality 在 1x DPR 普通笔记本共享 GPU 承压下独立触发 lowShadowTier=true，并在高流畅期回弹
+  const rqDesk = new mod.RenderQuality();
+  rqDesk.compute(1280, 720, 1);
+  const deskInit = rqDesk.getState();
+  assert.equal(deskInit.targetRatio, 1);
+  assert.equal(deskInit.floorRatio, 1);
+  assert.equal(deskInit.lowShadowTier, false);
+  let becameLowShadow = false;
+  for (let i = 0; i < 200; i++) {
+    if (rqDesk.sampleFrame(28) && rqDesk.getState().lowShadowTier) {
+      becameLowShadow = true;
+      break;
+    }
+  }
+  assert.equal(becameLowShadow, true, '1x DPR 下平均帧耗持续 >21ms 必须独立开启 lowShadowTier=true（不受像素降档无效锁死影响）');
+  let recoveredShadow = false;
+  for (let i = 0; i < 700; i++) {
+    if (rqDesk.sampleFrame(10) && !rqDesk.getState().lowShadowTier) {
+      recoveredShadow = true;
+      break;
+    }
+  }
+  assert.equal(recoveredShadow, true, '连续顺滑恢复后(<13.5ms) lowShadowTier 应平滑回弹至 false');
+
+  // 2. .has-mech-pill 放行 .is-priority-toast
+  const styleCss = fsMod.readFileSync(pathMod.join(rootDir, 'src/style.css'), 'utf8');
+  assert.match(
+    styleCss,
+    /\.has-mech-pill\s+\.cat-toast:not\(\.is-system-toast\):not\(\.is-priority-toast\)/,
+    '.has-mech-pill 严禁隐藏带 .is-priority-toast 的局内紧急预警吐司',
+  );
+
+  // 3. 木牌按钮焦点环处于 z-index: 0，贴图在 z-index: 1，顶部吊绳不被切穿
+  assert.match(
+    styleCss,
+    /#game\s+\.stall-img-primary-btn:focus-visible::after\s*\{[^}]*z-index:\s*0\b/s,
+    '结算/弹窗木牌焦点环 ::after 必须置于 z-index: 0 让顶部麻绳盖在上方',
+  );
+  assert.match(
+    styleCss,
+    /\.stall-btn-img\s*\{[^}]*position:\s*relative;[^}]*z-index:\s*1\b/s,
+    '.stall-btn-img 必须置于 z-index: 1 压过焦点框',
+  );
+
+  const homeCss = fsMod.readFileSync(pathMod.join(rootDir, 'src/ui/home-rank-3d.css'), 'utf8');
+  assert.match(
+    homeCss,
+    /#game\s+\.home-wood-start-btn:focus-visible::after\s*\{[^}]*z-index:\s*0\b/s,
+    '首页木牌焦点环 ::after 必须置于 z-index: 0 避免切穿顶部吊绳',
+  );
+  assert.match(
+    homeCss,
+    /\.home-icon-tag\s*\{[^}]*top:\s*calc\(100%\s*\+\s*12px\)/s,
+    '顶栏圆形图标名称胶囊必须严格与聚焦正圆外框保持下方间距',
+  );
+
+  // 4. Boss 红毯与震荡波内壁裁剪
+  const mechVisSrc = fsMod.readFileSync(pathMod.join(rootDir, 'src/stage-mechanics-visuals.ts'), 'utf8');
+  assert.match(
+    mechVisSrc,
+    /applyStreetWallClip\s*=\s*\([^)]*halfWidth\s*=\s*4\.15/,
+    'Boss 震荡波裁剪边界 halfWidth 必须收束至 4.15 防止穿墙穿灯柱',
+  );
+  assert.match(
+    mechVisSrc,
+    /rgba\(220,\s*32,\s*34,\s*0\.88\)/,
+    'Boss 冲锋红毯渐变纹理必须呈现高饱和猩红警示带',
+  );
+
+  // 5. PC 键位提示栏含对称跳墙文案，且设置弹窗自带右上角圆叉、首页木牌标签置 z-index: 2
+  const uiSrc = fsMod.readFileSync(pathMod.join(rootDir, 'src/ui.ts'), 'utf8');
+  assert.match(uiSrc, /data-hint="jump"[\s\S]{0,160}L\('跳墙',\s*'Wall'\)/, '底部键位提示栏跳墙动作必须带文字标签');
+  assert.match(uiSrc, /data-qa="settings-close-x"/, '设置弹窗必须提供统一的右上角关闭圆叉按钮');
+  assert.match(
+    homeCss,
+    /\.home-wood-start-label\s*\{[^}]*z-index:\s*2\b/s,
+    '.home-wood-start-label 必须声明 z-index: 2 压在背景图与焦点环之上，防止文字隐身',
+  );
+
+  // 6. 细碎小装饰已关闭无效投影（省 shadow pass Draw Calls）与 main.ts 接入 lowShadowTier
+  const geoSrc = fsMod.readFileSync(pathMod.join(rootDir, 'src/geometry.ts'), 'utf8');
+  assert.match(geoSrc, /blade\.castShadow\s*=\s*false/, '结算庭院 25 根草叶须关闭无效 castShadow');
+  const mainSrcCheck = fsMod.readFileSync(pathMod.join(rootDir, 'src/main.ts'), 'utf8');
+  assert.match(mainSrcCheck, /rqState\.lowShadowTier/, 'main.ts 必须将 RenderQuality.lowShadowTier 联动到 setShadowQualityTier');
 });

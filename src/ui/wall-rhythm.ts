@@ -102,6 +102,7 @@ export class WallRhythmHud {
   private responseUntil = -1;
   private response = '';
   private nudgeUntil = -1;
+  private nudgeProtectedUntil = -1;
   private nudgeText = '';
 
   constructor(
@@ -212,12 +213,23 @@ export class WallRhythmHud {
   hit(time: number, perfect: boolean): void {
     this.responseUntil = time + 0.30;
     this.response = perfect ? L('正中！', 'PERFECT!') : L('合拍！', 'ON BEAT!');
-    this.nudgeUntil = -1;
+    if (performance.now() * 0.001 >= this.nudgeProtectedUntil) {
+      this.nudgeUntil = -1;
+    }
   }
 
-  nudge(realTimeSec: number, text: string): void {
+  nudge(realTimeSec: number, text: string, durationSec = 1.35, protectSec = 0.75): void {
     this.nudgeText = text;
-    this.nudgeUntil = realTimeSec + 0.68;
+    this.nudgeUntil = realTimeSec + durationSec;
+    this.nudgeProtectedUntil = realTimeSec + protectSec;
+    if (this.lastCueText !== text || this.cue.dataset.state !== 'nudge') {
+      this.lastCueText = text;
+      this.cue.innerHTML = renderCueRichHtml(text);
+      this.cue.dataset.state = 'nudge';
+      this.cue.classList.remove('wr-cue-pop');
+      void this.cue.offsetWidth;
+      this.cue.classList.add('wr-cue-pop');
+    }
   }
 
   private lastCueText = '';

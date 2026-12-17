@@ -137,7 +137,7 @@ export const ROGUELIKE_CARDS: readonly RoguelikeCardSpec[] = [
     maxStacks: 1,
     nameZh: '吃一送一',
     nameEn: 'Buy 1 Get 1 Fish',
-    descZh: '偷鱼蓄能：完整跑完下墙存鱼时额外白送等量鲜鱼入篓；第 10 关下墙多 +1 伤！',
+    descZh: '偷鱼蓄能：完拍下墙存鱼翻倍入篓，第 10 关额外 +1 伤！',
     descEn: 'Charges matching fish value: banks double fish on wall completion, or +1 Boss DMG!',
     tagZh: '吃一鱼送一鱼',
     tagEn: 'Buy 1 Get 1',

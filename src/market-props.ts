@@ -56,10 +56,10 @@ export class MarketProps {
       canvas.width = canvas.height = 256;
       const ctx = canvas.getContext('2d')!;
       const glow = ctx.createRadialGradient(128, 128, 0, 128, 128, 126);
-      glow.addColorStop(0, '#ffde7272');
-      glow.addColorStop(0.32, '#fff29c98');
-      glow.addColorStop(0.49, '#ffca439e');
-      glow.addColorStop(0.70, '#ffa51654');
+      glow.addColorStop(0, '#ffde7252');
+      glow.addColorStop(0.32, '#fff29c62');
+      glow.addColorStop(0.49, '#ffca4368');
+      glow.addColorStop(0.70, '#ffa5163a');
       glow.addColorStop(1, '#ffae2000');
       ctx.fillStyle = glow; ctx.fillRect(0, 0, 256, 256);
       for (const [x, y, r] of [[61, 93, 21], [185, 66, 15], [202, 152, 12]]) {
@@ -72,10 +72,16 @@ export class MarketProps {
       }
       const map = new THREE.CanvasTexture(canvas);
       map.colorSpace = THREE.SRGBColorSpace;
-      this.goldAura = new THREE.SpriteMaterial({ map, transparent: true, depthWrite: false, toneMapped: false });
+      this.goldAura = new THREE.SpriteMaterial({
+        map,
+        transparent: true,
+        opacity: 0.82,
+        depthWrite: false,
+        toneMapped: false,
+      });
     }
     const aura = new THREE.Sprite(this.goldAura);
-    aura.name = 'gold-fish-aura'; aura.scale.set(width * 0.84, width * 0.66, 1);
+    aura.name = 'gold-fish-aura'; aura.scale.set(width * 0.68, width * 0.54, 1);
     aura.updateMatrix(); aura.matrixAutoUpdate = false;
     return aura;
   }

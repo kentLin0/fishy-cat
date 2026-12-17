@@ -447,7 +447,8 @@ export class PregameBlindboxOverlay {
       btn.setAttribute('aria-pressed', String(selected));
       const tag = btn.querySelector<HTMLElement>('[data-role="blindbox-pick-tag"]');
       if (tag) {
-        tag.textContent = selected ? L('已选 · 再点出发', 'PICKED · Click Go') : L('点选', 'PICK');
+        tag.textContent = selected ? L('已选 · 再点出发', 'PICKED · Click Go') : '';
+        tag.classList.toggle('hidden', !selected);
       }
     });
     const picked = this.drawnCards[this.selectedIndex] ?? this.drawnCards[0];
@@ -514,7 +515,7 @@ export class PregameBlindboxOverlay {
         <div class="codex-card-inner">
           <div class="codex-card-upper">
             <span class="draft-option-hotkey">${idx + 1}</span>
-            <span class="draft-option-level" data-role="blindbox-pick-tag">${selected ? L('已选 · 再点出发', 'PICKED · Click Go') : L('点选', 'PICK')}</span>
+            <span class="draft-option-level${selected ? '' : ' hidden'}" data-role="blindbox-pick-tag">${selected ? L('已选 · 再点出发', 'PICKED · Click Go') : ''}</span>
             <img class="codex-card-3d-ico" src="${iconUrl}" alt="" draggable="false" />
           </div>
           <div class="codex-card-lower">

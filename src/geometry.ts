@@ -2607,7 +2607,7 @@ export function createStreetSegment(
     const curb = new THREE.Mesh(geo.track(new THREE.BoxGeometry(0.14, 0.11, L)), mats.curb);
     curb.position.set(sign * (WORLD_METRICS.ROAD_HALF_WIDTH + 0.07), 0.055, 0);
     curb.receiveShadow = true;
-    curb.castShadow = true;
+    curb.castShadow = false;
     g.add(curb);
 
     // 商贩区米砖地面（接入 streetSurfaceAtlas Slot 1）
@@ -2862,12 +2862,18 @@ export function createStreetSegment(
       lampCap.castShadow = false;
       lampCap.receiveShadow = true;
       const lampBulb = new THREE.Mesh(lampBulbGeo, mats.lanternGlow);
-      lampBulb.position.set(sign * 5.42, 2.73, zPos);
+      lampBulb.position.set(sign * 5.40, 2.66, zPos);
       lampBulb.userData.noCastShadow = true;
       lampBulb.userData.noReceiveShadow = true;
       lampBulb.castShadow = false;
       lampBulb.receiveShadow = false;
       g.add(lampAo, lampBase, lampCollar, lampPost, lampArm, lampCap, lampBulb);
+
+      // 路灯灯头柔光竖向与水平光晕（并入 nightGlowParts，0 额外 Draw Call，灯头与地面光圈一体连贯）
+      const headHalo = new THREE.PlaneGeometry(1.12, 1.12);
+      headHalo.rotateX(-0.72);
+      headHalo.translate(sign * 5.40, 2.66, zPos);
+      nightGlowParts.push(headHalo);
     }
 
     // 黄昏/紫夜两侧人行道灯柱正下方暖光晕斑 + 邻近白墙脚向上渐隐映墙漫射（随 nightGlowParts 合批，0 额外 Draw Call）
@@ -3744,7 +3750,8 @@ export function createFinaleCatDoorModel(mats: MaterialLibrary, geo: GeometryTra
       blade.position.set(gx + Math.cos(ang) * 0.065, 0.095 * gs, gz + Math.sin(ang) * 0.065);
       blade.rotation.set(Math.sin(ang) * 0.28, ang, Math.cos(ang) * 0.28);
       blade.scale.setScalar(gs);
-      blade.castShadow = true;
+      blade.castShadow = false;
+      blade.userData.noCastShadow = true;
       root.add(blade);
     }
   }

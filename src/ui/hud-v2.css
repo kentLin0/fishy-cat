@@ -1963,14 +1963,14 @@
   z-index: 28;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 7px 14px;
+  gap: 7px;
+  padding: 8px 16px;
   border-radius: 999px;
-  border: 2px solid #7e4b22;
+  border: 2.5px solid #7e4b22;
   background: linear-gradient(180deg, rgba(255, 249, 232, 0.96), rgba(247, 224, 178, 0.94));
   color: #7c2416;
   font-family: var(--ui-font-art);
-  font-size: 16px;
+  font-size: 18px;
   font-weight: 800;
   line-height: 1;
   box-shadow: 0 5px 14px rgba(58, 30, 8, 0.24);
@@ -2003,8 +2003,8 @@
 }
 
 .audio-visual-cue .audio-cue-ico {
-  width: 17px;
-  height: 17px;
+  width: 20px;
+  height: 20px;
   flex: none;
 }
 
@@ -2016,8 +2016,8 @@
 }
 
 .audio-cue-arr-svg {
-  width: 15px;
-  height: 15px;
+  width: 17px;
+  height: 17px;
   display: block;
   flex: none;
 }

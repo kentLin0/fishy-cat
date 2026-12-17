@@ -61,7 +61,7 @@ import type { PregameBlindboxOverlay } from './ui/pregame-blindbox';
 import type { RoguelikeDraftOverlay } from './ui/roguelike-draft-modal';
 import type { DailySpecialOverlay } from './ui/daily-special-modal';
 import { retryBrokenImages } from './ui/asset-preloader';
-import { ACHIEVEMENT_COIN_ART, CAT_AVATAR_ART, HOME_UI_ART, VIRAL_UI_ART } from './ui/home-art';
+import { ACHIEVEMENT_COIN_ART, CAT_AVATAR_ART, HOME_UI_ART, RANK_UI_ART, VIRAL_UI_ART } from './ui/home-art';
 import {
   globeIconSvg,
   guideSwapSvg,
@@ -468,6 +468,7 @@ export class GameUiController {
   private readonly settingsBindsCard: HTMLDivElement;
   private readonly settingsBindBtns: Record<RemappableAction, HTMLButtonElement>;
   private readonly settingsBindResetBtn: HTMLButtonElement;
+  private readonly settingsCloseXBtn: HTMLButtonElement;
   private readonly settingsCloseBtn: HTMLButtonElement;
   private listeningBindAction: RemappableAction | null = null;
   private bindCaptureListener: ((e: KeyboardEvent) => void) | null = null;
@@ -1600,6 +1601,9 @@ export class GameUiController {
     this.settingsModal.innerHTML = `
       <div class="modal-card settings-card" data-role="settings-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
         <div class="modal-inline-awning" aria-hidden="true">${stallAwningSvg('finale')}</div>
+        <button type="button" class="lv-round-wood-btn settings-close-wood-btn" data-qa="settings-close-x" aria-label="关闭设置" title="关闭（Esc）">
+          <img data-src="${RANK_UI_ART.btnCloseWood}" alt="" draggable="false" />
+        </button>
         <div class="pause-exit-head">
           ${subtitleSproutSvg('left')}
           <h2 class="pause-exit-title" id="settings-title" data-role="settings-title">游戏设置</h2>
@@ -1760,6 +1764,7 @@ export class GameUiController {
       dropWall: this.settingsModal.querySelector<HTMLButtonElement>('[data-qa="settings-bind-dropWall"]')!,
     };
     this.settingsBindResetBtn = this.settingsModal.querySelector<HTMLButtonElement>('[data-qa="settings-bind-reset"]')!;
+    this.settingsCloseXBtn = this.settingsModal.querySelector<HTMLButtonElement>('[data-qa="settings-close-x"]')!;
     this.settingsCloseBtn = this.settingsModal.querySelector<HTMLButtonElement>('[data-qa="settings-close"]')!;
     this.settingsBgmRow = this.settingsModal.querySelector<HTMLLabelElement>('[data-role="settings-bgm-row"]') ?? undefined;
     this.settingsSfxRow = this.settingsModal.querySelector<HTMLLabelElement>('[data-role="settings-sfx-row"]') ?? undefined;
@@ -1857,6 +1862,10 @@ export class GameUiController {
         tone: 'boost',
         system: true,
       });
+    });
+    this.settingsCloseXBtn.addEventListener('click', () => {
+      this.settingsCloseXBtn.blur();
+      this.closeSettingsModal();
     });
     this.settingsCloseBtn.addEventListener('click', () => {
       this.settingsCloseBtn.blur();
@@ -3044,7 +3053,7 @@ export class GameUiController {
       this.controlsHint.innerHTML = `
         <span class="hint-key-group" data-hint="move"><kbd>L-Stick / D-Pad</kbd></span>
         <span class="hint-key-group" data-hint="hop"><kbd>${hopKey}</kbd><em class="hint-ico-pair" aria-hidden="true">${hudIconHtml('fish', 'hint-ico')}</em><em>${L('跳摊', 'Hop')}</em></span>
-        <span class="hint-key-group" data-hint="jump"><kbd>${confirmKey}</kbd><em class="hint-ico-pair" aria-hidden="true">${hudArrowHtml('up', 'hint-arrow')}${hudIconHtml('wall', 'hint-ico')}</em></span>
+        <span class="hint-key-group" data-hint="jump"><kbd>${confirmKey}</kbd><em class="hint-ico-pair" aria-hidden="true">${hudArrowHtml('up', 'hint-arrow')}${hudIconHtml('wall', 'hint-ico')}</em><em>${L('跳墙', 'Wall')}</em></span>
       `;
       return;
     }
@@ -3057,7 +3066,7 @@ export class GameUiController {
     this.controlsHint.innerHTML = `
       <span class="hint-key-group" data-hint="move"><kbd>${leftLbl} / ←</kbd><kbd>${rightLbl} / →</kbd></span>
       <span class="hint-key-group" data-hint="hop"><kbd>${hopLbl}</kbd><em class="hint-ico-pair" aria-hidden="true">${hudIconHtml('fish', 'hint-ico')}</em><em>${L('跳摊', 'Hop')}</em></span>
-      <span class="hint-key-group" data-hint="jump"><kbd>${jumpDisplay}</kbd><em class="hint-ico-pair" aria-hidden="true">${hudArrowHtml('up', 'hint-arrow')}${hudIconHtml('wall', 'hint-ico')}</em></span>
+      <span class="hint-key-group" data-hint="jump"><kbd>${jumpDisplay}</kbd><em class="hint-ico-pair" aria-hidden="true">${hudArrowHtml('up', 'hint-arrow')}${hudIconHtml('wall', 'hint-ico')}</em><em>${L('跳墙', 'Wall')}</em></span>
     `;
   }
 
@@ -3815,6 +3824,8 @@ export class GameUiController {
     }
     this.syncSettingsDisplayValues();
     this.settingsCloseBtn.textContent = L('完成', 'Done');
+    this.settingsCloseXBtn.setAttribute('aria-label', L('关闭设置', 'Close settings'));
+    this.settingsCloseXBtn.setAttribute('title', L('关闭（Esc）', 'Close (Esc)'));
   }
 
   private openSettingsModal(): void {
@@ -3823,6 +3834,7 @@ export class GameUiController {
     this.syncSettingsControls();
     this.applySettingsModalLocale();
     this.settingsModal.classList.remove('hidden');
+    retryBrokenImages(this.settingsModal);
     this.syncTitleVisibility();
     this.applyZeroHudState();
     this.syncModalInertState();
@@ -6348,7 +6360,7 @@ export class GameUiController {
       return;
     }
     this.toastEl.textContent = toast.text;
-    this.toastEl.className = `cat-toast tone-${toast.tone}${toast.system ? ' is-system-toast' : ''}`;
+    this.toastEl.className = `cat-toast tone-${toast.tone}${toast.system ? ' is-system-toast' : ''}${toast.priority ? ' is-priority-toast' : ''}`;
     if (this.lastViewportW > 0 && this.lastViewportH > 0) {
       this.lastLayoutKey = '';
       this.updateLayout(this.lastViewportW, this.lastViewportH);

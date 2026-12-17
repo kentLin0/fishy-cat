@@ -262,6 +262,8 @@ export interface ToastNotice {
   tone: 'score' | 'warn' | 'danger' | 'boost';
   /** 系统级反馈（如静音/语言/Clean View 开关/按键提醒），在机制胶囊激活时不随游戏旁白一同隐藏 */
   system?: boolean;
+  /** 局内关键安全/预警吐司（如墙上漏拍保鱼、撞栏、Boss 冲击波提示），即使机制胶囊激活也不应被隐藏 */
+  priority?: boolean;
 }
 
 export type DamageDirection = 'left' | 'right' | 'top' | 'bottom';

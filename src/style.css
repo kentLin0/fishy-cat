@@ -566,13 +566,14 @@ html, body {
   background: rgba(52, 118, 86, 0.94);
 }
 
-#ui-stage [data-layer='toast'].has-mech-pill .cat-toast:not(.is-system-toast) {
+#ui-stage [data-layer='toast'].has-mech-pill .cat-toast:not(.is-system-toast):not(.is-priority-toast) {
   opacity: 0 !important;
   pointer-events: none;
   transition: opacity 120ms ease;
 }
 
-#ui-stage [data-layer='toast'].has-mech-pill .cat-toast.is-system-toast {
+#ui-stage [data-layer='toast'].has-mech-pill .cat-toast.is-system-toast,
+#ui-stage [data-layer='toast'].has-mech-pill .cat-toast.is-priority-toast {
   margin-top: 52px;
 }
 
@@ -5153,14 +5154,17 @@ html, body {
 #game .stall-img-primary-btn:focus-visible::after {
   content: '';
   position: absolute;
-  top: 15%;
-  bottom: 0;
-  left: 0;
-  right: 0;
+  top: 20%;
+  bottom: -4px;
+  left: -5px;
+  right: -5px;
   border-radius: 999px;
-  border: 4px solid #5b3b24;
-  box-shadow: 0 0 0 4px rgba(255, 248, 224, 0.94);
+  border: 3.5px solid #ffffff;
+  box-shadow:
+    0 0 0 4px #ffbe26,
+    0 0 0 7px #4a2408;
   pointer-events: none;
+  z-index: 0;
 }
 
 #game .stall-img-sound-btn:focus-visible {
@@ -5172,6 +5176,8 @@ html, body {
 }
 
 .stall-btn-img {
+  position: relative;
+  z-index: 1;
   width: 100%;
   height: 100%;
   display: block;
@@ -5182,6 +5188,7 @@ html, body {
 
 .stall-img-btn-label {
   position: absolute;
+  z-index: 2;
   left: 19%;
   right: 19%;
   top: 24%;
@@ -6745,6 +6752,7 @@ html[lang='en'] #ui-stage[data-orientation='landscape'] .shop-grid .shop-cat-bad
   z-index: 48;
 }
 .modal-card.settings-card {
+  position: relative;
   width: 960px;
   max-width: 92%;
   max-height: 86%;
@@ -6763,13 +6771,21 @@ html[lang='en'] #ui-stage[data-orientation='landscape'] .shop-grid .shop-cat-bad
   gap: 7px;
   color: #5a3312;
 }
+.settings-close-wood-btn {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  width: 46px;
+  height: 46px;
+  z-index: 6;
+}
 .modal-card.settings-card .modal-inline-awning {
   width: min(680px, 78%);
   margin: -12px auto 0;
 }
 .settings-card .pause-exit-head {
   flex: none;
-  padding-right: 0;
+  padding: 0 54px;
 }
 .settings-list {
   width: 100%;
@@ -6801,8 +6817,8 @@ html[lang='en'] #ui-stage[data-orientation='landscape'] .shop-grid .shop-cat-bad
   transition: opacity 150ms ease, filter 150ms ease;
 }
 .settings-row.is-muted {
-  opacity: 0.46;
-  filter: grayscale(0.85);
+  opacity: 0.72;
+  filter: grayscale(0.35);
 }
 .settings-row.is-muted .settings-slider {
   cursor: not-allowed;
@@ -6994,9 +7010,17 @@ html[data-lang='en'] .settings-label {
   align-items: stretch;
   backdrop-filter: none;
 }
-#ui-stage[data-orientation='portrait'] .settings-card .pause-exit-head,
+#ui-stage[data-orientation='portrait'] .settings-card .pause-exit-head {
+  padding: 0 76px;
+}
 #ui-stage[data-orientation='portrait'] .settings-card .settings-actions {
   padding-right: 0;
+}
+#ui-stage[data-orientation='portrait'] .settings-close-wood-btn {
+  top: 22px;
+  right: 22px;
+  width: 68px;
+  height: 68px;
 }
 #ui-stage[data-orientation='portrait'] .settings-card .pause-exit-title {
   font-size: 50px;
@@ -8592,8 +8616,8 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .result-primary-anch
 
 .result-stage-board > .btn-wanted-trigger {
   position: absolute;
-  top: -28px;
-  right: -44px;
+  top: -18px;
+  right: -28px;
 }
 
 .ending-choice-board > .btn-wanted-trigger {
@@ -8693,20 +8717,20 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .result-primary-anch
 .wanted-share-pill {
   position: relative;
   z-index: 3;
-  margin-top: -15px;
-  padding: 3.5px 14px;
+  margin-top: -14px;
+  padding: 4px 15px;
   border-radius: 999px;
   border: 2.5px solid #ffd875;
   background: linear-gradient(180deg, #e84c33 0%, #b82918 100%);
   box-shadow: 0 3px 0 #7a170b, 0 6px 12px rgba(64, 14, 6, 0.34);
   color: #fff9ea;
   font-family: var(--ui-font-art);
-  font-size: 16px;
+  font-size: 17px;
   font-weight: 900;
   line-height: 1.15;
   letter-spacing: 0.5px;
   white-space: nowrap;
-  text-shadow: 0 1px 0 rgba(90, 14, 4, 0.7);
+  text-shadow: 0 1px 0 rgba(70, 10, 2, 0.8);
 }
 
 .btn-wanted-trigger:hover .wanted-share-core {
