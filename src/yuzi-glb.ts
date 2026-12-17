@@ -48,12 +48,20 @@ const modelUrls: Record<GlbCatId, string> = {
 const prototypes = new Map<GlbCatId, QuadrupedCatAutoRigPrototype>();
 const loadPromises = new Map<GlbCatId, Promise<boolean>>();
 
+let sharedCatGltfLoader: GLTFLoader | null = null;
+function getCatGltfLoader(): GLTFLoader {
+  if (!sharedCatGltfLoader) {
+    sharedCatGltfLoader = new GLTFLoader();
+  }
+  return sharedCatGltfLoader;
+}
+
 /** 缓存每只猫的自动蒙皮模型；加载失败时使用程序化角色。 */
 export function preloadCatGlb(id: GlbCatId, maxAnisotropy = 4): Promise<boolean> {
   if (prototypes.has(id)) return Promise.resolve(true);
   const pending = loadPromises.get(id);
   if (pending) return pending;
-  const promise = loadGltfWithRetry(new GLTFLoader(), modelUrls[id])
+  const promise = loadGltfWithRetry(getCatGltfLoader(), modelUrls[id])
     .then(async (gltf: GLTF) => {
       if (typeof window !== 'undefined') {
         await new Promise<void>((r) => window.setTimeout(r, 0));

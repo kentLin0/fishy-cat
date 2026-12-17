@@ -547,14 +547,14 @@ const TIME_OF_DAY_PRESETS: Record<TimeOfDayKey, TimeOfDayPreset> = {
     sky: '#221f42',
     fogNear: 48,
     fogFar: 116,
-    hemiSky: '#7e75a8',
-    hemiGround: '#3d3044',
-    hemiIntensity: 0.68,
-    sunColor: '#ffe0b2',
-    sunIntensity: 1.24,
+    hemiSky: '#6876b8',
+    hemiGround: '#262340',
+    hemiIntensity: 0.62,
+    sunColor: '#d8e4ff',
+    sunIntensity: 1.10,
     sunOffset: [-14, 22, 16],
-    fillColor: '#f5d5ad',
-    fillIntensity: 0.38,
+    fillColor: '#9eb6ee',
+    fillIntensity: 0.34,
     windowEmissive: '#ffc658',
     windowIntensity: 2.95,
     lanternColor: '#ffe596',
@@ -3732,7 +3732,7 @@ export class CatGoingOutGame {
         patrol.baseX = 1.45;
         patrol.patrolAmp = 0.72;
       } else {
-        patrol.z = -54 - i * patrolSpacing;
+        patrol.z = cfg.level === 2 && i === 0 ? -68 : -54 - i * patrolSpacing;
         patrol.baseX = cfg.doublePatrolLane && i === 0 ? -1.35 : i === 0 ? 0 : i % 2 === 1 ? -1.15 : 1.15;
         patrol.patrolAmp = cfg.doublePatrolLane && i === 0 ? 0.65 : i === 0 ? 0.25 : 1.15;
       }
@@ -4780,7 +4780,7 @@ export class CatGoingOutGame {
     run.hudHeldKey = null;
     this.wallSide = run.ropeToSide;
     this.ropeCrossCount++;
-    this.catX = (run.ropeToSide === 'left' ? -1 : 1) * WORLD_METRICS.WALL_CENTER_X;
+    this.catX = (run.ropeToSide === 'left' ? -1 : 1) * (WORLD_METRICS.WALL_CENTER_X - 0.18);
     this.catY = WORLD_METRICS.WALL_TOP_Y;
     if (this.electrifiedWallSide !== 'none') {
       const oldSign = this.electrifiedWallSide === 'left' ? -1 : 1;
@@ -4852,7 +4852,7 @@ export class CatGoingOutGame {
     this.wallBoost = false;
     this.wallBoostTimer = 0;
     this.wallTapRate = 0;
-    const fromX = (run.ropeFromSide === 'left' ? -1 : 1) * WORLD_METRICS.WALL_CENTER_X;
+    const fromX = (run.ropeFromSide === 'left' ? -1 : 1) * (WORLD_METRICS.WALL_CENTER_X - 0.18);
     this.catX = fromX + this.snakeOffset;
     this.catY = WORLD_METRICS.WALL_TOP_Y;
     this.spawnBurst(this.catX, this.catY + 0.3, this.catZ, 'dust', 7);
@@ -4891,6 +4891,15 @@ export class CatGoingOutGame {
       }
       run.cursor++;
       run.missCount++;
+      if (!run.tutorialMode && run.missCount === 1) {
+        this.emitToast(
+          L(
+            '漏拍啦！本次上墙仅保鱼，随时按 ↓ 安全下墙',
+            'Missed beat — fish still safe! Press ↓ anytime to drop',
+          ),
+          'warn',
+        );
+      }
     }
     if (run.cursor === previousCursor) return;
     if (run.cursor === run.notes.length) {
@@ -5485,10 +5494,16 @@ export class CatGoingOutGame {
     this.kickSquash(0.12, 4.2);
     this.spawnBurst(this.catX, WORLD_METRICS.WALL_TOP_Y + 0.55, this.catZ, 'star', 12);
     this.scheduleWallElectrifyOnDepart(departedSide);
+    this.floatScore.show(
+      L('撞栏眩晕！鱼已保住', 'STUNNED! FISH KEPT'),
+      this.catX,
+      1.85,
+      this.catZ - 0.8,
+    );
     this.emitToast(
       L(
-        '撞上横栏！等 ↑ 到线时跳过去。',
-        'Hit the barrier! Jump when ↑ reaches the line.',
+        '撞上横栏眩晕落回地面！嘴里鲜鱼已保住，快躲追兵再上墙',
+        'Hit the barrier! Fish kept safely — dodge vendors & climb again.',
       ),
       'danger',
     );
@@ -5542,8 +5557,17 @@ export class CatGoingOutGame {
     this.spawnBurst(this.catX, WORLD_METRICS.WALL_TOP_Y + 0.5, this.catZ, 'star', 12);
     if (!centerDrop) this.scheduleWallElectrifyOnDepart(departedSide);
 
+    this.floatScore.show(
+      L('撞床单眩晕！鱼已保住', 'SHEET STUN! FISH KEPT'),
+      this.catX,
+      1.85,
+      this.catZ - 0.8,
+    );
     const messages: Record<'missedSheet', string> = {
-      missedSheet: L('撞上晾衣绳大床单，摔落地面眩晕！', 'Hit the hanging sheet! Dropped onto the street.'),
+      missedSheet: L(
+        '撞上晾衣绳大床单落回地面！嘴里鲜鱼已保住，快躲追兵再上墙',
+        'Hit the hanging sheet! Fish kept safely — dodge vendors & climb again.',
+      ),
     };
     this.emitToast(messages[reason], 'danger');
     this.syncControlsForState();
@@ -9956,7 +9980,7 @@ export class CatGoingOutGame {
     // 同步夜间街灯近距暖光强度（白昼严密归零，零光源增删重编译）
     const rimStrength =
       this.lastNightFactor > 0.05
-        ? (this.bossIntroActive ? 0.32 : 0.65) * this.lastNightFactor
+        ? (this.bossIntroActive ? 0.42 : 0.94) * this.lastNightFactor
         : 0;
     NIGHT_RIM_UNIFORM.value = rimStrength;
 
@@ -12227,6 +12251,18 @@ export class CatGoingOutGame {
       }
     }
     this.bossPhase += dt * 4;
+  }
+
+  sampleAudioBusTelemetry(): ReturnType<GameAudio['sampleBusTelemetry']> {
+    return this.audio.sampleBusTelemetry();
+  }
+
+  playAuditSfxBurst(): void {
+    this.audio.unlock();
+    this.audio.playFishSteal(0);
+    this.audio.playTableHop();
+    this.audio.playJumpWall();
+    this.audio.playWallTap('up', 2);
   }
 
   /** 预编译隐藏战斗特效、总管与机关着色器，避免游玩首次触发时爆发同步编译长尾刺 */

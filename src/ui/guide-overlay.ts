@@ -348,11 +348,9 @@ export class GuideOverlay {
       return;
     }
 
-    const isWallBtn =
-      rectTarget === 'wallLeft' || rectTarget === 'wallRight' || rectTarget === 'wallUp' || rectTarget === 'dropWall';
-    // 墙头四向键把指尖锚在按钮右下边缘，既明确指向当前按键又不遮住按钮正中的箭头文字
-    const cx = rect.x + rect.width * (isWallBtn ? 0.72 : 0.5);
-    const cy = rect.y + rect.height * (isWallBtn ? 0.76 : 0.5);
+    // 统一将小白手锚在按钮右下外沿，避免遮挡「跳墙」文字、鱼图标或左向三角箭
+    const cx = rect.x + rect.width * 0.76;
+    const cy = rect.y + rect.height * 0.78;
     this.mobilePointer.style.left = `${cx}px`;
     this.mobilePointer.style.top = `${cy}px`;
     this.mobilePointer.classList.remove('hidden', 'mode-tap', 'mode-swipe-left', 'mode-swipe-right');

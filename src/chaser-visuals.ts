@@ -135,8 +135,21 @@ export class ChaserMarkers {
     root.style.display = ''; root.style.width = `${gridW}px`;
     let centerXLogic = stage.logical.logicW * 0.5;
     if (stage.logical.orientation === 'landscape') {
+      const wallDropBar = stage.stage.querySelector<HTMLElement>('.electric-wall-drop-bar:not(.hidden)');
       const hint = stage.stage.querySelector<HTMLElement>('.controls-hint:not(.hidden)');
-      if (hint && hint.offsetWidth > 0) {
+      const dropW = wallDropBar?.offsetWidth ?? 0;
+      if (dropW > 0) {
+        const dropHalf = dropW * 0.5;
+        const dropRightEdge = stage.logical.logicW * 0.5 + dropHalf;
+        const rightCandidate = dropRightEdge + 18 + gridW * 0.5;
+        const maxRightCenter = stage.logical.logicW - 32 - gridW * 0.5;
+        if (rightCandidate <= maxRightCenter) {
+          centerXLogic = rightCandidate;
+        } else {
+          const dropLeftEdge = stage.logical.logicW * 0.5 - dropHalf;
+          centerXLogic = Math.max(32 + gridW * 0.5, dropLeftEdge - 18 - gridW * 0.5);
+        }
+      } else if (hint && hint.offsetWidth > 0) {
         const minLeft = hint.offsetLeft + hint.offsetWidth + 24;
         if (centerXLogic - gridW * 0.5 < minLeft) {
           centerXLogic = Math.min(

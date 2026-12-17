@@ -102,6 +102,8 @@ declare global {
       testElectricWallDash?(side?: 'left' | 'right'): void;
       getChalkMuralStatus?(): ReturnType<CatGoingOutGame['getChalkMuralReadiness']>;
       getShadowReadiness?(): ReturnType<CatGoingOutGame['getShadowAndVisibilityReadiness']>;
+      sampleAudioBusTelemetry?(): ReturnType<CatGoingOutGame['sampleAudioBusTelemetry']>;
+      playTestSfxBurst?(): void;
     };
   }
 }
@@ -698,6 +700,23 @@ function openRuleDemoFromHud(): void {
   });
 }
 
+const SHADER_WARM_TIMEOUT = Symbol('shader-warm-timeout');
+
+/**
+ * 在限定超时内异步预热战斗着色器，仅当在未超时且上下文未丢失状态下真实完成时标记已预热。
+ */
+async function warmCombatShadersWithTimeout(targetGame: CatGoingOutGame, timeoutMs: number): Promise<void> {
+  if (combatShadersWarmed || isContextLost || isDisposed) return;
+  const res = await withTimeout<boolean | typeof SHADER_WARM_TIMEOUT>(
+    targetGame.warmAllCombatShaders(renderer).then(() => true),
+    timeoutMs,
+    SHADER_WARM_TIMEOUT,
+  );
+  if (res !== SHADER_WARM_TIMEOUT && !isContextLost && !isDisposed) {
+    combatShadersWarmed = true;
+  }
+}
+
 // 提前异步编译已挂载到场景中的商贩与集市新材质着色器，消除首局首次入镜同步卡顿。
 function warmSceneShadersIdle(): void {
   if (sceneShaderWarmInFlight || isDisposed || isContextLost || busyPlaying || lastPhase !== 'title') return;
@@ -706,8 +725,7 @@ function warmSceneShadersIdle(): void {
     try {
       if (isDisposed || isContextLost || busyPlaying || lastPhase !== 'title') return;
       if (game) {
-        await withTimeout(game.warmAllCombatShaders(renderer), 1500, undefined);
-        combatShadersWarmed = true;
+        await warmCombatShadersWithTimeout(game, 1500);
       } else {
         await withTimeout(renderer.compileAsync(scene, camera).catch(() => {}), 1500, undefined);
       }
@@ -866,8 +884,7 @@ async function launchRunWhenVendorsReady(
     if (!isDisposed && game) {
       vendorUpgradePending = game.upgradeVendorsToGlb(Infinity) > 0;
       if (!combatShadersWarmed && !isContextLost) {
-        combatShadersWarmed = true;
-        await withTimeout(game.warmAllCombatShaders(renderer), 900, undefined);
+        await warmCombatShadersWithTimeout(game, 900);
       }
     }
   } finally {
@@ -1341,6 +1358,7 @@ const onContextLost = (event: Event): void => {
 
 const onContextRestored = (): void => {
   isContextLost = false;
+  combatShadersWarmed = false;
   lastTs = performance.now();
   renderQuality.restartWarmup();
   uiController?.setContextLost(false);
@@ -1538,6 +1556,21 @@ if (allowDevHooks) {
   };
   probeApi.testElectricWallDash = (side?: 'left' | 'right'): void => {
     game?.debugTestElectricWallDash(side);
+  };
+  probeApi.sampleAudioBusTelemetry = () =>
+    game?.sampleAudioBusTelemetry() ?? {
+      unlocked: false,
+      contextState: 'none',
+      muted: false,
+      peakLinear: 0,
+      rmsDb: -120,
+      clippedSamples: 0,
+      lowBandAvg: 0,
+      midBandAvg: 0,
+      highBandAvg: 0,
+    };
+  probeApi.playTestSfxBurst = (): void => {
+    game?.playAuditSfxBurst();
   };
   probeApi.getChalkMuralStatus = () =>
     game?.getChalkMuralReadiness() ?? {
@@ -1943,6 +1976,7 @@ async function bootstrapSceneAndLoading(): Promise<void> {
           };
           readyFallbackTimer = window.setTimeout(notifyPlatformReady, 4500);
           finishLoadingScreen(notifyPlatformReady);
+          earlyBootImageHolders.length = 0;
           lastTs = performance.now();
           rafId = requestAnimationFrame(renderLoop);
           if (!headlessShotMode) {

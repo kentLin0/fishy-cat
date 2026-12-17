@@ -6763,6 +6763,10 @@ html[lang='en'] #ui-stage[data-orientation='landscape'] .shop-grid .shop-cat-bad
   gap: 7px;
   color: #5a3312;
 }
+.modal-card.settings-card .modal-inline-awning {
+  width: min(680px, 78%);
+  margin: -12px auto 0;
+}
 .settings-card .pause-exit-head {
   flex: none;
   padding-right: 0;
@@ -7359,8 +7363,8 @@ html[data-lang='en'] .settings-bind-btn {
   filter: drop-shadow(0 6px 12px rgba(212, 134, 18, 0.36));
 }
 .ach-item.is-locked .ach-coin-img {
-  filter: grayscale(1) brightness(0.95) contrast(0.9);
-  opacity: 0.62;
+  filter: grayscale(0.85) brightness(0.88) contrast(1.08);
+  opacity: 0.80;
 }
 .ach-status-badge {
   position: absolute;
@@ -7393,7 +7397,7 @@ html[data-lang='en'] .settings-bind-btn {
   color: #6b380c;
 }
 .ach-item.is-locked .ach-item-title {
-  color: #7d6b56;
+  color: #5e4b36;
 }
 .ach-item-desc {
   margin: 0;
@@ -7404,7 +7408,7 @@ html[data-lang='en'] .settings-bind-btn {
   text-wrap: balance;
 }
 .ach-item.is-locked .ach-item-desc {
-  color: #93816c;
+  color: #705c46;
 }
 #ui-stage[data-orientation='portrait'] .modal-card.ach-card {
   width: 96%;
@@ -8876,12 +8880,12 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .result-primary-anch
 
 .blindbox-modal-wrap:not(.hidden),
 .draft-modal-wrap:not(.hidden) {
-  animation: blindboxScrimIn 180ms ease-out both;
+  animation: blindboxScrimIn 110ms ease-out both;
 }
 
 .blindbox-modal-wrap:not(.hidden) .blindbox-card,
 .draft-modal-wrap:not(.hidden) .draft-card {
-  animation: blindboxStageIn 200ms cubic-bezier(0.22, 1.18, 0.36, 1) both;
+  animation: blindboxStageIn 110ms ease-out both;
 }
 
 @keyframes blindboxScrimIn {
@@ -8890,14 +8894,8 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .result-primary-anch
 }
 
 @keyframes blindboxStageIn {
-  from {
-    opacity: 0;
-    transform: translateY(16px) scale(0.95);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 #game #ui-stage .modal-card.viral-framed-modal,
@@ -10657,8 +10655,8 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .result-primary-anch
 }
 
 #ui-stage[data-orientation='portrait'] .home-mute-badge {
-  top: -4px;
-  right: -2px;
+  top: -8px;
+  right: -8px;
   width: 34px;
   height: 34px;
 }

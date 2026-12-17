@@ -1336,3 +1336,66 @@ test('V9 回归：移动端 RenderQuality 降档可生效、ShadowRefreshClock �
   );
   assert.doesNotMatch(mainSrc, /setActionBadge\(\s*'jumpWall'\s*,\s*hudIconHtml\(\s*'bolt'/);
 });
+
+test('V10 回归：dpr=1 触屏可降档、Vite 禁缓存、触控可见即时重排、Context恢复重预热、单Loader、跑墙落点、DSP旁路探针', async () => {
+  const fsMod = await import('node:fs');
+  const pathMod = await import('node:path');
+  const rootDir = pathMod.resolve(fileURLToPath(new URL('..', import.meta.url)));
+
+  const prevWinDesc = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  try {
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      writable: true,
+      value: {
+        matchMedia: (q) => ({ matches: String(q).includes('coarse') }),
+      },
+    });
+    const rq = new mod.RenderQuality();
+    rq.compute(768, 1024, 1);
+    const lowDprTouch = rq.getState();
+    assert.equal(lowDprTouch.targetRatio, 1);
+    assert.equal(
+      lowDprTouch.floorRatio,
+      0.75,
+      'dpr=1 的低分触屏平板仍必须允许自适应降档至 floorRatio=0.75',
+    );
+  } finally {
+    if (prevWinDesc) Object.defineProperty(globalThis, 'window', prevWinDesc);
+    else delete globalThis.window;
+  }
+
+  const viteCfg = fsMod.readFileSync(pathMod.join(rootDir, 'vite.config.ts'), 'utf8');
+  assert.match(viteCfg, /'Cache-Control':\s*'no-store'/, 'Vite 开发服必须返回 Cache-Control: no-store 杜绝模块缓存污染');
+
+  const inputLayerSrc = fsMod.readFileSync(pathMod.join(rootDir, 'src/input/input-layer.ts'), 'utf8');
+  assert.match(inputLayerSrc, /lastButtonLayoutStamp/, '触控按钮切换可见时应校验布局戳记防旧坐标残留');
+  assert.match(inputLayerSrc, /actualOrient !== ui\.logical\.orientation/, 'updateMobileButtonLayout 必须先纠正 ui.logical 方向');
+
+  const mainSrc = fsMod.readFileSync(pathMod.join(rootDir, 'src/main.ts'), 'utf8');
+  assert.match(mainSrc, /onContextRestored[\s\S]{0,160}combatShadersWarmed\s*=\s*false/, 'WebGL 上下文恢复后必须重置 combatShadersWarmed');
+  assert.match(mainSrc, /earlyBootImageHolders\.length\s*=\s*0/, '首屏完成后必须清空 earlyBootImageHolders 引用');
+  assert.match(mainSrc, /SHADER_WARM_TIMEOUT/, 'Shader 预热必须在确认完成而非超时后再置 combatShadersWarmed');
+
+  const yuziGlbSrc = fsMod.readFileSync(pathMod.join(rootDir, 'src/yuzi-glb.ts'), 'utf8');
+  assert.match(yuziGlbSrc, /sharedCatGltfLoader/, 'yuzi-glb.ts 必须复用单例 GLTFLoader 实例');
+
+  const gameSrc = fsMod.readFileSync(pathMod.join(rootDir, 'src/game.ts'), 'utf8');
+  assert.match(
+    gameSrc,
+    /completeClotheslineCross[\s\S]{0,420}WORLD_METRICS\.WALL_CENTER_X\s*-\s*0\.18/,
+    'completeClotheslineCross 落点必须对齐青瓦跑道内移中心 WALL_CENTER_X - 0.18',
+  );
+  assert.match(
+    gameSrc,
+    /abortClotheslineHold[\s\S]{0,520}WORLD_METRICS\.WALL_CENTER_X\s*-\s*0\.18/,
+    'abortClotheslineHold 回退坐标必须对齐 WALL_CENTER_X - 0.18',
+  );
+
+  const audioSrc = fsMod.readFileSync(pathMod.join(rootDir, 'src/audio.ts'), 'utf8');
+  assert.match(audioSrc, /createAnalyser/, 'audio.ts 必须挂接只读旁路 AnalyserNode');
+  assert.match(audioSrc, /sampleBusTelemetry\(\):/, 'audio.ts 必须导出只读总线 DSP 遥测方法 sampleBusTelemetry');
+
+  const chaserVisSrc = fsMod.readFileSync(pathMod.join(rootDir, 'src/chaser-visuals.ts'), 'utf8');
+  assert.match(chaserVisSrc, /electric-wall-drop-bar:not\(\.hidden\)/, 'chaser-visuals 必须动态避让墙上下墙胶囊');
+});

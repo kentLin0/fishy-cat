@@ -64,6 +64,9 @@ export default defineConfig({
     },
   },
   server: {
+    headers: {
+      'Cache-Control': 'no-store',
+    },
     watch: {
       ignored: ['**/dist/**', '**/dist-*/**', '**/.qa-*/**', '**/.cache/**', '**/promo/**'],
     },

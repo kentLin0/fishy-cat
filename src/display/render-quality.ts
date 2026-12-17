@@ -103,7 +103,7 @@ export class RenderQuality {
     const budget = Math.sqrt(MAX_PIXELS / (w * h));
     const targetRatio = Math.max(1, Math.min(wanted, budget));
     const floorRatio = isCoarseTouch
-      ? Math.min(targetRatio, Math.max(0.75, Math.min(1, dpr)))
+      ? Math.min(targetRatio, 0.75)
       : Math.min(targetRatio, Math.max(1, Math.min(dpr, 2)));
     const ratio = round2(floorRatio + (targetRatio - floorRatio) * this.adaptiveScale);
     this.state = {

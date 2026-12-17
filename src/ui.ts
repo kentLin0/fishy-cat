@@ -3755,7 +3755,7 @@ export class GameUiController {
     const parkourDesc = this.settingsModal.querySelector<HTMLElement>('[data-role="settings-easyparkour-desc"]');
     if (parkourDesc) {
       parkourDesc.textContent = L(
-        '贴近鱼摊自动顺鱼 + 墙上全屏四向滑屏（移动端默认开启）',
+        '贴近鱼摊自动顺鱼 + 墙上全屏滑屏（移动端默认）',
         'Auto-snatch nearby fish + full-screen wall swipe (default on mobile)',
       );
     }

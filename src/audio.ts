@@ -280,9 +280,24 @@ function extractMeowEnvelope(buf: AudioBuffer, stepSec = 0.02): Float32Array {
   return out;
 }
 
+export interface AudioBusTelemetry {
+  unlocked: boolean;
+  contextState: string;
+  muted: boolean;
+  peakLinear: number;
+  rmsDb: number;
+  clippedSamples: number;
+  lowBandAvg: number;
+  midBandAvg: number;
+  highBandAvg: number;
+}
+
 export class GameAudio {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
+  private busAnalyser: AnalyserNode | null = null;
+  private busTimeBuf: Float32Array<ArrayBuffer> | null = null;
+  private busFreqBuf: Uint8Array<ArrayBuffer> | null = null;
   private sfxBus: GainNode | null = null;
   private sfxMasterGain: GainNode | null = null;
   private musicBus: GainNode | null = null;
@@ -586,6 +601,9 @@ export class GameAudio {
       void this.ctx.close().catch(() => undefined);
       this.ctx = null;
     }
+    this.busAnalyser = null;
+    this.busTimeBuf = null;
+    this.busFreqBuf = null;
     this.baseBuffer = null;
     this.chaseBuffer = null;
     this.wallTrack = null;
@@ -614,6 +632,69 @@ export class GameAudio {
       musicError: this.musicError,
       lightningHum: Number((this.hum?.level ?? 0).toFixed(2)),
       sfxCounts: { ...this.sfxCounts },
+    };
+  }
+
+  /**
+   * 从末级输出旁的只读 AnalyserNode 采集混音总线瞬时峰值、RMS(dB)、削波数及三段频谱均值。
+   * 仅作工程校验探针，绝不接入主音频信号链路。
+   */
+  sampleBusTelemetry(): AudioBusTelemetry {
+    if (!this.ctx || !this.busAnalyser) {
+      return {
+        unlocked: Boolean(this.ctx),
+        contextState: this.ctx ? String(this.ctx.state) : 'none',
+        muted: this.isSilenced(),
+        peakLinear: 0,
+        rmsDb: -120,
+        clippedSamples: 0,
+        lowBandAvg: 0,
+        midBandAvg: 0,
+        highBandAvg: 0,
+      };
+    }
+    const timeSize = this.busAnalyser.fftSize;
+    const freqSize = this.busAnalyser.frequencyBinCount;
+    if (!this.busTimeBuf || this.busTimeBuf.length !== timeSize) {
+      this.busTimeBuf = new Float32Array(timeSize);
+    }
+    if (!this.busFreqBuf || this.busFreqBuf.length !== freqSize) {
+      this.busFreqBuf = new Uint8Array(freqSize);
+    }
+    this.busAnalyser.getFloatTimeDomainData(this.busTimeBuf);
+    this.busAnalyser.getByteFrequencyData(this.busFreqBuf);
+
+    let peakLinear = 0;
+    let sumSq = 0;
+    let clippedSamples = 0;
+    for (let i = 0; i < timeSize; i++) {
+      const s = this.busTimeBuf[i];
+      const abs = Math.abs(s);
+      if (abs > peakLinear) peakLinear = abs;
+      if (abs >= 0.999) clippedSamples++;
+      sumSq += s * s;
+    }
+    const rms = Math.sqrt(sumSq / Math.max(1, timeSize));
+    const rmsDb = rms > 1e-6 ? Number((20 * Math.log10(rms)).toFixed(2)) : -120;
+
+    const avgBand = (start: number, end: number): number => {
+      const hi = Math.min(freqSize, end);
+      if (hi <= start) return 0;
+      let total = 0;
+      for (let i = start; i < hi; i++) total += this.busFreqBuf![i];
+      return Number((total / (hi - start)).toFixed(2));
+    };
+
+    return {
+      unlocked: true,
+      contextState: String(this.ctx.state),
+      muted: this.isSilenced(),
+      peakLinear: Number(peakLinear.toFixed(4)),
+      rmsDb,
+      clippedSamples,
+      lowBandAvg: avgBand(0, 16),
+      midBandAvg: avgBand(16, 96),
+      highBandAvg: avgBand(96, freqSize),
     };
   }
 
@@ -1101,11 +1182,17 @@ export class GameAudio {
       }
       master.connect(glue);
       glue.connect(limiter);
+      const outNode: AudioNode = softClipper ?? limiter;
       if (softClipper) {
         limiter.connect(softClipper);
-        softClipper.connect(ctx.destination);
-      } else {
-        limiter.connect(ctx.destination);
+      }
+      outNode.connect(ctx.destination);
+      let busAnalyser: AnalyserNode | null = null;
+      if (typeof ctx.createAnalyser === 'function') {
+        busAnalyser = ctx.createAnalyser();
+        busAnalyser.fftSize = 1024;
+        busAnalyser.smoothingTimeConstant = 0;
+        outNode.connect(busAnalyser);
       }
 
       const sfxMasterGain = ctx.createGain();
@@ -1132,6 +1219,7 @@ export class GameAudio {
 
       this.ctx = ctx;
       this.master = master;
+      this.busAnalyser = busAnalyser;
       this.sfxMasterGain = sfxMasterGain;
       this.sfxBus = sfxBus;
       this.musicMasterGain = musicMasterGain;

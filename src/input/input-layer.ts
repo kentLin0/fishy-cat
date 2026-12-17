@@ -388,9 +388,24 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
     }
   };
 
+  let lastButtonLayoutStamp = '';
+  const currentLayoutStamp = (): string => {
+    const l = ui.logical;
+    return `${l.logicW}x${l.logicH}:${l.orientation}:${Math.round(Math.max(0.05, l.scale) * 1000)}`;
+  };
+
   const updateMobileButtonLayout = (): void => {
     if (!touchUiActive) return;
+    const cw = container.clientWidth;
+    const ch = container.clientHeight;
+    if (cw > 0 && ch > 0) {
+      const actualOrient = cw >= ch ? 'landscape' : 'portrait';
+      if (actualOrient !== ui.logical.orientation) {
+        ui.applyFromContainer();
+      }
+    }
     for (const axis of mobileAxes.values()) axis.updateLayout();
+    lastButtonLayoutStamp = currentLayoutStamp();
     if (mobileButtons.size === 0) return;
     const logical = ui.logical;
     const isPortrait = logical.orientation === 'portrait';
@@ -1072,8 +1087,13 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
         mobile,
         setVisible(visible) {
           const nowHidden = button.classList.toggle('is-hidden', !visible);
-          if (!nowHidden) return;
-          clearPointers();
+          if (nowHidden) {
+            clearPointers();
+            return;
+          }
+          if (!button.style.top || lastButtonLayoutStamp !== currentLayoutStamp()) {
+            updateMobileButtonLayout();
+          }
         },
         setLabel(label) {
           labelSpan.textContent = label;
