@@ -600,6 +600,9 @@ export class CatGoingOutGame {
   private readonly dayWhiteCol = new THREE.Color('#ffffff');
   private readonly duskLawnCol = new THREE.Color('#66737a');
   private readonly duskCanopyCol = new THREE.Color('#75808a');
+  private readonly duskStreetCol = new THREE.Color('#7081a8');
+  private readonly dayCurbCol = new THREE.Color('#e4dfd0');
+  private readonly duskCurbCol = new THREE.Color('#7887a8');
   private readonly dayCloudCol = new THREE.Color('#fbf9f0');
   private readonly duskCloudCol = new THREE.Color('#38366a');
   private baseFillIntensity = 0.55;
@@ -1782,6 +1785,8 @@ export class CatGoingOutGame {
     this.mats.glowWarmPalette.emissive.copy(this.todColA).lerp(this.todColB, e);
     this.mats.glowWarmPalette.emissiveIntensity = windowIntensity * 1.1;
     this.mats.yardGrass.color.copy(this.dayWhiteCol).lerp(this.duskLawnCol, nf);
+    this.mats.streetSurface.color.copy(this.dayWhiteCol).lerp(this.duskStreetCol, nf);
+    this.mats.curb.color.copy(this.dayCurbCol).lerp(this.duskCurbCol, nf);
     this.mats.canopyPalette.color.copy(this.dayWhiteCol).lerp(this.duskCanopyCol, nf);
     this.mats.cloud.color.copy(this.dayCloudCol).lerp(this.duskCloudCol, nf);
     this.horizonBackdrop.applyTint(this.todSkyCol);
@@ -4856,9 +4861,15 @@ export class CatGoingOutGame {
     this.catX = fromX + this.snakeOffset;
     this.catY = WORLD_METRICS.WALL_TOP_Y;
     this.spawnBurst(this.catX, this.catY + 0.3, this.catZ, 'dust', 7);
+    this.audio.playStarLost();
+    run.hud.nudge(
+      performance.now() * 0.001,
+      L('松手太早！按住直到长条滑完', 'Released early — hold to bar end'),
+    );
     this.emitToast(
       L('松手太早啦！退回本侧墙，按住直到长条滑完', 'Released early! Returned to wall — hold to the bar end'),
       'warn',
+      true,
     );
     this.syncControlsForState();
     this.hudDirty = true;
@@ -4878,7 +4889,12 @@ export class CatGoingOutGame {
         run.ropePhase = 'aborted';
         run.cursor++;
         run.missCount++;
-        this.emitToast(L('错过了晾衣绳！继续留在本侧墙前行', 'Missed clothesline — staying on current wall'), 'warn');
+        this.audio.playStarLost();
+        run.hud.nudge(
+          performance.now() * 0.001,
+          L('错过晾衣绳！继续本侧前行', 'Missed rope — stay on wall'),
+        );
+        this.emitToast(L('错过了晾衣绳！继续留在本侧墙前行', 'Missed clothesline — staying on current wall'), 'warn', true);
         continue;
       }
       if (!run.tutorialMode && missed.special === 'rope_up' && run.ropePhase === 'await_jump') {
@@ -4892,12 +4908,24 @@ export class CatGoingOutGame {
       run.cursor++;
       run.missCount++;
       if (!run.tutorialMode && run.missCount === 1) {
+        this.audio.playStarLost();
+        run.hud.nudge(
+          performance.now() * 0.001,
+          L('漏拍！本次仅保鱼，按 ↓ 安全下墙', 'Missed! Fish safe — press ↓'),
+        );
+        this.floatScore.show(
+          L('漏拍·仅保鱼', 'MISSED · FISH SAFE'),
+          this.catX,
+          this.catY + 0.9,
+          this.catZ - 0.5,
+        );
         this.emitToast(
           L(
             '漏拍啦！本次上墙仅保鱼，随时按 ↓ 安全下墙',
             'Missed beat — fish still safe! Press ↓ anytime to drop',
           ),
           'warn',
+          true,
         );
       }
     }
@@ -5500,12 +5528,16 @@ export class CatGoingOutGame {
       1.85,
       this.catZ - 0.8,
     );
+    if (departedSide === 'left' || departedSide === 'right') {
+      this.callbacks.onDamageFeedback?.(departedSide, true);
+    }
     this.emitToast(
       L(
         '撞上横栏眩晕落回地面！嘴里鲜鱼已保住，快躲追兵再上墙',
         'Hit the barrier! Fish kept safely — dodge vendors & climb again.',
       ),
       'danger',
+      true,
     );
     this.syncControlsForState();
     this.emitHud();
@@ -5569,7 +5601,10 @@ export class CatGoingOutGame {
         'Hit the hanging sheet! Fish kept safely — dodge vendors & climb again.',
       ),
     };
-    this.emitToast(messages[reason], 'danger');
+    if (departedSide === 'left' || departedSide === 'right') {
+      this.callbacks.onDamageFeedback?.(departedSide, true);
+    }
+    this.emitToast(messages[reason], 'danger', true);
     this.syncControlsForState();
     this.emitHud();
   }
@@ -7349,8 +7384,8 @@ export class CatGoingOutGame {
       const run = this.wallRun;
       if (run?.clotheslineItem?.active) {
         if (run.ropeCrossing) {
-          const fromX = (run.ropeFromSide === 'left' ? -1 : 1) * WORLD_METRICS.WALL_CENTER_X;
-          const toX = (run.ropeToSide === 'left' ? -1 : 1) * WORLD_METRICS.WALL_CENTER_X;
+          const fromX = (run.ropeFromSide === 'left' ? -1 : 1) * (WORLD_METRICS.WALL_CENTER_X - 0.18);
+          const toX = (run.ropeToSide === 'left' ? -1 : 1) * (WORLD_METRICS.WALL_CENTER_X - 0.18);
           let u = 0;
           let extraHop = 0;
           let vaultDone = false;
@@ -12259,10 +12294,14 @@ export class CatGoingOutGame {
 
   playAuditSfxBurst(): void {
     this.audio.unlock();
+    this.audio.startRunMusic(0.5);
+    this.audio.setChaseLevel(0.75);
+    this.audio.playMeow('steal');
     this.audio.playFishSteal(0);
     this.audio.playTableHop();
     this.audio.playJumpWall();
     this.audio.playWallTap('up', 2);
+    this.audio.playStarLost();
   }
 
   /** 预编译隐藏战斗特效、总管与机关着色器，避免游玩首次触发时爆发同步编译长尾刺 */

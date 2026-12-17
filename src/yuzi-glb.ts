@@ -143,6 +143,7 @@ export function clearCatGlbPrototypeCache(): void {
   }
   prototypes.clear();
   loadPromises.clear();
+  sharedCatGltfLoader = null;
 }
 
 const YUZI_GLB_POSE: CatPoseMetrics = {

@@ -963,7 +963,7 @@ function mountUiController(): GameUiController {
       game?.restartRun();
       return;
     }
-    void launchRunWhenVendorsReady(nextLevel, 'stage', false, () => game?.startNextLevel(opts));
+    void launchRunWhenVendorsReady(nextLevel, 'stage', true, () => game?.startNextLevel(opts));
   },
   onReturnTitle: () => {
     clearTransientPauses();

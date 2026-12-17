@@ -997,10 +997,16 @@ export class GameUiController {
       onLockedTap: (prevLv, targetLv) => {
         this.showToast({
           id: Date.now(),
-          text: L(
-            `需先通关第 ${prevLv} 关，才能解锁第 ${targetLv} 关！`,
-            `Clear Level ${prevLv} first to unlock Level ${targetLv}!`,
-          ),
+          text:
+            targetLv >= TOTAL_LEVELS
+              ? L(
+                  '需先通关第 9 关才能解锁终章；也可先玩「肉鸽无限」40 秒迎战总管！',
+                  'Clear Stage 9 to unlock Finale — or meet Boss at 40s in Endless!',
+                )
+              : L(
+                  `需先通关第 ${prevLv} 关，才能解锁第 ${targetLv} 关！`,
+                  `Clear Level ${prevLv} first to unlock Level ${targetLv}!`,
+                ),
           tone: 'warn',
         });
       },
@@ -2223,6 +2229,9 @@ export class GameUiController {
 
   private setHomeView(view: 'mode' | 'stage'): void {
     const request = ++this.homeViewRequest;
+    if (view === 'stage') {
+      void this.ensurePregameBlindbox();
+    }
     if (view === 'stage' && !this.levelCarousel.isArtReady()) {
       // 保留可交互的模式封面并展示明显 Loading 动画，直到当前存档关卡和邻卡解码完成。
       this.modeSelector.root.setAttribute('aria-busy', 'true');
@@ -3356,6 +3365,12 @@ export class GameUiController {
     const target = this.pendingBlindboxTarget;
     this.pendingBlindboxTarget = null;
     if (!target) return;
+    if (this.pauseExitVisible) {
+      this.closePauseExitModal(false);
+    }
+    if (document.activeElement instanceof HTMLElement && this.uiStage.root.contains(document.activeElement)) {
+      document.activeElement.blur();
+    }
     const isEndlessRun = target.kind === 'endless' || target.kind === 'daily';
     const endlessDaily = isEndlessRun ? (target.daily ?? resolveDailySpecialConfig()) : null;
     this.activeDailySpecial = endlessDaily;
@@ -6679,6 +6694,7 @@ export class GameUiController {
       } else {
         this.closeEndingVideoModal();
         this.clearModal.classList.remove('hidden');
+        void this.ensurePregameBlindbox();
         this.startClearCelebration(hud);
       }
     } else {

@@ -699,7 +699,9 @@ export class HomeLevelCarousel {
       refs.starReqs.classList.toggle('is-perfect', cleared && earnedStars >= 3);
 
       const prev = Math.max(1, cfg.level - 1);
-      refs.lockHint.textContent = L(`通关第 ${prev} 关解锁`, `Clear Lv.${prev} to unlock`);
+      refs.lockHint.textContent = cfg.isBossLevel
+        ? L(`通关第 ${prev} 关解锁 · 无尽40s可提前战`, `Clear Lv.${prev} · Boss @40s Endless`)
+        : L(`通关第 ${prev} 关解锁`, `Clear Lv.${prev} to unlock`);
 
       refs.slot.classList.toggle('is-cleared', cleared);
       refs.slot.classList.toggle('is-next', isNext);

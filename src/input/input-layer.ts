@@ -389,6 +389,8 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
   };
 
   let lastButtonLayoutStamp = '';
+  let lastContainerW = 0;
+  let lastContainerH = 0;
   const currentLayoutStamp = (): string => {
     const l = ui.logical;
     return `${l.logicW}x${l.logicH}:${l.orientation}:${Math.round(Math.max(0.05, l.scale) * 1000)}`;
@@ -400,7 +402,9 @@ export function createInputLayer(options: InputLayerOptions): GameInput {
     const ch = container.clientHeight;
     if (cw > 0 && ch > 0) {
       const actualOrient = cw >= ch ? 'landscape' : 'portrait';
-      if (actualOrient !== ui.logical.orientation) {
+      if (cw !== lastContainerW || ch !== lastContainerH || actualOrient !== ui.logical.orientation) {
+        lastContainerW = cw;
+        lastContainerH = ch;
         ui.applyFromContainer();
       }
     }

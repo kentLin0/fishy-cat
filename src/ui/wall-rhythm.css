@@ -172,4 +172,4 @@
   .wr-cue.wr-cue-pop { animation: none; }
   .wr-carriage.is-wait-target button { animation: none; transform: translate(-50%,-50%) scale(1.24); }
 }
-#ui-stage[data-orientation="landscape"] .wall-rhythm-mobile { bottom: calc(8% + 60px); width: min(700px, 50%); }
+#ui-stage[data-orientation="landscape"] .wall-rhythm-mobile { bottom: calc(8% + 68px); width: min(700px, 50%); }

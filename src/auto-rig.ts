@@ -127,13 +127,15 @@ export function bakeSceneToNormalizedParts(
                 '  float nearLampZ = floor((vFishyWorldPos.z - 6.8) / 14.4 + 0.5) * 14.4 + 6.8;',
                 '  vec3 nearLampPos = vec3((vFishyWorldPos.x >= 0.0 ? 1.0 : -1.0) * 5.42, 3.51, nearLampZ);',
                 '  float lampAtt = pow(clamp(1.0 - length(nearLampPos - vFishyWorldPos) / 6.2, 0.0, 1.0), 2.0);',
-                '  outgoingLight += vec3(1.0, 0.78, 0.48) * (lampAtt * 0.24 * clamp(uNightRim, 0.0, 1.0));',
+                '  float nightStrength = clamp(uNightRim, 0.0, 1.0);',
+                '  outgoingLight += vec3(1.0, 0.78, 0.48) * (lampAtt * 0.24 * nightStrength);',
+                '  outgoingLight += vec3(1.0, 0.76, 0.44) * (0.075 * nightStrength);',
                 '}',
                 '#include <opaque_fragment>',
               ].join('\n'),
             );
         };
-        mat.customProgramCacheKey = () => 'fishy-night-lamp-v3';
+        mat.customProgramCacheKey = () => 'fishy-night-lamp-v4';
       }
       mat.needsUpdate = true;
     }

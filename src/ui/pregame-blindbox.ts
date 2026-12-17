@@ -186,16 +186,21 @@ export class PregameBlindboxOverlay {
     this.root.classList.remove('hidden');
     retryBrokenImages(this.root);
     this.handlers.onVisibilityChange?.();
+    const shouldAutoFocusInitial =
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement.matches(':focus-visible');
     const initialFocus = !this.fishDrawBtn.disabled
       ? this.fishDrawBtn
       : !this.adDrawBtn.classList.contains('hidden') && !this.adDrawBtn.disabled
         ? this.adDrawBtn
         : this.skipBtn;
-    window.requestAnimationFrame(() => {
-      if (this.visible && document.body.contains(initialFocus)) {
-        initialFocus.focus({ preventScroll: true });
-      }
-    });
+    if (shouldAutoFocusInitial) {
+      window.requestAnimationFrame(() => {
+        if (this.visible && document.body.contains(initialFocus)) {
+          initialFocus.focus({ preventScroll: true });
+        }
+      });
+    }
   }
 
   close(silent = false): void {

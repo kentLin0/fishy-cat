@@ -40,6 +40,63 @@ const WALL_SECTION_START_BEATS = [0, 32, 96, 64] as const;
 
 const MASTER_LEVEL = 0.62;
 const SFX_LEVEL = 1.05;
+
+export const AUDIO_MASTER_DSP_CONFIG = {
+  masterLevel: MASTER_LEVEL,
+  glue: { threshold: -10, knee: 8, ratio: 3, attack: 0.004, release: 0.22 },
+  limiter: { threshold: -1.2, knee: 0, ratio: 20, attack: 0.001, release: 0.08 },
+  softClipCeil: 0.94,
+  softClipSamples: 2048,
+} as const;
+
+/**
+ * 构建主音频总线压限与末级软削波链（Master -> Glue -> Limiter -> WaveShaper），
+ * 供运行期混音总线与离线过载压测同源复用。
+ */
+export function buildMasterDspChain(
+  ctx: BaseAudioContext,
+  initialGain: number,
+): {
+  master: GainNode;
+  glue: DynamicsCompressorNode;
+  limiter: DynamicsCompressorNode;
+  softClipper: WaveShaperNode | null;
+  outNode: AudioNode;
+} {
+  const master = ctx.createGain();
+  master.gain.value = initialGain;
+  const glue = ctx.createDynamicsCompressor();
+  glue.threshold.value = AUDIO_MASTER_DSP_CONFIG.glue.threshold;
+  glue.knee.value = AUDIO_MASTER_DSP_CONFIG.glue.knee;
+  glue.ratio.value = AUDIO_MASTER_DSP_CONFIG.glue.ratio;
+  glue.attack.value = AUDIO_MASTER_DSP_CONFIG.glue.attack;
+  glue.release.value = AUDIO_MASTER_DSP_CONFIG.glue.release;
+  const limiter = ctx.createDynamicsCompressor();
+  limiter.threshold.value = AUDIO_MASTER_DSP_CONFIG.limiter.threshold;
+  limiter.knee.value = AUDIO_MASTER_DSP_CONFIG.limiter.knee;
+  limiter.ratio.value = AUDIO_MASTER_DSP_CONFIG.limiter.ratio;
+  limiter.attack.value = AUDIO_MASTER_DSP_CONFIG.limiter.attack;
+  limiter.release.value = AUDIO_MASTER_DSP_CONFIG.limiter.release;
+  const softClipper = typeof ctx.createWaveShaper === 'function' ? ctx.createWaveShaper() : null;
+  if (softClipper) {
+    const samples = AUDIO_MASTER_DSP_CONFIG.softClipSamples;
+    const curve = new Float32Array(samples);
+    const ceil = AUDIO_MASTER_DSP_CONFIG.softClipCeil;
+    for (let i = 0; i < samples; i++) {
+      const x = (i / (samples - 1)) * 2 - 1;
+      curve[i] = ceil * Math.tanh(x / ceil);
+    }
+    softClipper.curve = curve;
+    softClipper.oversample = '2x';
+  }
+  master.connect(glue);
+  glue.connect(limiter);
+  const outNode: AudioNode = softClipper ?? limiter;
+  if (softClipper) {
+    limiter.connect(softClipper);
+  }
+  return { master, glue, limiter, softClipper, outNode };
+}
 const MUSIC_LEVEL: Record<MusicMood, number> = { off: 0, title: 0.21, indoor: 0.16, outdoor: 0.26 };
 const CHASE_LAYER_MAX = 1.0;
 const OPEN_HZ = 16000;
@@ -1153,39 +1210,10 @@ export class GameAudio {
         (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtx) return null;
       const ctx = new AudioCtx();
-      const master = ctx.createGain();
-      master.gain.value = this.isSilenced() ? 0 : MASTER_LEVEL;
-      const glue = ctx.createDynamicsCompressor();
-      glue.threshold.value = -10;
-      glue.knee.value = 8;
-      glue.ratio.value = 3;
-      glue.attack.value = 0.004;
-      glue.release.value = 0.22;
-      const limiter = ctx.createDynamicsCompressor();
-      limiter.threshold.value = -1.2;
-      limiter.knee.value = 0;
-      limiter.ratio.value = 20;
-      limiter.attack.value = 0.001;
-      limiter.release.value = 0.08;
-      // 末级软削波保护（WaveShaper 对称双曲正切封顶 ±0.94，彻底消除压缩器微秒起音瞬态漏峰）
-      const softClipper = typeof ctx.createWaveShaper === 'function' ? ctx.createWaveShaper() : null;
-      if (softClipper) {
-        const samples = 2048;
-        const curve = new Float32Array(samples);
-        const ceil = 0.94;
-        for (let i = 0; i < samples; i++) {
-          const x = (i / (samples - 1)) * 2 - 1;
-          curve[i] = ceil * Math.tanh(x / ceil);
-        }
-        softClipper.curve = curve;
-        softClipper.oversample = '2x';
-      }
-      master.connect(glue);
-      glue.connect(limiter);
-      const outNode: AudioNode = softClipper ?? limiter;
-      if (softClipper) {
-        limiter.connect(softClipper);
-      }
+      const { master, outNode } = buildMasterDspChain(
+        ctx,
+        this.isSilenced() ? 0 : AUDIO_MASTER_DSP_CONFIG.masterLevel,
+      );
       outNode.connect(ctx.destination);
       let busAnalyser: AnalyserNode | null = null;
       if (typeof ctx.createAnalyser === 'function') {

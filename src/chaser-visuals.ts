@@ -125,45 +125,84 @@ export class ChaserMarkers {
       this.root = root; this.grid = grid;
     }
     const root = this.root, grid = this.grid;
+    const logicW = stage.logical.logicW;
     const cellW = 148, cellH = 48;
-    const maxCols = Math.min(4, Math.max(2, Math.floor(stage.logical.logicW * 0.65 / cellW)));
+    const maxCols = Math.min(4, Math.max(2, Math.floor((logicW * 0.65) / cellW)));
     const maxRows = 2;
     const sortedMeters = this.meters.slice(0, this.used).sort((a, b) => a - b);
-    const visibleCount = Math.min(sortedMeters.length, maxCols * maxRows);
-    const cols = Math.min(visibleCount, maxCols), rows = Math.ceil(visibleCount / cols);
-    const gridW = cols * cellW;
-    root.style.display = ''; root.style.width = `${gridW}px`;
-    let centerXLogic = stage.logical.logicW * 0.5;
+    let cols = Math.min(sortedMeters.length, maxCols);
+    let visibleCount = Math.min(sortedMeters.length, cols * maxRows);
+    let rows = Math.ceil(visibleCount / Math.max(1, cols));
+    let gridW = cols * cellW;
+    let centerXLogic = logicW * 0.5;
+    let extraBottomOffset = 0;
+
     if (stage.logical.orientation === 'landscape') {
-      const wallDropBar = stage.stage.querySelector<HTMLElement>('.electric-wall-drop-bar:not(.hidden)');
+      const stageRect = stage.stage.getBoundingClientRect();
+      const stageScale = stageRect.width > 0 ? stageRect.width / Math.max(1, logicW) : Math.max(0.05, stage.logical.scale);
+      const toLogicRange = (el: HTMLElement): [number, number] | null => {
+        const r = el.getBoundingClientRect();
+        if (r.width <= 2 || r.height <= 2) return null;
+        return [(r.left - stageRect.left) / stageScale, (r.right - stageRect.left) / stageScale];
+      };
+      let leftBound = 32;
+      let rightBound = logicW - 32;
       const hint = stage.stage.querySelector<HTMLElement>('.controls-hint:not(.hidden)');
-      const dropW = wallDropBar?.offsetWidth ?? 0;
-      if (dropW > 0) {
-        const dropHalf = dropW * 0.5;
-        const dropRightEdge = stage.logical.logicW * 0.5 + dropHalf;
-        const rightCandidate = dropRightEdge + 18 + gridW * 0.5;
-        const maxRightCenter = stage.logical.logicW - 32 - gridW * 0.5;
-        if (rightCandidate <= maxRightCenter) {
-          centerXLogic = rightCandidate;
+      const hintRange = hint ? toLogicRange(hint) : null;
+      if (hintRange && hintRange[1] < logicW * 0.45) {
+        leftBound = Math.max(leftBound, hintRange[1] + 18);
+      }
+      stage.stage.querySelectorAll<HTMLElement>('[data-qa^="touch-"]').forEach((btn) => {
+        if (btn.closest('.is-hidden, .hidden')) return;
+        const r = toLogicRange(btn);
+        if (!r) return;
+        if (r[1] < logicW * 0.48) leftBound = Math.max(leftBound, r[1] + 18);
+        else if (r[0] > logicW * 0.52) rightBound = Math.min(rightBound, r[0] - 18);
+      });
+
+      const wallDropBar = stage.stage.querySelector<HTMLElement>('.electric-wall-drop-bar:not(.hidden)');
+      const dropRange = wallDropBar ? toLogicRange(wallDropBar) : null;
+      if (dropRange && dropRange[1] > dropRange[0]) {
+        const dropLeftEdge = dropRange[0];
+        const dropRightEdge = dropRange[1];
+        const rightAvail = Math.max(0, rightBound - (dropRightEdge + 18));
+        const leftAvail = Math.max(0, (dropLeftEdge - 18) - leftBound);
+        const fitRightCols = Math.min(sortedMeters.length, maxCols, Math.floor(rightAvail / cellW));
+        const fitLeftCols = Math.min(sortedMeters.length, maxCols, Math.floor(leftAvail / cellW));
+        if (fitRightCols >= 1 || fitLeftCols >= 1) {
+          const preferRight = fitRightCols >= fitLeftCols;
+          cols = preferRight ? fitRightCols : fitLeftCols;
+          visibleCount = Math.min(sortedMeters.length, cols * maxRows);
+          rows = Math.ceil(visibleCount / cols);
+          gridW = cols * cellW;
+          centerXLogic = preferRight
+            ? Math.min(rightBound - gridW * 0.5, dropRightEdge + 18 + gridW * 0.5)
+            : Math.max(leftBound + gridW * 0.5, dropLeftEdge - 18 - gridW * 0.5);
         } else {
-          const dropLeftEdge = stage.logical.logicW * 0.5 - dropHalf;
-          centerXLogic = Math.max(32 + gridW * 0.5, dropLeftEdge - 18 - gridW * 0.5);
+          const availCenterW = Math.max(cellW, rightBound - leftBound);
+          cols = Math.max(1, Math.min(sortedMeters.length, maxCols, Math.floor(availCenterW / cellW)));
+          visibleCount = Math.min(sortedMeters.length, cols * maxRows);
+          rows = Math.ceil(visibleCount / cols);
+          gridW = cols * cellW;
+          centerXLogic = Math.max(leftBound + gridW * 0.5, Math.min(rightBound - gridW * 0.5, logicW * 0.5));
+          extraBottomOffset = 76;
         }
-      } else if (hint && hint.offsetWidth > 0) {
-        const minLeft = hint.offsetLeft + hint.offsetWidth + 24;
-        if (centerXLogic - gridW * 0.5 < minLeft) {
-          centerXLogic = Math.min(
-            stage.logical.logicW - 32 - gridW * 0.5,
-            minLeft + gridW * 0.5,
-          );
-        }
+      } else {
+        const availCenterW = Math.max(cellW, rightBound - leftBound);
+        cols = Math.max(1, Math.min(sortedMeters.length, maxCols, Math.floor(availCenterW / cellW)));
+        visibleCount = Math.min(sortedMeters.length, cols * maxRows);
+        rows = Math.ceil(visibleCount / cols);
+        gridW = cols * cellW;
+        centerXLogic = Math.max(leftBound + gridW * 0.5, Math.min(rightBound - gridW * 0.5, logicW * 0.5));
       }
     }
+    root.style.display = ''; root.style.width = `${gridW}px`;
     root.style.left = `${Math.round(centerXLogic)}px`;
+    const bottomPad = 8 + extraBottomOffset;
     const hasSafeBottomVar = stage.stage.style.getPropertyValue('--stage-safe-bottom-logic').trim() !== '';
     root.style.bottom = hasSafeBottomVar
-      ? 'calc(var(--stage-safe-bottom-logic, 0px) + 8px)'
-      : `${-Math.round(stage.logical.offsetY / Math.max(0.05, stage.logical.scale)) + 8}px`;
+      ? `calc(var(--stage-safe-bottom-logic, 0px) + ${bottomPad}px)`
+      : `${-Math.round(stage.logical.offsetY / Math.max(0.05, stage.logical.scale)) + bottomPad}px`;
     root.style.height = `${rows * cellH}px`; root.style.overflowY = 'hidden';
     root.style.pointerEvents = 'none';
     grid.style.height = `${rows * cellH}px`;

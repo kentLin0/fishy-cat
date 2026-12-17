@@ -149,14 +149,14 @@
 #game .home-wood-icon-btn:focus-visible::before {
   content: '';
   position: absolute;
-  inset: -4px;
+  inset: -6px;
   border-radius: 50%;
-  border: 4px solid #3b200c;
-  background: rgba(255, 232, 140, 0.34);
+  border: 4.5px solid #3b200c;
+  background: rgba(255, 224, 112, 0.44);
   box-shadow:
-    inset 0 0 0 2.5px #fffef6,
-    0 0 0 3.5px #ffd24a,
-    0 10px 22px rgba(32, 16, 4, 0.55);
+    inset 0 0 0 3px #fffef6,
+    0 0 0 5px #ffd24a,
+    0 12px 26px rgba(32, 16, 4, 0.62);
   pointer-events: none;
   z-index: 0;
 }
@@ -164,9 +164,9 @@
 #game .home-wood-icon-btn:focus-visible::after {
   content: '';
   position: absolute;
-  inset: -8px;
+  inset: -11px;
   border-radius: 50%;
-  border: 2.5px solid #4a2810;
+  border: 3px solid #4a2810;
   pointer-events: none;
   z-index: 0;
 }
@@ -183,7 +183,7 @@
 .home-icon-tag {
   position: absolute;
   left: 50%;
-  bottom: -10px;
+  bottom: -14px;
   transform: translateX(-50%);
   padding: 2px 9px;
   border-radius: 999px;
@@ -232,6 +232,15 @@
   );
   pointer-events: none;
   z-index: -1;
+}
+
+.title-stage[data-preview-tod='dusk'] .title-hero::before {
+  background: radial-gradient(
+    ellipse at center,
+    rgba(24, 28, 66, 0.62) 0%,
+    rgba(24, 28, 66, 0.24) 48%,
+    rgba(24, 28, 66, 0) 76%
+  );
 }
 
 .title-logo-svg {
@@ -819,15 +828,18 @@ html[data-lang='en'] .mode3d-chip {
 }
 
 .lv3d-lock-hint {
-  padding: 4px 14px;
+  padding: 4px 12px;
+  max-width: 92%;
   border-radius: 999px;
   background: rgba(255, 251, 240, 0.96);
   border: 2px solid #c59b66;
   box-shadow: 0 4px 12px rgba(64, 38, 12, 0.24);
   font-family: var(--ui-font-art);
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 700;
+  line-height: 1.2;
   color: #6b4724;
+  text-align: center;
   white-space: nowrap;
 }
 
@@ -1244,6 +1256,10 @@ html[data-lang='en'] .home-carousel-root .lv-ending-dock-btn {
   animation: none;
   transform: translateY(-2px) scale(1.03);
   filter: brightness(1.04);
+}
+
+#game .home-wood-start-btn:focus-visible::before {
+  border-radius: 999px;
 }
 
 #game .home-wood-start-btn:focus-visible::after {
@@ -1910,13 +1926,17 @@ html[data-lang='en'] #ui-stage[data-orientation='portrait'] .mode3d-chip {
 
 /* 竖屏巨幕裸眼 3D 卡片舞台 */
 #ui-stage[data-orientation='portrait'] .lv3d-stage {
-  height: 940px;
+  height: 860px;
+}
+
+#ui-stage[data-orientation='portrait'] .lv3d-footer {
+  margin-bottom: 46px;
 }
 
 #ui-stage[data-orientation='portrait'] .lv3d-slot {
-  --lv-step: 636px;
-  width: 672px;
-  height: 896px;
+  --lv-step: 604px;
+  width: 636px;
+  height: 848px;
 }
 
 #ui-stage[data-orientation='portrait'] .lv3d-badge-num {
@@ -2250,21 +2270,21 @@ html[data-lang='en'] #game[data-platform='mobile'] #ui-stage[data-orientation='p
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .lv3d-stage {
-  height: 984px;
-  margin-top: 8px;
-  margin-bottom: 10px;
+  height: 880px;
+  margin-top: 0;
+  margin-bottom: 6px;
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .lv3d-footer {
-  margin-top: 4px;
-  margin-bottom: 14px;
-  row-gap: 18px;
+  margin-top: 2px;
+  margin-bottom: 52px;
+  row-gap: 16px;
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .lv3d-slot {
-  --lv-step: 648px;
-  width: 684px;
-  height: 920px;
+  --lv-step: 616px;
+  width: 648px;
+  height: 864px;
 }
 
 #game[data-platform='mobile'] #ui-stage[data-orientation='portrait'] .lv3d-badge-num {

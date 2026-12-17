@@ -27,6 +27,7 @@ const built = await build({
       "export { createChalkMuralLibrary } from './chalk-murals.ts';",
       "export { RenderQuality, ShadowRefreshClock } from './display/render-quality.ts';",
       "export { RoguelikeDraftOverlay } from './ui/roguelike-draft-modal.ts';",
+      "export { AUDIO_MASTER_DSP_CONFIG, buildMasterDspChain } from './audio.ts';",
     ].join(' '),
     resolveDir: fileURLToPath(new URL('.', import.meta.url)),
     loader: 'ts',
@@ -40,16 +41,18 @@ const built = await build({
     '.webp': 'dataurl',
     '.png': 'dataurl',
     '.glb': 'empty',
+    '.mp3': 'empty',
+    '.wav': 'empty',
   },
   plugins: [
     {
-      name: 'stub-glb-assets',
+      name: 'stub-binary-assets',
       setup(b) {
-        b.onResolve({ filter: /\.glb(\?.*)?$/ }, (args) => ({
+        b.onResolve({ filter: /\.(glb|mp3|wav)(\?.*)?$/ }, (args) => ({
           path: args.path,
-          namespace: 'stub-glb',
+          namespace: 'stub-asset',
         }));
-        b.onLoad({ filter: /.*/, namespace: 'stub-glb' }, (args) => ({
+        b.onLoad({ filter: /.*/, namespace: 'stub-asset' }, (args) => ({
           contents: `export default ${JSON.stringify(args.path)};`,
           loader: 'js',
         }));
@@ -1256,10 +1259,12 @@ test('V8 回归4：音频全量资产文件头合法、总线含双级压限+软
   }
 
   const audioSrc = fsMod.readFileSync(pathMod.resolve(fileURLToPath(new URL('./audio.ts', import.meta.url))), 'utf8');
-  assert.match(audioSrc, /glue\.threshold\.value\s*=\s*-10/);
-  assert.match(audioSrc, /glue\.ratio\.value\s*=\s*3/);
-  assert.match(audioSrc, /limiter\.threshold\.value\s*=\s*-1\.2/);
-  assert.match(audioSrc, /limiter\.ratio\.value\s*=\s*20/);
+  assert.equal(mod.AUDIO_MASTER_DSP_CONFIG.glue.threshold, -10);
+  assert.equal(mod.AUDIO_MASTER_DSP_CONFIG.glue.ratio, 3);
+  assert.equal(mod.AUDIO_MASTER_DSP_CONFIG.limiter.threshold, -1.2);
+  assert.equal(mod.AUDIO_MASTER_DSP_CONFIG.limiter.ratio, 20);
+  assert.match(audioSrc, /glue\.threshold\.value\s*=\s*AUDIO_MASTER_DSP_CONFIG\.glue\.threshold/);
+  assert.match(audioSrc, /limiter\.threshold\.value\s*=\s*AUDIO_MASTER_DSP_CONFIG\.limiter\.threshold/);
   assert.match(audioSrc, /createWaveShaper/);
 
   const mainSrc = fsMod.readFileSync(pathMod.resolve(fileURLToPath(new URL('./main.ts', import.meta.url))), 'utf8');
@@ -1398,4 +1403,65 @@ test('V10 回归：dpr=1 触屏可降档、Vite 禁缓存、触控可见即时�
 
   const chaserVisSrc = fsMod.readFileSync(pathMod.join(rootDir, 'src/chaser-visuals.ts'), 'utf8');
   assert.match(chaserVisSrc, /electric-wall-drop-bar:not\(\.hidden\)/, 'chaser-visuals 必须动态避让墙上下墙胶囊');
+});
+
+test('V11 回归：音频同源 DSP 导出、墙上漏拍/撞栏局内穿透吐司、夜间地面冷调乘色、跨绳居中、Loader 清理', async () => {
+  const fsMod = await import('node:fs');
+  const pathMod = await import('node:path');
+  const rootDir = pathMod.resolve(fileURLToPath(new URL('..', import.meta.url)));
+
+  assert.equal(mod.AUDIO_MASTER_DSP_CONFIG.masterLevel, 0.62);
+  assert.equal(mod.AUDIO_MASTER_DSP_CONFIG.softClipCeil, 0.94);
+  assert.equal(mod.AUDIO_MASTER_DSP_CONFIG.limiter.threshold, -1.2);
+  const mockGain = () => ({ gain: { value: 0 }, connect: () => {} });
+  const mockComp = () => ({
+    threshold: { value: 0 },
+    knee: { value: 0 },
+    ratio: { value: 0 },
+    attack: { value: 0 },
+    release: { value: 0 },
+    connect: () => {},
+  });
+  const mockShaper = { curve: null, oversample: 'none', connect: () => {} };
+  const fakeCtx = {
+    createGain: mockGain,
+    createDynamicsCompressor: mockComp,
+    createWaveShaper: () => mockShaper,
+  };
+  const chain = mod.buildMasterDspChain(fakeCtx, 0.62);
+  assert.equal(chain.outNode, mockShaper);
+  assert.ok(mockShaper.curve && mockShaper.curve.length === 2048);
+  assert.ok(Math.max(...mockShaper.curve) <= 0.94 + 1e-6);
+
+  const gameSrc = fsMod.readFileSync(pathMod.join(rootDir, 'src/game.ts'), 'utf8');
+  assert.match(
+    gameSrc,
+    /advanceWallChart[\s\S]{0,950}emitToast\([\s\S]{0,200}'warn',\s*true\s*,?\s*\)/,
+    '非教学墙上漏拍 emitToast 必须传入 forceInPlay = true 防止被 ui.ts 拦截',
+  );
+  assert.match(
+    gameSrc,
+    /triggerWallObstacleHit[\s\S]{0,2200}onDamageFeedback\?\.[\s\S]{0,400}'danger',\s*true\s*,?\s*\)/,
+    'triggerWallObstacleHit 必须补接方向红弧与 forceInPlay = true 吐司',
+  );
+  assert.match(
+    gameSrc,
+    /this\.mats\.streetSurface\.color\.copy[\s\S]{0,120}duskStreetCol/,
+    'applyBlendedTimeOfDay 必须对主车道材质进行夜间冷调乘色',
+  );
+  assert.match(
+    gameSrc,
+    /if \(run\.ropeCrossing\)[\s\S]{0,160}WORLD_METRICS\.WALL_CENTER_X\s*-\s*0\.18/,
+    '跨绳插值两端 X 坐标必须与落点对齐 WALL_CENTER_X - 0.18 消除瞬移微跳',
+  );
+
+  const yuziGlbSrc = fsMod.readFileSync(pathMod.join(rootDir, 'src/yuzi-glb.ts'), 'utf8');
+  assert.match(
+    yuziGlbSrc,
+    /clearCatGlbPrototypeCache[\s\S]{0,220}sharedCatGltfLoader\s*=\s*null/,
+    'clearCatGlbPrototypeCache 必须同步释放 sharedCatGltfLoader',
+  );
+
+  const chaserVisSrc = fsMod.readFileSync(pathMod.join(rootDir, 'src/chaser-visuals.ts'), 'utf8');
+  assert.match(chaserVisSrc, /querySelectorAll<HTMLElement>\('\[data-qa\^="touch-"\]'\)/, 'ChaserMarkers 必须避让双侧触控按键');
 });
